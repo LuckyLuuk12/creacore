@@ -13,26 +13,48 @@ ideally, after a restart.
   image, the stroke in progress, floating pixels, a pixel grid from 600%
   zoom, the selection and the brush outline. PixiJS is no longer used and
   was removed from the dependencies.
-- Tools (`painter.ts`): select, pencil, brush, soft brush, spray, marker,
+- Tools (`painter.ts`): select, crop, pencil, brush, soft brush, spray, marker,
   eraser, bucket fill (tolerance, connected or global), colour picker,
   shapes (line, arrow, rectangle, rounded rectangle, ellipse, triangle,
   diamond, star, hexagon; outline in the primary colour, fill in the
   secondary), text (font, size, bold, italic) and pan. Size, opacity,
   hardness and smooth edges are per tool. A stroke paints on a layer and
   is composited once, so opacity does not build up inside one stroke.
-- Image operations: resize (pixels or percent, aspect lock, "resize image
-  with canvas" or grow the canvas around an anchor), rotate, flip, crop to
-  selection, effects (grayscale, invert, sepia, brightness, contrast, blur,
+- The Crop tool (C) shows a frame over the image, starting from the
+  selection or the whole image: drag its edges and corners, move it, or
+  drag a new one; Shift or an aspect preset (original, 1:1, 4:3, 16:9 and
+  others) keeps its shape, and the options bar edits it in numbers. Enter,
+  double-clicking inside it or Crop applies it; Esc resets it.
+- Image operations: resize in the Properties panel (current width and
+  height, pixels or percent, Lock aspect ratio, Resize image with canvas or
+  grow the canvas around an anchor), rotate, flip, crop to selection, effects (grayscale, invert, sepia, brightness, contrast, blur,
   sharpen, posterize, pixelate, outline, remove colour), and a transparent
   canvas toggle (off flattens onto white when saving). Copy, cut and paste
   use the system clipboard; pasted pixels float until committed.
 - Paint settings and the colour lists (favourites, custom colours) are
   stored in the `paint` state document and shared by all image editors.
-  The Colours panel shows default colours, favourites, the colours found
-  in the image and custom colours in collapsible sections.
+  The Colours panel edits the primary or secondary colour with a
+  saturation and brightness square, hue and opacity sliders and a hex
+  field, picks from the image (the colour picker tool) or anywhere on the
+  screen (the EyeDropper API, where the webview has it), and shows default
+  colours, favourites, the colours found in the image and custom colours
+  in collapsible sections.
+- "In this image" is the image's palette, not its exact colours (a photo
+  has tens of thousands): `extractPalette` returns up to 8, 16, 32 or 64
+  colours (`paletteSize`) that differ clearly from each other (Lab ΔE 14,
+  lowered step by step to 6 when too few are found), ordered by how much
+  of the image they cover, with the coverage shown in a strip and in each
+  swatch's tooltip. Similar colours are binned, seeded from the most
+  common bins and refined with a few k-means rounds. Images with no more
+  colours than asked keep their exact colours. Images over 1M pixels are
+  sampled. "+ Custom" adds the palette to the custom colours.
 - Undo steps are reversible patches (the changed rectangle before and
   after), so memory grows with what changed rather than the image size.
   The in-memory budget is 384 MB.
+- Ctrl+Z and Ctrl+Y (also Ctrl+Shift+Z) are the commands `graphics.undo`
+  and `graphics.redo`, bound while an image editor is active and focus is
+  not in a text field. They work after clicking the options bar, an
+  effect or a side panel, not only while the canvas has focus.
 - `UndoHistoryStore` (`app.histories`) keeps histories by file and kind
   (`image`, `text`):
   - an open editor `track`s its file and reports `changed`; writes are

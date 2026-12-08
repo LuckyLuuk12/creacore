@@ -14,6 +14,7 @@ import EditorTab from './components/EditorTab.svelte';
 import EditorUnavailable from './components/EditorUnavailable.svelte';
 import { wheelScrollsTabs } from './dockview/tab-wheel';
 import EditorWatermark from './components/EditorWatermark.svelte';
+import EditorGroupMenu from './components/EditorGroupMenu.svelte';
 import { mount, unmount } from 'svelte';
 import './events';
 
@@ -35,6 +36,16 @@ interface EditorParams {
 }
 
 let nextViewId = 1;
+
+/** A tab dropped onto another editor; see `EditorAreaService.addDropHandler`. */
+export interface EditorDrop {
+	sourceViewId: string;
+	targetViewId: string;
+	/** Dropped on the target's tab rather than in its content. */
+	onTab: boolean;
+	shiftKey: boolean;
+}
+export type EditorDropHandler = (drop: EditorDrop) => boolean;
 
 export interface EditorAreaDeps {
 	documents: DocumentService;
@@ -117,6 +128,21 @@ export class EditorAreaService implements Disposable {
 					}
 				};
 			},
+			createRightHeaderActionComponent: (group) => {
+				const element = document.createElement('div');
+				element.className = 'cc-editor-group-actions';
+				element.style.height = '100%';
+				let instance: ReturnType<typeof mount> | undefined;
+				return {
+					element,
+					init: () => {
+						instance = mount(EditorGroupMenu, { target: element, props: { groupId: group.id }, context: deps.svelteContext });
+					},
+					dispose: () => {
+						if (instance) void unmount(instance);
+					}
+				};
+			},
 			getTabContextMenuItems: ({ panel }) => this.#tabContextMenu(panel)
 		});
 		this.#api = api;
@@ -137,12 +163,38 @@ export class EditorAreaService implements Disposable {
 			api.onDidLayoutChange(() => {
 				if (!this.#restoring) deps.onDidChangeLayout();
 			}),
+			api.onWillDrop((event) => {
+				const source = event.getData()?.panelId;
+				if (!source || event.kind === 'edge' || event.kind === 'header_space') return;
+				// Onto a tab: that tab. Onto an editor's middle: the editor shown there.
+				const target = event.kind === 'tab' ? event.panel?.id : event.position === 'center' ? event.group?.activePanel?.id : undefined;
+				if (!target || target === source) return;
+				const modifiers = event.nativeEvent as MouseEvent;
+				for (const handler of this.#dropHandlers) {
+					if (handler({ sourceViewId: source, targetViewId: target, onTab: event.kind === 'tab', shiftKey: !!modifiers.shiftKey })) {
+						event.preventDefault();
+						return;
+					}
+				}
+			}),
 			api.onWillDragPanel((event) => {
 				if (event.nativeEvent instanceof DragEvent) this.#watchTabDrag(event.panel.id, event.nativeEvent);
 			})
 		];
 		for (const s of subscriptions) this.#disposables.add({ dispose: () => s.dispose() });
 		this.#disposables.add(wheelScrollsTabs(this.host));
+	}
+
+	#dropHandlers = new Set<EditorDropHandler>();
+
+	/**
+	 * Lets a module take over dropping one editor tab onto another editor (its
+	 * tab, or the middle of its content). A handler returns true when it acted;
+	 * the tab then stays where it was.
+	 */
+	addDropHandler(handler: EditorDropHandler): Disposable {
+		this.#dropHandlers.add(handler);
+		return toDisposable(() => this.#dropHandlers.delete(handler));
 	}
 
 	get api(): DockviewApi {
@@ -257,6 +309,22 @@ export class EditorAreaService implements Disposable {
 
 	closeAll(): Promise<boolean> {
 		return this.closeViews(this.viewIds);
+	}
+
+	/** Closes the tabs of one group (the active group by default). */
+	closeGroup(groupId?: string): Promise<boolean> {
+		return this.closeViews(this.#groupViews(groupId));
+	}
+
+	/** Closes the tabs without unsaved changes, in one group or (without an id) everywhere. */
+	closeSaved(groupId?: string): Promise<boolean> {
+		const ids = groupId ? this.#groupViews(groupId) : this.viewIds;
+		return this.closeViews(ids.filter((id) => !this.#documentOfView(id)?.dirty));
+	}
+
+	#groupViews(groupId?: string): string[] {
+		const group = groupId ? this.#api?.getGroup(groupId) : this.#api?.activeGroup;
+		return group?.panels.map((p) => p.id) ?? [];
 	}
 
 	closeOthers(viewId: string): Promise<boolean> {

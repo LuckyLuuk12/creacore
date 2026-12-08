@@ -173,25 +173,160 @@ export function hardenAlpha(target: Pixels, threshold = 128): void {
 	for (let i = 3; i < d.length; i += 4) d[i] = d[i]! >= threshold ? 255 : 0;
 }
 
-export interface ColorCount {
+export interface PaletteColor {
 	hex: string;
+	/** Pixels this colour stands for (similar colours included). */
 	count: number;
+	/** Fraction of the visible pixels, 0 to 1. */
+	share: number;
 }
 
-/** Distinct colours by how often they occur (fully transparent pixels ignored). */
-export function countColors(source: Pixels, limit = 256): { colors: ColorCount[]; distinct: number } {
-	const counts = new Map<number, number>();
+export interface Palette {
+	colors: PaletteColor[];
+	/** Distinct exact colours (of the sampled pixels). */
+	distinct: number;
+	/** True when similar colours were merged; false when the list is exact. */
+	merged: boolean;
+	/** True when a large image was sampled rather than read pixel by pixel. */
+	sampled: boolean;
+}
+
+/** sRGB (0 to 255) to CIE Lab, for distances that follow perception. */
+export function toLab(r: number, g: number, b: number): [number, number, number] {
+	const lin = (c: number) => {
+		c /= 255;
+		return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+	};
+	const R = lin(r),
+		G = lin(g),
+		B = lin(b);
+	const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+	const x = f((R * 0.4124 + G * 0.3576 + B * 0.1805) / 0.95047);
+	const y = f(R * 0.2126 + G * 0.7152 + B * 0.0722);
+	const z = f((R * 0.0193 + G * 0.1192 + B * 0.9505) / 1.08883);
+	return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
+}
+
+const MAX_SAMPLES = 1_000_000;
+
+/**
+ * The colour palette of an image: up to `size` colours that are clearly
+ * different from each other, ordered by how much of the image they cover.
+ *
+ * Images with few colours (pixel art, logos) get their exact colours.
+ * Otherwise colours are binned (5 bits per channel), the most common bins
+ * are taken as long as they differ from the colours already taken by at
+ * least `minDistance` (Lab ΔE, lowered when too few are found), every bin
+ * joins its nearest colour, and a
+ * few k-means rounds move each colour to the average of its pixels.
+ * Mostly transparent pixels (alpha below 128) are ignored when there are
+ * opaque ones.
+ */
+export function extractPalette(source: Pixels, size = 16, minDistance = 14): Palette {
 	const d = source.data;
-	for (let i = 0; i < d.length; i += 4) {
-		if (d[i + 3] === 0) continue;
+	const total = d.length / 4;
+	const step = Math.max(1, Math.ceil(total / MAX_SAMPLES));
+	const sampled = step > 1;
+
+	// Exact colours of the sampled pixels; opaque-ish ones are preferred.
+	let opaque = 0;
+	for (let p = 0; p < total; p += step) if (d[p * 4 + 3]! >= 128) opaque++;
+	const minAlpha = opaque > 0 ? 128 : 1;
+	const exact = new Map<number, number>();
+	let visible = 0;
+	for (let p = 0; p < total; p += step) {
+		const i = p * 4;
+		if (d[i + 3]! < minAlpha) continue;
+		visible++;
 		const key = ((d[i]! << 24) | (d[i + 1]! << 16) | (d[i + 2]! << 8) | d[i + 3]!) >>> 0;
-		counts.set(key, (counts.get(key) ?? 0) + 1);
+		exact.set(key, (exact.get(key) ?? 0) + 1);
 	}
-	const colors = [...counts]
-		.sort((a, b) => b[1] - a[1])
-		.slice(0, limit)
-		.map(([key, count]) => ({ hex: toHex([(key >>> 24) & 255, (key >>> 16) & 255, (key >>> 8) & 255, key & 255]), count }));
-	return { colors, distinct: counts.size };
+	if (!visible) return { colors: [], distinct: 0, merged: false, sampled };
+
+	if (exact.size <= size) {
+		const colors = [...exact]
+			.sort((a, b) => b[1] - a[1])
+			.map(([key, count]) => ({ hex: toHex([(key >>> 24) & 255, (key >>> 16) & 255, (key >>> 8) & 255, key & 255]), count: count * step, share: count / visible }));
+		return { colors, distinct: exact.size, merged: false, sampled };
+	}
+
+	// Bins of 32 levels per channel, with the sums for their average colour.
+	const BINS = 32 * 32 * 32;
+	const count = new Uint32Array(BINS);
+	const sum = new Float64Array(BINS * 3);
+	for (const [key, n] of exact) {
+		const r = (key >>> 24) & 255,
+			g = (key >>> 16) & 255,
+			b = (key >>> 8) & 255;
+		const bin = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
+		count[bin]! += n;
+		sum[bin * 3]! += r * n;
+		sum[bin * 3 + 1]! += g * n;
+		sum[bin * 3 + 2]! += b * n;
+	}
+	const bins: { n: number; rgb: [number, number, number]; lab: [number, number, number] }[] = [];
+	for (let bin = 0; bin < BINS; bin++) {
+		const n = count[bin]!;
+		if (!n) continue;
+		const rgb: [number, number, number] = [sum[bin * 3]! / n, sum[bin * 3 + 1]! / n, sum[bin * 3 + 2]! / n];
+		bins.push({ n, rgb, lab: toLab(...rgb) });
+	}
+	bins.sort((a, b) => b.n - a.n);
+
+	const distance = (a: number[], b: number[]) => (a[0]! - b[0]!) ** 2 + (a[1]! - b[1]!) ** 2 + (a[2]! - b[2]!) ** 2;
+	const nearest = (lab: number[], centers: number[][]) => {
+		let best = 0,
+			bestD = Infinity;
+		for (let c = 0; c < centers.length; c++) {
+			const dd = distance(lab, centers[c]!);
+			if (dd < bestD) (bestD = dd), (best = c);
+		}
+		return { index: best, distance: bestD };
+	};
+
+	// Seeds: common colours, each clearly different from the ones before.
+	// When that finds fewer than asked, the required difference drops step by
+	// step, down to ΔE 6 (still visibly different).
+	const seed = (min: number) => {
+		const found: number[][] = [];
+		for (const bin of bins) {
+			if (found.length >= size) break;
+			if (!found.length || nearest(bin.lab, found).distance >= min * min) found.push(bin.lab);
+		}
+		return found;
+	};
+	let threshold = minDistance;
+	let centers = seed(threshold);
+	while (centers.length < size && threshold > 6) {
+		threshold = Math.max(6, threshold * 0.75);
+		centers = seed(threshold);
+	}
+
+	// A few k-means rounds over the bins (weighted by their pixel counts).
+	let members: { n: number; rgb: number[] }[] = [];
+	for (let round = 0; round < 4; round++) {
+		const acc = centers.map(() => ({ n: 0, lab: [0, 0, 0], rgb: [0, 0, 0] }));
+		for (const bin of bins) {
+			const a = acc[nearest(bin.lab, centers).index]!;
+			a.n += bin.n;
+			for (let k = 0; k < 3; k++) {
+				a.lab[k]! += bin.lab[k]! * bin.n;
+				a.rgb[k]! += bin.rgb[k]! * bin.n;
+			}
+		}
+		const kept = acc.filter((a) => a.n > 0);
+		centers = kept.map((a) => a.lab.map((v) => v / a.n));
+		members = kept.map((a) => ({ n: a.n, rgb: a.rgb.map((v) => v / a.n) }));
+	}
+
+	const colors = members
+		.sort((a, b) => b.n - a.n)
+		.map((m) => ({
+			hex: toHex([Math.round(m.rgb[0]!), Math.round(m.rgb[1]!), Math.round(m.rgb[2]!), 255]),
+			count: m.n * step,
+			share: m.n / visible
+		}));
+	return { colors, distinct: exact.size, merged: true, sampled };
 }
 
 export interface DiffResult {

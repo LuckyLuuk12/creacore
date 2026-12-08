@@ -11,6 +11,11 @@ export function setFileIndex(index: ProjectFileIndex | undefined): void {
 	fileIndex = index;
 }
 
+/** The cached list of project files (also used by other modules' pickers). */
+export function getFileIndex(): ProjectFileIndex | undefined {
+	return fileIndex;
+}
+
 const MAX_FILES = 200;
 
 /** Best matching project files: by name, or by path when the query has a slash. */

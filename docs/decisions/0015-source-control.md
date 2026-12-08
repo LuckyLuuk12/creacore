@@ -16,11 +16,16 @@ app, as in VS Code.
   allowed list of actions: fetch, pull (fast-forward only), pull with
   rebase, push, publish, checkout, create branch, init, stash and stash pop.
 - The `git` module shows a Source Control panel (Ctrl+Shift+G), a read-only
-  diff editor, a status bar item with the branch and ahead and behind
+  diff editor (syntax coloured: the old and new sides are rebuilt from the
+  hunks and highlighted with the code editor's grammar and theme, through
+  `highlightLines` in `text-files/code/highlight.ts`), a status bar item with the branch and ahead and behind
   counts, and colors files in the explorer through the file decoration
   registry. Status refreshes when files change and when the window gets
   focus. `git.autoFetch` fetches every few minutes; `git.smartCommit`
   commits all changes without asking when nothing is staged.
+- Files and folders that git ignores (`git status --ignored=matching`) are
+  shown faded in the explorer, with everything inside an ignored folder;
+  `git.fadeIgnored` turns it off. Fading wins over change colors.
 
 **Consequences.**
 - Git must be installed; the panel says so otherwise. The browser preview

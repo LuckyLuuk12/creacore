@@ -1,34 +1,44 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
-	import Lock from '@lucide/svelte/icons/lock';
-	import LockOpen from '@lucide/svelte/icons/lock-open';
 	import type { ImageModel } from './image-model.svelte';
 	import { keepAspect } from './raster';
 
 	/**
-	 * Resize the image (stretching its pixels) or only the canvas (keeping
-	 * the pixels at an anchor), in pixels or percent, with the aspect ratio
-	 * locked or free. Like Paint 3D's canvas panel.
+	 * Size controls for the Properties panel: the current width and height,
+	 * editable in pixels or percent, with the aspect ratio locked or free and
+	 * the image resized with the canvas (stretching its pixels) or only the
+	 * canvas (keeping the pixels at an anchor).
 	 */
-	let { model, onclose }: { model: ImageModel; onclose: () => void } = $props();
+	let { model }: { model: ImageModel } = $props();
 
 	const ANCHORS = ['top-left', 'top-center', 'top-right', 'middle-left', 'center', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right'];
 
 	let percent = $state(false);
 	let lock = $state(true);
 	let withImage = $state(true);
-	// The panel starts from the size the image has when it opens.
-	const initial = untrack(() => ({ w: model.width, h: model.height }));
-	// Small images are usually pixel art: keep their pixels sharp.
-	let smooth = $state(Math.max(initial.w, initial.h) > 256);
+	let smooth = $state(false);
 	let anchor = $state('center');
-	let width = $state(initial.w);
-	let height = $state(initial.h);
+	let width = $state(0);
+	let height = $state(0);
 
+	// The fields follow the image's size (another image, a crop, undo).
+	$effect(() => {
+		const w = model.width;
+		const h = model.height;
+		untrack(() => {
+			width = w;
+			height = h;
+			// Small images are usually pixel art: keep their pixels sharp.
+			smooth = Math.max(w, h) > 256;
+		});
+	});
+
+	const changed = $derived(width !== model.width || height !== model.height);
 	const shown = (px: number, of: number) => (percent ? Math.round((px / of) * 1000) / 10 : px);
 	const fromShown = (v: number, of: number) => (percent ? Math.round((v / 100) * of) : Math.round(v));
 
 	function change(side: 'width' | 'height', value: number) {
+		if (!Number.isFinite(value) || value <= 0) return;
 		const px = Math.max(1, fromShown(value, side === 'width' ? model.width : model.height));
 		if (lock) ({ width, height } = keepAspect(model.width, model.height, side, px));
 		else if (side === 'width') width = px;
@@ -36,8 +46,12 @@
 	}
 
 	function apply() {
-		if (width !== model.width || height !== model.height) model.resize(width, height, { scale: withImage, smooth, anchor });
-		onclose();
+		if (changed) model.resize(width, height, { scale: withImage, smooth, anchor });
+	}
+
+	function reset() {
+		width = model.width;
+		height = model.height;
 	}
 </script>
 
@@ -48,18 +62,15 @@
 		apply();
 	}}
 >
-	<h3>Resize</h3>
 	<div class="units" role="radiogroup" aria-label="Units">
 		<button type="button" class:on={!percent} onclick={() => (percent = false)}>Pixels</button>
 		<button type="button" class:on={percent} onclick={() => (percent = true)}>Percent</button>
 	</div>
 	<div class="size">
-		<label>Width <input type="number" min="1" step="any" value={shown(width, model.width)} onchange={(e) => change('width', +e.currentTarget.value)} /></label>
-		<button type="button" class="lock" title={lock ? 'Aspect ratio locked' : 'Aspect ratio free'} aria-pressed={lock} onclick={() => (lock = !lock)}>
-			{#if lock}<Lock size={14} />{:else}<LockOpen size={14} />{/if}
-		</button>
-		<label>Height <input type="number" min="1" step="any" value={shown(height, model.height)} onchange={(e) => change('height', +e.currentTarget.value)} /></label>
+		<label>Width <input type="number" min="1" step="any" value={shown(width, model.width)} disabled={!model.editable} onchange={(e) => change('width', +e.currentTarget.value)} /></label>
+		<label>Height <input type="number" min="1" step="any" value={shown(height, model.height)} disabled={!model.editable} onchange={(e) => change('height', +e.currentTarget.value)} /></label>
 	</div>
+	<label class="check"><input type="checkbox" bind:checked={lock} /> Lock aspect ratio</label>
 	<label class="check"><input type="checkbox" bind:checked={withImage} /> Resize image with canvas</label>
 	{#if withImage}
 		<label class="check"><input type="checkbox" bind:checked={smooth} /> Smooth (off keeps pixels sharp)</label>
@@ -73,25 +84,21 @@
 			</div>
 		</div>
 	{/if}
-	<p class="hint">{model.width} × {model.height} → {width} × {height} px</p>
-	<div class="buttons">
-		<button type="button" onclick={onclose}>Cancel</button>
-		<button type="submit" class="primary">Apply</button>
-	</div>
+	{#if changed}
+		<p class="hint">{model.width} × {model.height} → {width} × {height} px</p>
+		<div class="buttons">
+			<button type="button" onclick={reset}>Reset</button>
+			<button type="submit" class="primary">Apply</button>
+		</div>
+	{/if}
 </form>
 
 <style>
 	.resize {
 		display: flex;
 		flex-direction: column;
-		gap: 10px;
-		width: 250px;
+		gap: 8px;
 		font-size: var(--cc-font-size-sm);
-	}
-	h3 {
-		margin: 0;
-		font-size: var(--cc-font-size-md);
-		font-weight: 600;
 	}
 	.units {
 		display: flex;
@@ -133,20 +140,6 @@
 		background: var(--cc-bg-input, transparent);
 		color: var(--cc-fg);
 		font: inherit;
-	}
-	.lock {
-		display: grid;
-		place-items: center;
-		width: 26px;
-		height: 24px;
-		padding: 0;
-		border: none;
-		border-radius: var(--cc-radius-sm);
-		background: transparent;
-		color: var(--cc-fg-muted);
-	}
-	.lock[aria-pressed='true'] {
-		color: var(--cc-accent);
 	}
 	.check {
 		display: flex;

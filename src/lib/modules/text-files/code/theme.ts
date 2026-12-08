@@ -7,7 +7,7 @@ import { tags as t } from '@lezer/highlight';
  * Editor chrome and syntax colors from the design tokens (`--cc-syntax-*`,
  * `--cc-editor-*`), so themes and the Theme Editor style code too.
  */
-const highlight = HighlightStyle.define([
+export const highlight = HighlightStyle.define([
 	{ tag: [t.keyword, t.modifier, t.definitionKeyword, t.moduleKeyword, t.operatorKeyword], color: 'var(--cc-syntax-keyword)' },
 	{ tag: [t.controlKeyword], color: 'var(--cc-syntax-control)' },
 	{ tag: [t.string, t.special(t.string), t.regexp, t.character], color: 'var(--cc-syntax-string)' },

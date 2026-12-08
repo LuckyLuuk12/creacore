@@ -6,9 +6,15 @@ which pixels changed between two versions of an image.
 **Decision.**
 - The graphics module registers a `graphics.compare` editor. It opens from
   the explorer (**Compare Images** with two images selected,
-  **Compare With…** with one), from an image tab's context menu and from
-  the image editor's toolbar, which offers a quick pick of images with the
-  same name first.
+  **Compare With…** with one), from an image tab's context menu, from the
+  image editor's toolbar, and by dropping an image tab onto another image
+  (its tab or the middle of its editor; hold Shift to move the tab
+  instead). Modules take over such drops with
+  `editorArea.addDropHandler`.
+- The image picker uses Quick Open's cached file list and its fuzzy
+  matcher: case-insensitive, on the file name, or on the path when the
+  query has a slash. Images with the same name come first, and at most
+  100 are shown.
 - Modes: side by side, difference (green added, red removed, orange
   changed, unchanged pixels faded), swipe with a draggable divider, and
   fade. Changed pixels can be outlined in every mode. A tolerance slider

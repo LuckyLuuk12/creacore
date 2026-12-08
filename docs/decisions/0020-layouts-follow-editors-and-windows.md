@@ -28,6 +28,10 @@ page and open one next to the current window.
   copy and never written back, and `session` starts empty. Closing a
   secondary window asks about every unsaved document, because its session
   is not restored.
+- Each editor group has a "..." menu at the end of its tab strip: Close
+  All, Close Saved (tabs without unsaved changes), Close All Editors when
+  there are several groups, Split Right and Down, and Move Editor into New
+  Window. Close Saved is also a palette command for every group.
 - An editor tab dropped outside the window, or **Move Editor into New
   Window** on its context menu, opens a new window on the same folder at
   the drop point and moves the document there. It travels as the same

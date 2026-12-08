@@ -12,7 +12,10 @@ decorations" part of ADR 0004.
   and live:
   - `custom`: the title bar row holds the brand, the menu bar, the active
     document and workspace, and on Windows and Linux minimize, maximize
-    and close buttons. Empty space carries `data-tauri-drag-region`, so it
+    and close buttons. A document backed by a file shows its full path
+    instead: clicking it shows the file in the system file manager, and a
+    button beside it copies the path. The folder part is cut from the start
+    when space runs out, so the file name stays readable. Empty space carries `data-tauri-drag-region`, so it
     drags the window and double-clicking maximizes. On macOS the window
     keeps its traffic lights with an overlay title bar style, and the row
     leaves room for them.

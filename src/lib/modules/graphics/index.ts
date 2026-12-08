@@ -137,6 +137,34 @@ export const graphicsModule: ModuleDefinition = {
 				component: () => import('./panels/PropertiesPanel.svelte')
 			})
 		);
+		// Undo and redo wherever focus is (a panel, the options bar), not only on the canvas.
+		const activeImage = () => {
+			const model = app.editorArea.activeDocument?.model;
+			return model instanceof ImageModel && model.editable ? model : undefined;
+		};
+		const imageKeys = `activeEditorType == ${IMAGE_EDITOR} && !inputFocus`;
+		subs.add(
+			app.commands.register({
+				id: 'graphics.undo',
+				title: 'Undo Image Edit',
+				category: 'Graphics',
+				keybinding: 'Mod+Z',
+				when: imageKeys,
+				owner: ctx.id,
+				handler: () => activeImage()?.undo()
+			})
+		);
+		subs.add(
+			app.commands.register({
+				id: 'graphics.redo',
+				title: 'Redo Image Edit',
+				category: 'Graphics',
+				keybinding: ['Mod+Y', 'Mod+Shift+Z'],
+				when: imageKeys,
+				owner: ctx.id,
+				handler: () => activeImage()?.redo()
+			})
+		);
 		subs.add(
 			app.workspaces.register({
 				id: 'graphics',

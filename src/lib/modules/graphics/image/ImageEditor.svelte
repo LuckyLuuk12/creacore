@@ -212,6 +212,41 @@
 			ctx.setLineDash([]);
 		}
 
+		// Crop frame: the rest is dimmed, with thirds and handles.
+		const crop = settings.tool === 'crop' && model.editable ? model.cropRect : undefined;
+		if (crop) {
+			const r = { x: o.x + crop.x * zoom, y: o.y + crop.y * zoom, w: crop.w * zoom, h: crop.h * zoom };
+			ctx.save();
+			ctx.beginPath();
+			ctx.rect(0, 0, w, h);
+			ctx.rect(r.x, r.y, r.w, r.h);
+			ctx.fillStyle = 'rgba(0, 0, 0, 0.55)';
+			ctx.fill('evenodd');
+			ctx.lineWidth = 1;
+			ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+			ctx.beginPath();
+			for (const f of [1 / 3, 2 / 3]) {
+				ctx.moveTo(Math.round(r.x + r.w * f) + 0.5, r.y);
+				ctx.lineTo(Math.round(r.x + r.w * f) + 0.5, r.y + r.h);
+				ctx.moveTo(r.x, Math.round(r.y + r.h * f) + 0.5);
+				ctx.lineTo(r.x + r.w, Math.round(r.y + r.h * f) + 0.5);
+			}
+			ctx.stroke();
+			ctx.strokeStyle = '#ffffff';
+			ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+			ctx.fillStyle = '#ffffff';
+			ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
+			for (const [hx, hy] of [
+				[0, 0], [0.5, 0], [1, 0], [1, 0.5], [1, 1], [0.5, 1], [0, 1], [0, 0.5]
+			]) {
+				const cx = Math.round(r.x + r.w * hx!);
+				const cy = Math.round(r.y + r.h * hy!);
+				ctx.fillRect(cx - 4, cy - 4, 8, 8);
+				ctx.strokeRect(cx - 4.5, cy - 4.5, 9, 9);
+			}
+			ctx.restore();
+		}
+
 		// Brush outline under the pointer.
 		const tool = settings.tool;
 		if (pointer && PAINT_TOOLS.has(tool) && tool !== 'shape' && !spaceDown && model.editable) {
@@ -241,7 +276,7 @@
 
 	// Redraw when the model, the view or the settings change.
 	$effect(() => {
-		void [model.revision, model.width, model.height, model.transparent, model.selection, model.floating, zoom, panX, panY, settings.showGrid, settings.tool];
+		void [model.revision, model.width, model.height, model.transparent, model.selection, model.floating, model.cropRect, zoom, panX, panY, settings.showGrid, settings.tool];
 		untrack(schedule);
 	});
 
@@ -364,6 +399,130 @@
 		if (previousTool && previousTool !== 'picker') paint.update({ tool: previousTool });
 	}
 
+	// Crop
+
+	type CropHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'move';
+	let cropDrag: { handle: CropHandle | 'new'; from: Point; start: Rect } | undefined;
+	let cropHover = $state<CropHandle | undefined>(undefined);
+
+	const fullRect = (): Rect => ({ x: 0, y: 0, w: model.width, h: model.height });
+
+	// The Crop tool starts from the selection, or the whole image; other tools drop the frame.
+	// The previous tool is remembered for the colour picker, also when another panel picks it.
+	let lastTool: ToolId = untrack(() => settings.tool);
+	$effect(() => {
+		const tool = settings.tool;
+		untrack(() => {
+			if (tool === 'picker' && lastTool !== 'picker') previousTool = lastTool;
+			lastTool = tool;
+			if (tool === 'crop') {
+				if (!model.cropRect && model.editable) {
+					if (model.floating) model.commitFloating();
+					model.cropRect = model.selection ?? fullRect();
+					model.selection = undefined;
+				}
+			} else if (model.cropRect) model.cropRect = undefined;
+			schedule();
+		});
+	});
+
+	// A new size (crop, resize, undo) resets the crop frame to the whole image.
+	$effect(() => {
+		void [model.width, model.height];
+		untrack(() => {
+			if (settings.tool === 'crop' && model.editable) model.cropRect = fullRect();
+			// A fitted view stays fitted when the size changes.
+			if (fitted && model.loaded) fit();
+		});
+	});
+
+	function cropHandleAt(clientX: number, clientY: number): CropHandle | undefined {
+		const r = model.cropRect;
+		if (!r || !host) return undefined;
+		const box = host.getBoundingClientRect();
+		const o = origin();
+		const x = clientX - box.left;
+		const y = clientY - box.top;
+		const L = o.x + r.x * zoom;
+		const T = o.y + r.y * zoom;
+		const R = L + r.w * zoom;
+		const B = T + r.h * zoom;
+		const near = 7;
+		const nx = Math.abs(x - L) <= near ? 'w' : Math.abs(x - R) <= near ? 'e' : '';
+		const ny = Math.abs(y - T) <= near ? 'n' : Math.abs(y - B) <= near ? 's' : '';
+		if (nx && ny) return (ny + nx) as CropHandle;
+		if (nx && y > T && y < B) return nx as CropHandle;
+		if (ny && x > L && x < R) return ny as CropHandle;
+		if (x > L && x < R && y > T && y < B) return 'move';
+		return undefined;
+	}
+
+	function dragCrop(p: Point, keepShape: boolean) {
+		const d = cropDrag!;
+		const W = model.width;
+		const H = model.height;
+		const s = d.start;
+		const px = Math.max(0, Math.min(W, Math.round(p.x)));
+		const py = Math.max(0, Math.min(H, Math.round(p.y)));
+		if (d.handle === 'move') {
+			const x = Math.max(0, Math.min(W - s.w, s.x + Math.round(p.x - d.from.x)));
+			const y = Math.max(0, Math.min(H - s.h, s.y + Math.round(p.y - d.from.y)));
+			model.cropRect = { x, y, w: s.w, h: s.h };
+			return;
+		}
+		let x0 = s.x;
+		let y0 = s.y;
+		let x1 = s.x + s.w;
+		let y1 = s.y + s.h;
+		if (d.handle === 'new') {
+			x0 = Math.max(0, Math.min(W, Math.round(d.from.x)));
+			y0 = Math.max(0, Math.min(H, Math.round(d.from.y)));
+			x1 = px;
+			y1 = py;
+		} else {
+			if (d.handle.includes('w')) x0 = px;
+			if (d.handle.includes('e')) x1 = px;
+			if (d.handle.includes('n')) y0 = py;
+			if (d.handle.includes('s')) y1 = py;
+		}
+		// The fixed corner is where the drag did not move.
+		const left = x1 < x0;
+		const up = y1 < y0;
+		let w = Math.max(1, Math.abs(x1 - x0));
+		let h = Math.max(1, Math.abs(y1 - y0));
+		const aspect = model.cropAspect ?? (keepShape ? s.w / s.h : undefined);
+		const fx = d.handle === 'new' ? x0 : d.handle.includes('w') ? s.x + s.w : s.x;
+		const fy = d.handle === 'new' ? y0 : d.handle.includes('n') ? s.y + s.h : s.y;
+		if (aspect) {
+			if (d.handle === 'n' || d.handle === 's') w = Math.max(1, Math.round(h * aspect));
+			else h = Math.max(1, Math.round(w / aspect));
+			// Shrink to stay inside the image.
+			const roomX = left ? fx : W - fx;
+			const roomY = up ? fy : H - fy;
+			const scale = Math.min(1, roomX / w, roomY / h);
+			w = Math.max(1, Math.floor(w * scale));
+			h = Math.max(1, Math.floor(h * scale));
+		}
+		let x = d.handle === 'n' || d.handle === 's' ? Math.round(s.x + s.w / 2 - w / 2) : left ? fx - w : fx;
+		let y = d.handle === 'e' || d.handle === 'w' ? Math.round(s.y + s.h / 2 - h / 2) : up ? fy - h : fy;
+		if (!aspect) {
+			x = Math.min(x0, x1);
+			y = Math.min(y0, y1);
+		}
+		x = Math.max(0, Math.min(W - w, x));
+		y = Math.max(0, Math.min(H - h, y));
+		model.cropRect = { x, y, w: Math.min(w, W), h: Math.min(h, H) };
+	}
+
+	function applyCrop() {
+		const r = model.cropRect && clampRect(model.cropRect, model.width, model.height);
+		if (!r) return;
+		if (r.x === 0 && r.y === 0 && r.w === model.width && r.h === model.height) return;
+		model.crop(r);
+		model.cropRect = fullRect();
+		schedule();
+	}
+
 	// Pointer input
 
 	let panning: { x: number; y: number; panX: number; panY: number } | undefined;
@@ -391,6 +550,13 @@
 			if (tool === 'text') return;
 		}
 		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+		if (tool === 'crop') {
+			const start = model.cropRect ?? fullRect();
+			const handle = cropHandleAt(event.clientX, event.clientY);
+			if (event.detail === 2 && handle === 'move') return applyCrop();
+			cropDrag = { handle: handle ?? 'new', from: p, start };
+			return;
+		}
 		if (tool === 'select') {
 			if (inside(p, model.selection) && event.button === 0) {
 				if (!model.floating) model.liftSelection();
@@ -417,10 +583,13 @@
 	function onPointerMove(event: PointerEvent) {
 		const p = toImage(event.clientX, event.clientY);
 		pointer = p;
+		if (settings.tool === 'crop' && !cropDrag) cropHover = cropHandleAt(event.clientX, event.clientY);
 		if (panning) {
 			panX = panning.panX + event.clientX - panning.x;
 			panY = panning.panY + event.clientY - panning.y;
 			fitted = false;
+		} else if (cropDrag) {
+			dragCrop(p, event.shiftKey);
 		} else if (selecting) {
 			selecting = { ...selecting, to: { x: Math.max(0, Math.min(model.width - 1, p.x)), y: Math.max(0, Math.min(model.height - 1, p.y)) } };
 		} else if (moving) {
@@ -434,6 +603,7 @@
 
 	function onPointerUp() {
 		panning = undefined;
+		cropDrag = undefined;
 		moving = undefined;
 		if (selecting) {
 			const r = rectBetween(selecting.from, selecting.to);
@@ -479,6 +649,8 @@
 			model.selection = { x: 0, y: 0, w: model.width, h: model.height };
 			setTool('select');
 		} else if (mod) handled = false;
+		else if (settings.tool === 'crop' && event.key === 'Enter') applyCrop();
+		else if (settings.tool === 'crop' && event.key === 'Escape') model.cropRect = fullRect();
 		else if (event.key === 'Escape') {
 			if (painter.active) painter.cancel();
 			else if (model.floating) model.cancelFloating();
@@ -496,7 +668,7 @@
 			model.moveFloating(f.x + dx, f.y + dy);
 		} else if (event.key === ' ') spaceDown = true;
 		else {
-			const tools: Record<string, ToolId> = { s: 'select', p: 'pencil', b: 'brush', e: 'eraser', g: 'fill', i: 'picker', u: 'shape', t: 'text', h: 'pan', a: 'spray', m: 'marker' };
+			const tools: Record<string, ToolId> = { s: 'select', c: 'crop', p: 'pencil', b: 'brush', e: 'eraser', g: 'fill', i: 'picker', u: 'shape', t: 'text', h: 'pan', a: 'spray', m: 'marker' };
 			const zooms: Record<string, () => void> = { '+': () => stepZoom(1), '=': () => stepZoom(1), '-': () => stepZoom(-1), '0': fit, '1': () => setZoom(1) };
 			if (tools[key] && model.editable) setTool(tools[key]);
 			else if (zooms[event.key]) zooms[event.key]!();
@@ -514,6 +686,18 @@
 	const cursor = $derived(
 		spaceDown || settings.tool === 'pan' || !model.editable
 			? 'grab'
+			: settings.tool === 'crop'
+				? cropHover === 'move'
+					? 'move'
+					: cropHover === 'n' || cropHover === 's'
+						? 'ns-resize'
+						: cropHover === 'e' || cropHover === 'w'
+							? 'ew-resize'
+							: cropHover === 'nw' || cropHover === 'se'
+								? 'nwse-resize'
+								: cropHover === 'ne' || cropHover === 'sw'
+									? 'nesw-resize'
+									: 'crosshair'
 			: settings.tool === 'select'
 				? pointer && inside(pointer, model.selection)
 					? 'move'
@@ -551,6 +735,7 @@
 		oncut={() => copy(true)}
 		onpaste={pasteFromClipboard}
 		onchanged={schedule}
+		onapplycrop={applyCrop}
 	/>
 	<div class="body">
 		{#if model.editable}

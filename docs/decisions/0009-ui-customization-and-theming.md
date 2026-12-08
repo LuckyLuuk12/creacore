@@ -90,6 +90,11 @@ The Theme Editor edits the *active* theme live:
 - Lengths get a numeric field.
 - Every value has a free-text field, validated with `CSS.supports`.
 
+The theme button in the toolbar toggles light and dark while only the
+built-in themes exist. Once a custom theme is saved it opens a list of all
+themes (System, the built-in ones, then custom ones), with Toggle
+Light/Dark and the Theme Editor below.
+
 Theme files are YAML: `name`, `kind`, and `tokens` with short names such as
 `accent`. JSON is accepted on import because it is valid YAML.
 

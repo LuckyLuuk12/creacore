@@ -86,7 +86,8 @@ export class GitModel {
 		this.#disposables.add(
 			app.fileDecorations.register({
 				id: 'git',
-				provide: (path, isFolder) => (isFolder ? this.#folderDecoration(path) : this.#decorations.get(this.#key(path)))
+				provide: (path, isFolder) =>
+					this.#ignoredDecoration(path) ?? (isFolder ? this.#folderDecoration(path) : this.#decorations.get(this.#key(path)))
 			})
 		);
 		const onFocus = () => this.scheduleRefresh();

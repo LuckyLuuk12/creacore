@@ -3,11 +3,14 @@
 	import Heart from '@lucide/svelte/icons/heart';
 	import Plus from '@lucide/svelte/icons/plus';
 	import ArrowLeftRight from '@lucide/svelte/icons/arrow-left-right';
+	import Pipette from '@lucide/svelte/icons/pipette';
+	import Monitor from '@lucide/svelte/icons/monitor';
+	import ColorPicker from './ColorPicker.svelte';
 	import { getApp } from '#lib/app/app-context.ts';
 	import type { PanelProps } from '#lib/workspace/registry/panel-registry.ts';
 	import { DEFAULT_COLORS, paintState } from '../paint-state.svelte';
 	import { ImageModel } from '../image/image-model.svelte';
-	import { cssColor, parseHex, toHex } from '../image/raster';
+	import { cssColor, parseHex, toHex, type Palette } from '../image/raster';
 
 	/**
 	 * Colours for the image editor: the current primary and secondary colour,
@@ -25,27 +28,45 @@
 		return m instanceof ImageModel ? m : undefined;
 	});
 
-	// Colours of the active image, recounted a moment after it changes.
-	let found = $state<{ hex: string; count: number }[]>([]);
-	let distinct = $state(0);
+	// The palette of the active image, extracted again a moment after it changes.
+	const PALETTE_SIZES = [8, 16, 32, 64];
+	const paletteSize = $derived(s?.paletteSize ?? 16);
+	let palette = $state.raw<Palette | undefined>(undefined);
 	$effect(() => {
 		const m = model;
+		const size = paletteSize;
 		void m?.revision;
 		if (!m || !m.loaded || s?.collapsed.includes('image')) {
-			found = [];
+			palette = undefined;
 			return;
 		}
-		const timer = setTimeout(() => {
-			const result = m.colors();
-			found = result.colors;
-			distinct = result.distinct;
-		}, 250);
+		const timer = setTimeout(() => (palette = m.palette(size)), 250);
 		return () => clearTimeout(timer);
 	});
+	const found = $derived(palette?.colors ?? []);
+	const shares = $derived(new Map(found.map((c) => [c.hex, c.share])));
+	const percent = (share: number) => (share >= 0.1 ? `${Math.round(share * 100)}%` : share >= 0.001 ? `${(share * 100).toFixed(1)}%` : '<0.1%');
+	const paletteNote = $derived.by(() => {
+		if (!palette?.distinct) return '';
+		const n = palette.distinct.toLocaleString();
+		const about = palette.sampled ? 'about ' : '';
+		return palette.merged ? `${found.length} main colours of ${about}${n}, similar shades merged` : `All ${about}${n} colours`;
+	});
+
+	function addPaletteToCustom() {
+		if (!paint) return;
+		const existing = s?.custom ?? [];
+		const added = found.map((c) => c.hex).filter((hex) => !existing.some((e) => e.toLowerCase() === hex.toLowerCase()));
+		paint.update({ custom: [...added, ...existing].slice(0, 64) });
+	}
+
+	/** Which colour the picker and the hex field edit. */
+	let target = $state<'primary' | 'secondary'>('primary');
+	const current = $derived(s ? s[target] : '#000000ff');
 
 	let hexInput = $state('');
 	$effect(() => {
-		hexInput = s?.primary ?? '';
+		hexInput = current;
 	});
 
 	function pick(hex: string, event: MouseEvent) {
@@ -53,23 +74,36 @@
 		paint?.update(event.button === 2 ? { secondary: hex } : { primary: hex });
 	}
 
-	function setPrimaryHex(value: string) {
-		const v = value.trim();
-		if (/^#?([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v)) paint?.update({ primary: toHex(parseHex(v)) });
+	function setTarget(hex: string) {
+		paint?.update(target === 'primary' ? { primary: hex } : { secondary: hex });
 	}
 
-	const alpha = $derived(s ? parseHex(s.primary)[3] : 255);
+	function setHex(value: string) {
+		const v = value.trim();
+		if (/^#?([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v)) setTarget(toHex(parseHex(v)));
+	}
 
-	function setAlpha(value: number) {
-		if (!s) return;
-		const [r, g, b] = parseHex(s.primary);
-		paint?.update({ primary: toHex([r, g, b, value]) });
+	/** The image editor's colour picker tool; it returns to the previous tool after one pick. */
+	function pickFromImage() {
+		paint?.update({ tool: 'picker' });
+	}
+
+	// Chromium (and WebView2) can pick a colour anywhere on the screen.
+	const screenPicker = typeof window !== 'undefined' && 'EyeDropper' in window;
+	async function pickFromScreen() {
+		try {
+			const dropper = new (window as unknown as { EyeDropper: new () => { open: () => Promise<{ sRGBHex: string }> } }).EyeDropper();
+			const { sRGBHex } = await dropper.open();
+			setTarget(toHex([...parseHex(sRGBHex).slice(0, 3), 255] as [number, number, number, number]));
+		} catch {
+			// Cancelled with Escape.
+		}
 	}
 
 	const sections = $derived([
 		{ id: 'default', title: 'Default colours', colors: DEFAULT_COLORS, removable: undefined },
 		{ id: 'favorites', title: 'Favourites', colors: s?.favorites ?? [], removable: 'favorites' as const },
-		{ id: 'image', title: model ? `In this image${distinct ? ` (${distinct > found.length ? `top ${found.length} of ${distinct}` : distinct})` : ''}` : 'In this image', colors: found.map((f) => f.hex), removable: undefined },
+		{ id: 'image', title: 'In this image', colors: found.map((f) => f.hex), removable: undefined },
 		{ id: 'custom', title: 'Custom colours', colors: s?.custom ?? [], removable: 'custom' as const }
 	]);
 </script>
@@ -78,24 +112,42 @@
 	<div class="panel">
 		<div class="current">
 			<div class="pair">
-				<label class="big" title="Primary colour (left click)" style:--c={cssColor(s.primary)}>
-					<input type="color" value={s.primary.slice(0, 7)} oninput={(e) => paint.update({ primary: toHex([...parseHex(e.currentTarget.value).slice(0, 3), alpha] as [number, number, number, number]) })} />
-				</label>
+				<button
+					type="button"
+					class="big"
+					class:target={target === 'primary'}
+					title="Primary colour (left click). Click to edit it."
+					aria-pressed={target === 'primary'}
+					style:--c={cssColor(s.primary)}
+					onclick={() => (target = 'primary')}
+				></button>
 				<button type="button" class="swap" title="Swap (X)" onclick={() => paint.swapColors()}><ArrowLeftRight size={12} /></button>
-				<label class="big secondary" title="Secondary colour (right click)" style:--c={cssColor(s.secondary)}>
-					<input type="color" value={s.secondary.slice(0, 7)} oninput={(e) => paint.update({ secondary: e.currentTarget.value })} />
-				</label>
+				<button
+					type="button"
+					class="big secondary"
+					class:target={target === 'secondary'}
+					title="Secondary colour (right click). Click to edit it."
+					aria-pressed={target === 'secondary'}
+					style:--c={cssColor(s.secondary)}
+					onclick={() => (target = 'secondary')}
+				></button>
 			</div>
 			<div class="fields">
-				<input class="hex" aria-label="Primary colour (hex)" bind:value={hexInput} onchange={() => setPrimaryHex(hexInput)} spellcheck="false" />
-				<label class="alpha" title="Opacity of the primary colour">
-					α <input type="range" min="0" max="255" value={alpha} oninput={(e) => setAlpha(+e.currentTarget.value)} />
-				</label>
+				<div class="hex-row">
+					<input class="hex" aria-label={`${target === 'primary' ? 'Primary' : 'Secondary'} colour (hex)`} bind:value={hexInput} onchange={() => setHex(hexInput)} spellcheck="false" />
+					<button type="button" class="tool" class:on={s.tool === 'picker'} title="Pick a colour from the image (I)" aria-label="Pick from image" onclick={pickFromImage}><Pipette size={14} /></button>
+					{#if screenPicker}
+						<button type="button" class="tool" title="Pick a colour anywhere on the screen" aria-label="Pick from screen" onclick={pickFromScreen}><Monitor size={14} /></button>
+					{/if}
+				</div>
 				<div class="row-actions">
-					<button type="button" title="Add the primary colour to favourites" onclick={() => paint.addTo('favorites', s.primary)}><Heart size={13} /> Favourite</button>
-					<button type="button" title="Add the primary colour to custom colours" onclick={() => paint.addTo('custom', s.primary)}><Plus size={13} /> Custom</button>
+					<button type="button" title="Add this colour to favourites" onclick={() => paint.addTo('favorites', current)}><Heart size={13} /> Favourite</button>
+					<button type="button" title="Add this colour to custom colours" onclick={() => paint.addTo('custom', current)}><Plus size={13} /> Custom</button>
 				</div>
 			</div>
+		</div>
+		<div class="picker-wrap">
+			<ColorPicker value={current} onchange={setTarget} />
 		</div>
 
 		{#each sections as section (section.id)}
@@ -106,6 +158,26 @@
 					{section.title}
 				</button>
 				{#if !collapsed}
+					{#if section.id === 'image' && model}
+						<div class="palette-bar">
+							<div class="sizes" role="radiogroup" aria-label="Number of colours">
+								{#each PALETTE_SIZES as n (n)}
+									<button type="button" role="radio" aria-checked={paletteSize === n} class:on={paletteSize === n} onclick={() => paint.update({ paletteSize: n })}>{n}</button>
+								{/each}
+							</div>
+							<button type="button" class="text-button" disabled={!found.length} title="Add these colours to Custom colours" onclick={addPaletteToCustom}>
+								<Plus size={12} aria-hidden="true" /> Custom
+							</button>
+						</div>
+						{#if found.length}
+							<div class="strip" aria-hidden="true">
+								{#each found as c (c.hex)}
+									<span style:--c={cssColor(c.hex)} style:flex-grow={Math.max(c.share, 0.004)}></span>
+								{/each}
+							</div>
+						{/if}
+						{#if paletteNote}<p class="note">{paletteNote}</p>{/if}
+					{/if}
 					{#if section.colors.length}
 						<div class="swatches">
 							{#each section.colors as color, i (`${color}-${i}`)}
@@ -114,7 +186,7 @@
 									class="swatch"
 									class:selected={color === s.primary}
 									style:--c={cssColor(color)}
-									title={`${color}${section.removable ? ' (middle click to remove)' : ''}`}
+									title={`${color}${section.id === 'image' && shares.has(color) ? `, ${percent(shares.get(color)!)} of the image` : ''}${section.removable ? ' (middle click to remove)' : ''}`}
 									aria-label={color}
 									onmousedown={(e) => {
 										if (e.button === 1 && section.removable) {
@@ -139,6 +211,79 @@
 {/if}
 
 <style>
+	.palette-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px;
+		margin: 2px 0 6px;
+	}
+	.sizes {
+		display: flex;
+		border: var(--cc-border-width) solid var(--cc-border);
+		border-radius: var(--cc-radius-sm);
+		overflow: hidden;
+	}
+	.sizes button {
+		padding: 1px 7px;
+		border: none;
+		background: transparent;
+		color: var(--cc-fg-muted);
+		font: inherit;
+		font-size: var(--cc-font-size-xs);
+		cursor: pointer;
+	}
+	.sizes button + button {
+		border-left: var(--cc-border-width) solid var(--cc-border);
+	}
+	.sizes button:hover {
+		background: var(--cc-bg-hover);
+	}
+	.sizes button.on {
+		background: var(--cc-accent-muted);
+		color: var(--cc-fg);
+	}
+	.text-button {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		padding: 1px 6px;
+		border: var(--cc-border-width) solid var(--cc-border);
+		border-radius: var(--cc-radius-sm);
+		background: transparent;
+		color: var(--cc-fg-muted);
+		font: inherit;
+		font-size: var(--cc-font-size-xs);
+		cursor: pointer;
+	}
+	.text-button:hover:not(:disabled) {
+		background: var(--cc-bg-hover);
+		color: var(--cc-fg);
+	}
+	.text-button:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+	/* How much of the image each colour covers. */
+	.strip {
+		display: flex;
+		height: 14px;
+		margin-bottom: 4px;
+		border-radius: var(--cc-radius-sm);
+		overflow: hidden;
+		box-shadow: inset 0 0 0 1px var(--cc-border);
+	}
+	.strip span {
+		flex-basis: 0;
+		min-width: 1px;
+		background: var(--c);
+	}
+	.note {
+		margin: 0 0 4px;
+		color: var(--cc-fg-subtle);
+		font-size: var(--cc-font-size-xs);
+	}
 	.panel {
 		display: flex;
 		flex-direction: column;
@@ -152,8 +297,7 @@
 	.current {
 		display: flex;
 		gap: 10px;
-		padding-bottom: 8px;
-		border-bottom: 1px solid var(--cc-border);
+		padding-bottom: 4px;
 	}
 	.pair {
 		position: relative;
@@ -182,11 +326,11 @@
 		bottom: 0;
 		z-index: 0;
 	}
-	.big input {
-		opacity: 0;
-		width: 100%;
-		height: 100%;
-		cursor: pointer;
+	/* The colour the picker edits is outlined and on top. */
+	.big.target {
+		z-index: 2;
+		outline: 2px solid var(--cc-accent);
+		outline-offset: 1px;
 	}
 	.swap {
 		position: absolute;
@@ -218,16 +362,36 @@
 		font-family: var(--cc-font-mono, monospace);
 		font-size: var(--cc-font-size-xs);
 	}
-	.alpha {
+	.hex-row {
 		display: flex;
-		align-items: center;
-		gap: 6px;
-		color: var(--cc-fg-muted);
+		gap: 4px;
 	}
-	.alpha input {
+	.hex-row .hex {
 		flex: 1;
 		min-width: 0;
-		accent-color: var(--cc-accent);
+	}
+	.tool {
+		display: grid;
+		place-items: center;
+		width: 24px;
+		height: 22px;
+		padding: 0;
+		border: 1px solid var(--cc-border);
+		border-radius: var(--cc-radius-sm);
+		background: transparent;
+		color: var(--cc-fg-muted);
+	}
+	.tool:hover {
+		color: var(--cc-fg);
+		background: var(--cc-bg-hover);
+	}
+	.tool.on {
+		border-color: var(--cc-accent);
+		color: var(--cc-accent);
+	}
+	.picker-wrap {
+		padding: 4px 0 10px;
+		border-bottom: 1px solid var(--cc-border);
 	}
 	.row-actions {
 		display: flex;

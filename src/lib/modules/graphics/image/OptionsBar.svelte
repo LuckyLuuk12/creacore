@@ -36,7 +36,6 @@
 	import { paintState, type ShapeKind } from '../paint-state.svelte';
 	import type { ImageModel } from './image-model.svelte';
 	import { EFFECTS } from './raster';
-	import ResizePanel from './ResizePanel.svelte';
 
 	interface Props {
 		model: ImageModel;
@@ -49,13 +48,14 @@
 		oncut: () => void;
 		onpaste: () => void;
 		onchanged: () => void;
+		onapplycrop: () => void;
 	}
-	let { model, zoom, fitted, onzoom, onfit, onactual, oncopy, oncut, onpaste, onchanged }: Props = $props();
+	let { model, zoom, fitted, onzoom, onfit, onactual, oncopy, oncut, onpaste, onchanged, onapplycrop }: Props = $props();
 	const app = getApp();
 	const paint = $derived(paintState.current!);
 	const s = $derived(paint.settings);
 
-	let open = $state<'resize' | 'effects' | 'history' | undefined>(undefined);
+	let open = $state<'effects' | 'history' | undefined>(undefined);
 
 	const SHAPES: { id: ShapeKind; label: string; icon: Component }[] = [
 		{ id: 'line', label: 'Line', icon: Minus },
@@ -73,6 +73,50 @@
 
 	const sized = $derived(['pencil', 'brush', 'soft', 'spray', 'marker', 'eraser', 'shape'].includes(s.tool));
 	const smoothable = $derived(['brush', 'eraser', 'shape', 'text', 'soft'].includes(s.tool));
+
+	const ASPECTS = [
+		{ id: 'free', label: 'Free', ratio: undefined },
+		{ id: 'original', label: 'Original', ratio: -1 },
+		{ id: '1:1', label: '1:1', ratio: 1 },
+		{ id: '4:3', label: '4:3', ratio: 4 / 3 },
+		{ id: '3:2', label: '3:2', ratio: 3 / 2 },
+		{ id: '16:9', label: '16:9', ratio: 16 / 9 },
+		{ id: '3:4', label: '3:4', ratio: 3 / 4 },
+		{ id: '9:16', label: '9:16', ratio: 9 / 16 }
+	];
+	let aspectKey = $state('free');
+
+	function setAspect(id: string) {
+		aspectKey = id;
+		const a = ASPECTS.find((x) => x.id === id);
+		const ratio = a?.ratio === -1 ? model.width / model.height : a?.ratio;
+		model.cropAspect = ratio;
+		const r = model.cropRect;
+		if (!ratio || !r) return;
+		// Fit the largest frame of that shape inside the current one, centred.
+		let w = r.w;
+		let h = Math.round(w / ratio);
+		if (h > r.h) {
+			h = r.h;
+			w = Math.round(h * ratio);
+		}
+		model.cropRect = { x: r.x + Math.round((r.w - w) / 2), y: r.y + Math.round((r.h - h) / 2), w: Math.max(1, w), h: Math.max(1, h) };
+	}
+
+	function setCrop(change: Partial<{ x: number; y: number; w: number; h: number }>) {
+		const r = model.cropRect;
+		if (!r) return;
+		const next = { ...r, ...change };
+		const ratio = model.cropAspect;
+		if (ratio && change.w !== undefined) next.h = Math.round(next.w / ratio);
+		else if (ratio && change.h !== undefined) next.w = Math.round(next.h * ratio);
+		next.w = Math.max(1, Math.min(model.width, Math.round(next.w)));
+		next.h = Math.max(1, Math.min(model.height, Math.round(next.h)));
+		next.x = Math.max(0, Math.min(model.width - next.w, Math.round(next.x)));
+		next.y = Math.max(0, Math.min(model.height - next.h, Math.round(next.y)));
+		model.cropRect = next;
+		onchanged();
+	}
 
 	function act(action: () => void) {
 		action();
@@ -145,6 +189,22 @@
 			{#if s.tool === 'picker'}
 				<span class="note">Left click picks the primary colour, right click the secondary</span>
 			{/if}
+			{#if s.tool === 'crop' && model.cropRect}
+				{@const r = model.cropRect}
+				<label class="field">X <input class="num" type="number" min="0" max={model.width - 1} value={r.x} onchange={(e) => setCrop({ x: +e.currentTarget.value })} /></label>
+				<label class="field">Y <input class="num" type="number" min="0" max={model.height - 1} value={r.y} onchange={(e) => setCrop({ y: +e.currentTarget.value })} /></label>
+				<label class="field">W <input class="num" type="number" min="1" max={model.width} value={r.w} onchange={(e) => setCrop({ w: +e.currentTarget.value })} /></label>
+				<label class="field">H <input class="num" type="number" min="1" max={model.height} value={r.h} onchange={(e) => setCrop({ h: +e.currentTarget.value })} /></label>
+				<label class="field">
+					Aspect
+					<select class="select" value={aspectKey} onchange={(e) => setAspect(e.currentTarget.value)}>
+						{#each ASPECTS as a (a.id)}<option value={a.id}>{a.label}</option>{/each}
+					</select>
+				</label>
+				<button type="button" class="text-button primary" title="Crop to the frame (Enter, or double-click inside it)" onclick={onapplycrop}>Crop</button>
+				<button type="button" class="text-button" title="Reset the frame to the whole image (Esc)" onclick={() => (model.cropRect = { x: 0, y: 0, w: model.width, h: model.height })}>Reset</button>
+				<span class="note">Drag the edges, or drag a new frame. Shift keeps the shape.</span>
+			{/if}
 			{#if s.tool === 'select'}
 				<IconButton icon={Crop} size={15} label="Crop to Selection" disabled={!model.selection} onclick={() => act(() => model.selection && model.crop(model.selection))} />
 				<IconButton icon={Copy} size={15} label="Copy (Ctrl+C)" onclick={oncopy} />
@@ -174,14 +234,7 @@
 		</div>
 		<span class="sep"></span>
 		{#if model.editable}
-			<div class="anchor">
-				<IconButton icon={Scaling} size={15} label="Resize Image or Canvas" active={open === 'resize'} onclick={() => (open = open === 'resize' ? undefined : 'resize')} />
-				{#if open === 'resize'}
-					<div class="popover" use:closeOnOutside>
-						<ResizePanel {model} onclose={() => (open = undefined)} />
-					</div>
-				{/if}
-			</div>
+			<IconButton icon={Scaling} size={15} label="Resize (in the Properties panel)" onclick={() => app.workbench.showPanel('graphics.properties')} />
 			<IconButton icon={RotateCcw} size={15} label="Rotate Left" onclick={() => act(() => model.rotate(-1))} />
 			<IconButton icon={RotateCw} size={15} label="Rotate Right" onclick={() => act(() => model.rotate(1))} />
 			<IconButton icon={FlipHorizontal} size={15} label="Flip Horizontally" onclick={() => act(() => model.flip('horizontal'))} />
@@ -270,6 +323,24 @@
 		accent-color: var(--cc-accent);
 	}
 	.num,
+	.text-button {
+		height: 22px;
+		padding: 0 10px;
+		border: 1px solid var(--cc-border);
+		border-radius: var(--cc-radius-sm);
+		background: transparent;
+		color: var(--cc-fg);
+		font: inherit;
+		white-space: nowrap;
+	}
+	.text-button:hover {
+		background: var(--cc-bg-hover);
+	}
+	.text-button.primary {
+		border-color: var(--cc-accent);
+		background: var(--cc-accent);
+		color: var(--cc-fg-on-accent, #fff);
+	}
 	.select {
 		height: 22px;
 		padding: 0 4px;

@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { getApp } from '#lib/app/app-context.ts';
 	import { isTauri } from '#lib/core/platform/platform.ts';
-	import { isMacPlatform } from '#lib/app/native.ts';
+	import { isMacPlatform, revealInFileManager } from '#lib/app/native.ts';
+	import { basename, dirname } from '#lib/core/paths/paths.ts';
+	import Copy from '@lucide/svelte/icons/copy';
+	import Check from '@lucide/svelte/icons/check';
 	import MenuBar from './MenuBar.svelte';
 	import WindowControls from './WindowControls.svelte';
 
@@ -17,14 +20,39 @@
 	const mac = isMacPlatform();
 	const activeDocument = $derived(app.editorArea.activeDocument);
 	const folder = $derived(app.project.name);
+	const path = $derived(activeDocument?.resource);
+	const separator = $derived(path?.includes('\\') ? '\\' : '/');
+
+	let copied = $state(false);
+	let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+	async function copyPath() {
+		if (!path) return;
+		await navigator.clipboard.writeText(path);
+		copied = true;
+		clearTimeout(copiedTimer);
+		copiedTimer = setTimeout(() => (copied = false), 1200);
+	}
+
+	function reveal() {
+		if (path) revealInFileManager(path).catch((error: unknown) => app.reportError(error, 'Could not show the file'));
+	}
 </script>
 
 <header class="titlebar" class:custom class:mac={desktop && custom && mac} data-tauri-drag-region={custom || undefined}>
 	<MenuBar />
 	<div class="title" data-tauri-drag-region={custom || undefined} title={activeDocument?.resource}>
 		{#if custom}
-			<span class="document" data-tauri-drag-region>{activeDocument ? `${activeDocument.title}${activeDocument.dirty ? ' •' : ''}` : 'CreaCore'}</span>
-			{#if folder}<span class="workspace" data-tauri-drag-region title={app.project.root}>{folder}</span>{/if}
+			{#if path}
+				<button type="button" class="path" title={desktop ? 'Show in file manager' : path} onclick={reveal}>
+					<span class="dir"><bdi dir="ltr">{dirname(path)}{separator}</bdi></span><span class="name">{basename(path)}</span>{#if activeDocument?.dirty}<span class="dirty"> •</span>{/if}
+				</button>
+				<button type="button" class="copy" title={copied ? 'Copied' : 'Copy path'} aria-label="Copy path" onclick={copyPath}>
+					{#if copied}<Check size={13} aria-hidden="true" />{:else}<Copy size={13} aria-hidden="true" />{/if}
+				</button>
+			{:else}
+				<span class="document" data-tauri-drag-region>{activeDocument ? `${activeDocument.title}${activeDocument.dirty ? ' •' : ''}` : 'CreaCore'}</span>
+				{#if folder}<span class="workspace" data-tauri-drag-region title={app.project.root}>{folder}</span>{/if}
+			{/if}
 		{/if}
 	</div>
 	{#if desktop && custom && !mac}
@@ -52,9 +80,9 @@
 	.title {
 		grid-column: 2;
 		display: flex;
-		align-items: baseline;
+		align-items: center;
 		justify-content: center;
-		gap: var(--cc-space-3);
+		gap: var(--cc-space-1);
 		min-width: 0;
 		padding: 0 var(--cc-space-4);
 		overflow: hidden;
@@ -64,6 +92,53 @@
 	.document {
 		overflow: hidden;
 		text-overflow: ellipsis;
+		color: var(--cc-fg);
+	}
+	.path {
+		display: flex;
+		min-width: 0;
+		padding: 2px 6px;
+		border: none;
+		border-radius: var(--cc-radius-sm);
+		background: transparent;
+		color: var(--cc-fg);
+		font: inherit;
+		cursor: pointer;
+	}
+	.path:hover {
+		background: var(--cc-bg-hover);
+	}
+	.path:hover .name {
+		text-decoration: underline;
+	}
+	/* The folder part gives way first, cut from the start so the file name stays. */
+	.dir {
+		overflow: hidden;
+		color: var(--cc-fg-subtle);
+		text-overflow: ellipsis;
+		direction: rtl;
+	}
+	.name {
+		flex: none;
+	}
+	.dirty {
+		flex: none;
+		color: var(--cc-fg-muted);
+	}
+	.copy {
+		display: grid;
+		flex: none;
+		place-items: center;
+		width: 22px;
+		height: 22px;
+		border: none;
+		border-radius: var(--cc-radius-sm);
+		background: transparent;
+		color: var(--cc-fg-subtle);
+		cursor: pointer;
+	}
+	.copy:hover {
+		background: var(--cc-bg-hover);
 		color: var(--cc-fg);
 	}
 	.workspace {

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Component } from 'svelte';
 	import SquareDashed from '@lucide/svelte/icons/square-dashed';
+	import Crop from '@lucide/svelte/icons/crop';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Brush from '@lucide/svelte/icons/brush';
 	import Droplet from '@lucide/svelte/icons/droplet';
@@ -21,6 +22,7 @@
 
 	const TOOLS: { id: ToolId; label: string; key: string; icon: Component }[] = [
 		{ id: 'select', label: 'Select', key: 'S', icon: SquareDashed },
+		{ id: 'crop', label: 'Crop', key: 'C', icon: Crop },
 		{ id: 'pencil', label: 'Pencil (hard pixels)', key: 'P', icon: Pencil },
 		{ id: 'brush', label: 'Brush', key: 'B', icon: Brush },
 		{ id: 'soft', label: 'Soft Brush', key: '', icon: Droplet },

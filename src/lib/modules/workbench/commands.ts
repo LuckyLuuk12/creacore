@@ -273,6 +273,13 @@ export function workbenchCommands(app: Application): CommandDescriptor[] {
 			handler: () => ea.closeAll()
 		},
 		{
+			id: 'editor.closeSaved',
+			title: 'Close Saved Editors',
+			category: 'View',
+			when: ContextKeys.activeEditor,
+			handler: () => ea.closeSaved()
+		},
+		{
 			id: 'editor.splitRight',
 			title: 'Split Editor Right',
 			category: 'View',

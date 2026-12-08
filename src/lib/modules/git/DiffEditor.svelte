@@ -4,6 +4,7 @@
 	import { git, nativeErrorMessage } from '#lib/app/native-project.ts';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
+	import { highlightLines, type Token } from '#lib/modules/text-files/code/highlight.ts';
 	import type { DiffModel } from './state.svelte';
 
 	/** Read-only unified diff of one file (working tree or staged). */
@@ -33,10 +34,13 @@
 		return () => sub.dispose();
 	});
 
-	type Line = { kind: 'add' | 'del' | 'hunk' | 'meta' | 'ctx'; text: string; old?: number; new?: number };
-	const lines = $derived.by((): Line[] => {
-		if (!text) return [];
-		const out: Line[] = [];
+	/** `side` and `at`: the line's place in the old or new text rebuilt from the hunks, for highlighting. */
+	type Line = { kind: 'add' | 'del' | 'hunk' | 'meta' | 'ctx'; text: string; old?: number; new?: number; side?: 'old' | 'new'; at?: number };
+	const parsed = $derived.by(() => {
+		const lines: Line[] = [];
+		const oldSide: string[] = [];
+		const newSide: string[] = [];
+		if (!text) return { lines, old: '', next: '' };
 		let oldNo = 0;
 		let newNo = 0;
 		for (const raw of text.split('\n')) {
@@ -44,15 +48,44 @@
 			if (hunk) {
 				oldNo = Number(hunk[1]);
 				newNo = Number(hunk[2]);
-				out.push({ kind: 'hunk', text: raw });
+				lines.push({ kind: 'hunk', text: raw });
 			} else if (/^(diff |index |--- |\+\+\+ |new file|deleted file|similarity|rename |old mode|new mode|\\ No newline)/.test(raw)) {
-				out.push({ kind: 'meta', text: raw });
-			} else if (raw.startsWith('+')) out.push({ kind: 'add', text: raw.slice(1), new: newNo++ });
-			else if (raw.startsWith('-')) out.push({ kind: 'del', text: raw.slice(1), old: oldNo++ });
-			else if (raw.startsWith(' ')) out.push({ kind: 'ctx', text: raw.slice(1), old: oldNo++, new: newNo++ });
+				continue;
+			} else if (raw.startsWith('+')) {
+				lines.push({ kind: 'add', text: raw.slice(1), new: newNo++, side: 'new', at: newSide.length });
+				newSide.push(raw.slice(1));
+			} else if (raw.startsWith('-')) {
+				lines.push({ kind: 'del', text: raw.slice(1), old: oldNo++, side: 'old', at: oldSide.length });
+				oldSide.push(raw.slice(1));
+			} else if (raw.startsWith(' ')) {
+				lines.push({ kind: 'ctx', text: raw.slice(1), old: oldNo++, new: newNo++, side: 'new', at: newSide.length });
+				oldSide.push(raw.slice(1));
+				newSide.push(raw.slice(1));
+			}
 		}
-		return out.filter((l) => l.kind !== 'meta');
+		return { lines, old: oldSide.join('\n'), next: newSide.join('\n') };
 	});
+	const lines = $derived(parsed.lines);
+
+	// Syntax colours: each side is rebuilt from the hunks and highlighted as code of the file's type.
+	let tokens = $state.raw<{ old?: Token[][]; next?: Token[][] }>({});
+	$effect(() => {
+		const { old, next } = parsed;
+		const path = model.path;
+		let cancelled = false;
+		void Promise.all([highlightLines(old, path), highlightLines(next, path)])
+			.then(([o, n]) => {
+				if (!cancelled) tokens = { old: o, next: n };
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+		};
+	});
+	const tokensOf = (line: Line): Token[] | undefined => {
+		const side = line.side === 'old' ? tokens.old : tokens.next;
+		return line.at === undefined ? undefined : side?.[line.at];
+	};
 </script>
 
 <div class="diff">
@@ -70,11 +103,14 @@
 	{:else}
 		<div class="lines" role="table" aria-label="Diff">
 			{#each lines as line, i (i)}
+				{@const parts = tokensOf(line)}
 				<div class="line {line.kind}" role="row">
 					<span class="no" role="cell">{line.old ?? ''}</span>
 					<span class="no" role="cell">{line.new ?? ''}</span>
 					<span class="sign" role="cell">{line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ''}</span>
-					<span class="code" role="cell">{line.text}</span>
+					<span class="code" role="cell"
+						>{#if parts}{#each parts as part, p (p)}<span class={part.cls}>{part.text}</span>{/each}{:else}{line.text}{/if}</span
+					>
 				</div>
 			{/each}
 		</div>

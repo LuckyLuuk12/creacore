@@ -1,6 +1,7 @@
 import type { MenuDefinition, MenuEntry } from '#lib/core/menus/menu-registry.ts';
 import { MenuIds } from '#lib/core/menus/menu-registry.ts';
 import { ToolbarZones, type ToolbarItem } from '#lib/core/toolbar/toolbar-registry.ts';
+import ThemeButton from '#lib/shell/ThemeButton.svelte';
 
 export const WorkbenchMenus = {
 	file: 'file',
@@ -87,7 +88,8 @@ export const workbenchMenuItems: MenuEntry[] = [
 export const workbenchToolbarItems: ToolbarItem[] = [
 	{ id: 'workbench.commandPalette', label: 'Command Palette', zone: ToolbarZones.end, order: 10, command: 'workbench.showCommands' },
 	{ id: 'workbench.toggleBottomPanel', label: 'Toggle Bottom Panel', zone: ToolbarZones.end, order: 15, command: 'workbench.toggleBottomCollapse' },
-	{ id: 'workbench.toggleTheme', label: 'Toggle Light/Dark', zone: ToolbarZones.end, order: 20, command: 'preferences.toggleTheme' },
+	// Toggles light and dark; a theme list once custom themes exist.
+	{ id: 'workbench.toggleTheme', label: 'Color Theme', zone: ToolbarZones.end, order: 20, component: ThemeButton },
 	{ id: 'workbench.plugins', label: 'Plugins', zone: ToolbarZones.end, order: 28, command: 'preferences.openPlugins' },
 	{ id: 'workbench.settings', label: 'Settings', zone: ToolbarZones.end, order: 30, command: 'preferences.openSettings' }
 ];

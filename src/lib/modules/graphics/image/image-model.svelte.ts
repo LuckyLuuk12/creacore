@@ -2,7 +2,7 @@ import { nativeErrorMessage, readImage } from '#lib/app/native-project.ts';
 import { fnv1a, packHistory, unpackHistory } from '#lib/app/undo-history.ts';
 import type { Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { extname } from '#lib/core/paths/paths.ts';
-import { anchorOffset, applyEffect, clampRect, countColors, parseHex, type ColorCount, type EffectId, type Rect } from './raster';
+import { anchorOffset, applyEffect, clampRect, extractPalette, parseHex, type EffectId, type Palette, type Rect } from './raster';
 
 /** Extensions the image editor opens. */
 export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'bmp', 'ico', 'svg', 'avif', 'tif', 'tiff', 'tga', 'qoi', 'pbm', 'pgm', 'ppm', 'pnm'];
@@ -131,6 +131,10 @@ export class ImageModel {
 	revision = $state(0);
 	selection = $state.raw<Rect | undefined>(undefined);
 	floating = $state.raw<Floating | undefined>(undefined);
+	/** The crop frame while the Crop tool is active (view state, not history). */
+	cropRect = $state.raw<Rect | undefined>(undefined);
+	/** Width / height the crop frame keeps, or undefined for free. */
+	cropAspect = $state<number | undefined>(undefined);
 
 	#entries: HistoryEntry[] = [];
 	index = $state(0);
@@ -139,7 +143,7 @@ export class ImageModel {
 	fileHash = '';
 	#loading: Promise<void> | undefined;
 	#listeners = new Set<() => void>();
-	#colors: { revision: number; result: { colors: ColorCount[]; distinct: number } } | undefined;
+	#colors: { revision: number; size: number; result: Palette } | undefined;
 
 	constructor(public path: string) {}
 
@@ -529,9 +533,11 @@ export class ImageModel {
 	}
 
 	/** Colours used in the image by frequency (cached per revision). */
-	colors(): { colors: ColorCount[]; distinct: number } {
-		if (!this.canvas) return { colors: [], distinct: 0 };
-		if (this.#colors?.revision !== this.revision) this.#colors = { revision: this.revision, result: countColors(this.imageData(), 96) };
+	/** The image's colour palette (see `extractPalette`), cached per revision and size. */
+	palette(size: number): Palette {
+		if (!this.canvas) return { colors: [], distinct: 0, merged: false, sampled: false };
+		if (this.#colors?.revision !== this.revision || this.#colors.size !== size)
+			this.#colors = { revision: this.revision, size, result: extractPalette(this.imageData(), size) };
 		return this.#colors.result;
 	}
 
