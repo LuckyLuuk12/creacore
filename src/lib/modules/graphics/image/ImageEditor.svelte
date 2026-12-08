@@ -1,0 +1,689 @@
+<script lang="ts">
+	import { onMount, untrack } from 'svelte';
+	import { getApp } from '#lib/app/app-context.ts';
+	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
+	import { paintState, type ToolId } from '../paint-state.svelte';
+	import type { ImageModel } from './image-model.svelte';
+	import { PAINT_TOOLS, Painter, type Point } from './painter';
+	import { clampRect, cssColor, hardenAlpha, rectBetween, toHex, type Rect } from './raster';
+	import ToolStrip from './ToolStrip.svelte';
+	import OptionsBar from './OptionsBar.svelte';
+
+	/**
+	 * Image editor in the spirit of Paint 3D: brushes, fill, shapes, text,
+	 * selections with copy and paste, effects, resizing and an undo history
+	 * that survives closing the tab. The pixels live in the model's canvas;
+	 * this view draws it with zoom and pan, plus the stroke in progress, a
+	 * pixel grid and the selection.
+	 */
+	let { editor }: EditorProps = $props();
+	const app = getApp();
+	const model = $derived(editor.document.model as ImageModel);
+	const paint = $derived(paintState.current!);
+	const settings = $derived(paint.settings);
+
+	let host = $state<HTMLDivElement>();
+	let view = $state<HTMLCanvasElement>();
+	let root = $state<HTMLDivElement>();
+	let zoom = $state(1);
+	let panX = $state(0);
+	let panY = $state(0);
+	let fitted = $state(true);
+	let pointer = $state<Point | undefined>(undefined);
+	let spaceDown = $state(false);
+	let previousTool: ToolId | undefined;
+
+	const MIN_ZOOM = 0.02;
+	const MAX_ZOOM = 96;
+
+	const painter = $derived(new Painter(model, () => schedule()));
+
+	// Text being typed with the Text tool, in image coordinates.
+	let text = $state<{ x: number; y: number; value: string } | undefined>(undefined);
+	let textArea = $state<HTMLTextAreaElement>();
+
+	function size() {
+		return { w: host?.clientWidth ?? 1, h: host?.clientHeight ?? 1 };
+	}
+
+	function origin() {
+		const { w, h } = size();
+		return { x: Math.round(w / 2 + panX - (model.width * zoom) / 2), y: Math.round(h / 2 + panY - (model.height * zoom) / 2) };
+	}
+
+	function toImage(clientX: number, clientY: number): Point {
+		const rect = host!.getBoundingClientRect();
+		const o = origin();
+		return { x: (clientX - rect.left - o.x) / zoom, y: (clientY - rect.top - o.y) / zoom };
+	}
+
+	function fitZoom(): number {
+		const { w, h } = size();
+		const fit = Math.min((w - 48) / (model.width || 1), (h - 48) / (model.height || 1));
+		// Small pixel art scales up by whole steps so its pixels stay square.
+		return fit > 1 ? Math.max(1, Math.floor(fit)) : fit;
+	}
+
+	function fit() {
+		zoom = Math.max(MIN_ZOOM, fitZoom());
+		panX = panY = 0;
+		fitted = true;
+		schedule();
+	}
+
+	function setZoom(next: number, around?: { x: number; y: number }) {
+		next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next));
+		if (around) {
+			const { w, h } = size();
+			const cx = around.x - w / 2 - panX;
+			const cy = around.y - h / 2 - panY;
+			panX -= cx * (next / zoom - 1);
+			panY -= cy * (next / zoom - 1);
+		}
+		zoom = next;
+		fitted = false;
+		schedule();
+	}
+
+	function stepZoom(direction: 1 | -1) {
+		const steps = [0.05, 0.1, 0.25, 0.33, 0.5, 0.67, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96];
+		const next = direction > 0 ? steps.find((s) => s > zoom + 1e-6) : [...steps].reverse().find((s) => s < zoom - 1e-6);
+		setZoom(next ?? zoom);
+	}
+
+	// Drawing
+
+	let frame = 0;
+	let checker: CanvasPattern | null = null;
+	let scratch: HTMLCanvasElement | undefined;
+
+	function schedule() {
+		if (frame) return;
+		frame = requestAnimationFrame(() => {
+			frame = 0;
+			draw();
+		});
+	}
+
+	function checkerPattern(ctx: CanvasRenderingContext2D): CanvasPattern | null {
+		if (checker) return checker;
+		const tile = document.createElement('canvas');
+		tile.width = tile.height = 16;
+		const t = tile.getContext('2d')!;
+		t.fillStyle = '#ffffff';
+		t.fillRect(0, 0, 16, 16);
+		t.fillStyle = '#d9d9d9';
+		t.fillRect(0, 0, 8, 8);
+		t.fillRect(8, 8, 8, 8);
+		checker = ctx.createPattern(tile, 'repeat');
+		return checker;
+	}
+
+	function draw() {
+		if (!view || !host) return;
+		const dpr = window.devicePixelRatio || 1;
+		const { w, h } = size();
+		if (view.width !== Math.round(w * dpr) || view.height !== Math.round(h * dpr)) {
+			view.width = Math.round(w * dpr);
+			view.height = Math.round(h * dpr);
+		}
+		const ctx = view.getContext('2d')!;
+		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		ctx.clearRect(0, 0, w, h);
+		const source = model.canvas;
+		if (!source || !model.loaded) return;
+		const o = origin();
+		const W = model.width * zoom;
+		const H = model.height * zoom;
+
+		// Background: a checkerboard for transparency, or white.
+		ctx.fillStyle = model.transparent ? (checkerPattern(ctx) ?? '#fff') : '#ffffff';
+		ctx.fillRect(o.x, o.y, W, H);
+
+		// The image, with the stroke in progress and floating pixels.
+		ctx.save();
+		ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * o.x, dpr * o.y);
+		ctx.imageSmoothingEnabled = zoom < 1;
+		if (painter.active && painter.layer && painter.erasing) {
+			scratch ??= document.createElement('canvas');
+			if (scratch.width !== source.width || scratch.height !== source.height) {
+				scratch.width = source.width;
+				scratch.height = source.height;
+			}
+			const s = scratch.getContext('2d')!;
+			s.globalCompositeOperation = 'copy';
+			s.drawImage(source, 0, 0);
+			s.globalCompositeOperation = 'destination-out';
+			s.globalAlpha = painter.opacity;
+			s.drawImage(painter.layer, 0, 0);
+			s.globalAlpha = 1;
+			s.globalCompositeOperation = 'source-over';
+			ctx.drawImage(scratch, 0, 0);
+		} else {
+			ctx.drawImage(source, 0, 0);
+			if (painter.active && painter.layer) {
+				ctx.globalAlpha = painter.opacity;
+				ctx.drawImage(painter.layer, 0, 0);
+				ctx.globalAlpha = 1;
+			}
+		}
+		const floating = model.floating;
+		if (floating) ctx.drawImage(floating.canvas, floating.x, floating.y);
+		ctx.restore();
+
+		// Pixel grid, once pixels are large enough to see.
+		if (settings.showGrid && zoom >= 6) {
+			const x0 = Math.max(0, Math.floor(-o.x / zoom));
+			const x1 = Math.min(model.width, Math.ceil((w - o.x) / zoom));
+			const y0 = Math.max(0, Math.floor(-o.y / zoom));
+			const y1 = Math.min(model.height, Math.ceil((h - o.y) / zoom));
+			const crisp = (v: number) => (Math.round(v * dpr) + 0.5) / dpr;
+			ctx.beginPath();
+			for (let x = x0; x <= x1; x++) {
+				const sx = crisp(o.x + x * zoom);
+				ctx.moveTo(sx, o.y + y0 * zoom);
+				ctx.lineTo(sx, o.y + y1 * zoom);
+			}
+			for (let y = y0; y <= y1; y++) {
+				const sy = crisp(o.y + y * zoom);
+				ctx.moveTo(o.x + x0 * zoom, sy);
+				ctx.lineTo(o.x + x1 * zoom, sy);
+			}
+			ctx.lineWidth = 1 / dpr;
+			ctx.strokeStyle = 'rgba(128, 128, 128, 0.45)';
+			ctx.stroke();
+		}
+
+		// Image edge.
+		ctx.lineWidth = 1 / dpr;
+		ctx.strokeStyle = 'rgba(128, 128, 128, 0.6)';
+		ctx.strokeRect(o.x - 0.5 / dpr, o.y - 0.5 / dpr, W + 1 / dpr, H + 1 / dpr);
+
+		// Selection, or the rectangle being dragged.
+		const sel = selecting ? rectBetween(selecting.from, selecting.to) : model.selection;
+		if (sel) {
+			const r = { x: o.x + sel.x * zoom, y: o.y + sel.y * zoom, w: sel.w * zoom, h: sel.h * zoom };
+			ctx.lineWidth = 1;
+			ctx.strokeStyle = '#ffffff';
+			ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+			ctx.setLineDash([4, 4]);
+			ctx.strokeStyle = '#000000';
+			ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
+			ctx.setLineDash([]);
+		}
+
+		// Brush outline under the pointer.
+		const tool = settings.tool;
+		if (pointer && PAINT_TOOLS.has(tool) && tool !== 'shape' && !spaceDown && model.editable) {
+			const s = paint.size * zoom;
+			ctx.lineWidth = 1;
+			if (tool === 'pencil') {
+				const offset = Math.floor((paint.size - 1) / 2);
+				const px = o.x + (Math.floor(pointer.x) - offset) * zoom;
+				const py = o.y + (Math.floor(pointer.y) - offset) * zoom;
+				ctx.strokeStyle = 'rgba(0, 0, 0, 0.75)';
+				ctx.strokeRect(px + 0.5, py + 0.5, s - 1, s - 1);
+				ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
+				ctx.strokeRect(px - 0.5, py - 0.5, s + 1, s + 1);
+			} else if (s >= 4) {
+				for (const [color, extra] of [
+					['rgba(0, 0, 0, 0.75)', 0],
+					['rgba(255, 255, 255, 0.75)', 1]
+				] as const) {
+					ctx.strokeStyle = color;
+					ctx.beginPath();
+					ctx.arc(o.x + pointer.x * zoom, o.y + pointer.y * zoom, s / 2 + extra, 0, Math.PI * 2);
+					ctx.stroke();
+				}
+			}
+		}
+	}
+
+	// Redraw when the model, the view or the settings change.
+	$effect(() => {
+		void [model.revision, model.width, model.height, model.transparent, model.selection, model.floating, zoom, panX, panY, settings.showGrid, settings.tool];
+		untrack(schedule);
+	});
+
+	onMount(() => {
+		const observer = new ResizeObserver(() => {
+			if (fitted) fit();
+			schedule();
+		});
+		observer.observe(host!);
+		void model.load().then(() => {
+			fit();
+			schedule();
+		});
+		const onPaste = (event: ClipboardEvent) => {
+			if (!root?.contains(document.activeElement) || document.activeElement === textArea) return;
+			const item = [...(event.clipboardData?.items ?? [])].find((i) => i.type.startsWith('image/'));
+			const file = item?.getAsFile();
+			if (!file) return;
+			event.preventDefault();
+			void pasteBlob(file);
+		};
+		window.addEventListener('paste', onPaste);
+		return () => {
+			observer.disconnect();
+			window.removeEventListener('paste', onPaste);
+			if (frame) cancelAnimationFrame(frame);
+			painter.cancel();
+		};
+	});
+
+	// Editing actions
+
+	function canEdit(): boolean {
+		if (model.editable) return true;
+		app.notifications.info(model.vector ? 'Vector images are view only' : 'The image is not loaded');
+		return false;
+	}
+
+	async function pasteBlob(blob: Blob) {
+		if (!canEdit()) return;
+		const bitmap = await createImageBitmap(blob);
+		// At the selection, else the top left of what is in view.
+		const o = origin();
+		const at = model.selection ?? { x: Math.max(0, Math.floor(-o.x / zoom)), y: Math.max(0, Math.floor(-o.y / zoom)) };
+		model.paste(bitmap, at.x, at.y);
+		bitmap.close();
+		paint.update({ tool: 'select' });
+		host?.focus();
+		schedule();
+	}
+
+	async function pasteFromClipboard() {
+		try {
+			for (const item of await navigator.clipboard.read()) {
+				const type = item.types.find((t) => t.startsWith('image/'));
+				if (type) return void (await pasteBlob(await item.getType(type)));
+			}
+			app.notifications.info('No image on the clipboard');
+		} catch (error) {
+			app.reportError(error, 'Could not paste');
+		}
+	}
+
+	async function copy(cut = false) {
+		if (!model.loaded) return;
+		if (model.floating) model.commitFloating();
+		const canvas = model.copySelection();
+		const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+		if (!blob) return;
+		try {
+			await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+			if (cut && model.selection) model.clearSelection('Cut');
+		} catch (error) {
+			app.reportError(error, 'Could not copy');
+		}
+	}
+
+	function commitText() {
+		const t = text;
+		text = undefined;
+		if (!t || !t.value.trim()) return;
+		const s = settings;
+		const font = `${s.italic ? 'italic ' : ''}${s.bold ? 'bold ' : ''}${s.fontSize}px "${s.font}", sans-serif`;
+		const lines = t.value.split('\n');
+		const measure = model.ctx;
+		measure.font = font;
+		const width = Math.ceil(Math.max(...lines.map((l) => measure.measureText(l).width))) + 4;
+		const lineHeight = Math.ceil(s.fontSize * 1.25);
+		const rect = clampRect({ x: t.x, y: t.y, w: width, h: lineHeight * lines.length + 4 }, model.width, model.height);
+		if (!rect) return;
+		const layer = document.createElement('canvas');
+		layer.width = model.width;
+		layer.height = model.height;
+		const l = layer.getContext('2d', { willReadFrequently: true })!;
+		l.font = font;
+		l.textBaseline = 'top';
+		l.fillStyle = cssColor(s.primary);
+		lines.forEach((line, i) => l.fillText(line, t.x, t.y + i * lineHeight));
+		if (!s.antialias) {
+			const data = l.getImageData(rect.x, rect.y, rect.w, rect.h);
+			hardenAlpha(data);
+			l.putImageData(data, rect.x, rect.y);
+		}
+		const before = model.imageData(rect);
+		const ctx = model.ctx;
+		ctx.save();
+		ctx.globalAlpha = s.opacity;
+		ctx.drawImage(layer, 0, 0);
+		ctx.restore();
+		model.record('Text', rect, before);
+	}
+
+	function pickColor(p: Point, secondary: boolean) {
+		const x = Math.floor(p.x);
+		const y = Math.floor(p.y);
+		if (x < 0 || y < 0 || x >= model.width || y >= model.height) return;
+		const [r, g, b, a] = model.ctx.getImageData(x, y, 1, 1).data;
+		const hex = toHex([r!, g!, b!, a!]);
+		paint.update(secondary ? { secondary: hex } : { primary: hex });
+		if (previousTool && previousTool !== 'picker') paint.update({ tool: previousTool });
+	}
+
+	// Pointer input
+
+	let panning: { x: number; y: number; panX: number; panY: number } | undefined;
+	let selecting = $state<{ from: Point; to: Point } | undefined>(undefined);
+	let moving: { from: Point; x: number; y: number } | undefined;
+
+	function inside(p: Point, r: Rect | undefined): boolean {
+		return !!r && p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h;
+	}
+
+	function onPointerDown(event: PointerEvent) {
+		host!.focus();
+		const p = toImage(event.clientX, event.clientY);
+		const tool = settings.tool;
+		if (event.button === 1 || spaceDown || tool === 'pan' || (!model.editable && event.button === 0)) {
+			(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+			panning = { x: event.clientX, y: event.clientY, panX, panY };
+			return;
+		}
+		if (event.button !== 0 && event.button !== 2) return;
+		if (!canEdit()) return;
+		const secondary = event.button === 2;
+		if (text) {
+			commitText();
+			if (tool === 'text') return;
+		}
+		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+		if (tool === 'select') {
+			if (inside(p, model.selection) && event.button === 0) {
+				if (!model.floating) model.liftSelection();
+				const f = model.floating!;
+				moving = { from: p, x: f.x, y: f.y };
+			} else {
+				if (model.floating) model.commitFloating();
+				model.selection = undefined;
+				selecting = { from: p, to: p };
+			}
+			schedule();
+			return;
+		}
+		if (model.floating) model.commitFloating();
+		if (tool === 'picker') return pickColor(p, secondary);
+		if (tool === 'text') {
+			text = { x: Math.floor(p.x), y: Math.floor(p.y), value: '' };
+			queueMicrotask(() => textArea?.focus());
+			return;
+		}
+		painter.begin(tool, p, secondary, $state.snapshot(settings) as typeof settings, paint.size);
+	}
+
+	function onPointerMove(event: PointerEvent) {
+		const p = toImage(event.clientX, event.clientY);
+		pointer = p;
+		if (panning) {
+			panX = panning.panX + event.clientX - panning.x;
+			panY = panning.panY + event.clientY - panning.y;
+			fitted = false;
+		} else if (selecting) {
+			selecting = { ...selecting, to: { x: Math.max(0, Math.min(model.width - 1, p.x)), y: Math.max(0, Math.min(model.height - 1, p.y)) } };
+		} else if (moving) {
+			model.moveFloating(moving.x + Math.round(p.x - moving.from.x), moving.y + Math.round(p.y - moving.from.y));
+		} else if (painter.active) {
+			painter.move(p, event.shiftKey);
+			return;
+		}
+		schedule();
+	}
+
+	function onPointerUp() {
+		panning = undefined;
+		moving = undefined;
+		if (selecting) {
+			const r = rectBetween(selecting.from, selecting.to);
+			selecting = undefined;
+			model.selection = r.w > 1 || r.h > 1 ? clampRect(r, model.width, model.height) : undefined;
+		}
+		if (painter.active) painter.end();
+		schedule();
+	}
+
+	function onWheel(event: WheelEvent) {
+		event.preventDefault();
+		if (event.altKey && PAINT_TOOLS.has(settings.tool)) {
+			paint.setSize(paint.size * (event.deltaY < 0 ? 1.15 : 1 / 1.15) + (event.deltaY < 0 ? 1 : -1));
+			schedule();
+			return;
+		}
+		const rect = host!.getBoundingClientRect();
+		const factor = Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.0015));
+		setZoom(zoom * factor, { x: event.clientX - rect.left, y: event.clientY - rect.top });
+	}
+
+	function setTool(tool: ToolId) {
+		if (model.floating && tool !== 'select') model.commitFloating();
+		if (text) commitText();
+		if (tool === 'picker' && settings.tool !== 'picker') previousTool = settings.tool;
+		paint.update({ tool });
+		host?.focus();
+		schedule();
+	}
+
+	function onKeyDown(event: KeyboardEvent) {
+		if (event.target === textArea) return;
+		const mod = event.ctrlKey || event.metaKey;
+		const key = event.key.toLowerCase();
+		let handled = true;
+		if (mod && key === 'z' && !event.shiftKey) model.undo();
+		else if (mod && (key === 'y' || (key === 'z' && event.shiftKey))) model.redo();
+		else if (mod && key === 'c') void copy();
+		else if (mod && key === 'x') void copy(true);
+		else if (mod && key === 'a' && model.editable) {
+			if (model.floating) model.commitFloating();
+			model.selection = { x: 0, y: 0, w: model.width, h: model.height };
+			setTool('select');
+		} else if (mod) handled = false;
+		else if (event.key === 'Escape') {
+			if (painter.active) painter.cancel();
+			else if (model.floating) model.cancelFloating();
+			else model.selection = undefined;
+		} else if (event.key === 'Enter' && model.floating) model.commitFloating();
+		else if ((event.key === 'Delete' || event.key === 'Backspace') && model.selection && model.editable) {
+			if (model.floating) model.deleteFloating();
+			else model.clearSelection();
+		} else if (event.key.startsWith('Arrow') && model.selection && model.editable) {
+			const step = event.shiftKey ? 10 : 1;
+			if (!model.floating) model.liftSelection();
+			const f = model.floating!;
+			const dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0;
+			const dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0;
+			model.moveFloating(f.x + dx, f.y + dy);
+		} else if (event.key === ' ') spaceDown = true;
+		else {
+			const tools: Record<string, ToolId> = { s: 'select', p: 'pencil', b: 'brush', e: 'eraser', g: 'fill', i: 'picker', u: 'shape', t: 'text', h: 'pan', a: 'spray', m: 'marker' };
+			const zooms: Record<string, () => void> = { '+': () => stepZoom(1), '=': () => stepZoom(1), '-': () => stepZoom(-1), '0': fit, '1': () => setZoom(1) };
+			if (tools[key] && model.editable) setTool(tools[key]);
+			else if (zooms[event.key]) zooms[event.key]!();
+			else if (key === 'x') paint.swapColors();
+			else if (event.key === '[') paint.setSize(paint.size - Math.max(1, paint.size * 0.1));
+			else if (event.key === ']') paint.setSize(paint.size + Math.max(1, paint.size * 0.1));
+			else handled = false;
+		}
+		if (handled) {
+			event.preventDefault();
+			schedule();
+		}
+	}
+
+	const cursor = $derived(
+		spaceDown || settings.tool === 'pan' || !model.editable
+			? 'grab'
+			: settings.tool === 'select'
+				? pointer && inside(pointer, model.selection)
+					? 'move'
+					: 'crosshair'
+				: settings.tool === 'text'
+					? 'text'
+					: PAINT_TOOLS.has(settings.tool) && paint.size * zoom >= 4 && settings.tool !== 'shape'
+						? 'none'
+						: 'crosshair'
+	);
+
+	const textStyle = $derived.by(() => {
+		if (!text) return '';
+		void [zoom, panX, panY];
+		const o = origin();
+		return [
+			`left:${o.x + text.x * zoom}px`,
+			`top:${o.y + text.y * zoom}px`,
+			`font:${settings.italic ? 'italic ' : ''}${settings.bold ? 'bold ' : ''}${settings.fontSize * zoom}px "${settings.font}", sans-serif`,
+			`color:${cssColor(settings.primary)}`,
+			`line-height:${Math.ceil(settings.fontSize * 1.25) * zoom}px`
+		].join(';');
+	});
+</script>
+
+<div class="image-editor" bind:this={root}>
+	<OptionsBar
+		{model}
+		{zoom}
+		{fitted}
+		onzoom={stepZoom}
+		onfit={fit}
+		onactual={() => setZoom(1)}
+		oncopy={() => copy()}
+		oncut={() => copy(true)}
+		onpaste={pasteFromClipboard}
+		onchanged={schedule}
+	/>
+	<div class="body">
+		{#if model.editable}
+			<ToolStrip tool={settings.tool} onselect={setTool} />
+		{/if}
+		<!-- The canvas takes pointer and wheel input; keys work while it has focus. -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+		<div
+			class="canvas"
+			bind:this={host}
+			style:cursor
+			role="application"
+			aria-label={`${editor.document.title}: image editor`}
+			tabindex="0"
+			onpointerdown={onPointerDown}
+			onpointermove={onPointerMove}
+			onpointerup={onPointerUp}
+			onpointercancel={onPointerUp}
+			onpointerleave={() => {
+				pointer = undefined;
+				schedule();
+			}}
+			onwheel={onWheel}
+			onkeydown={onKeyDown}
+			onkeyup={(e) => {
+				if (e.key === ' ') spaceDown = false;
+			}}
+			oncontextmenu={(e) => e.preventDefault()}
+			ondblclick={() => {
+				if (!model.editable || settings.tool === 'pan') {
+					if (fitted) setZoom(1);
+					else fit();
+				}
+			}}
+		>
+			<canvas bind:this={view}></canvas>
+			{#if text}
+				<textarea
+					bind:this={textArea}
+					class="text-input"
+					style={textStyle}
+					bind:value={text.value}
+					rows={Math.max(1, text.value.split('\n').length)}
+					spellcheck="false"
+					aria-label="Text"
+					onkeydown={(e) => {
+						if (e.key === 'Escape') text = undefined;
+						else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) commitText();
+						else return;
+						e.preventDefault();
+						host?.focus();
+					}}
+				></textarea>
+			{/if}
+			{#if model.error}
+				<p class="message">Cannot show "{editor.document.title}": {model.error}</p>
+			{:else if !model.loaded}
+				<p class="message">Loading…</p>
+			{/if}
+		</div>
+	</div>
+	<div class="footer">
+		<span class="path" title={model.path}>{model.path}</span>
+		<span>
+			{#if pointer && pointer.x >= 0 && pointer.y >= 0 && pointer.x < model.width && pointer.y < model.height}{Math.floor(pointer.x)}, {Math.floor(pointer.y)} ·
+			{/if}{#if model.selection}selection {model.selection.w} × {model.selection.h} ·
+			{/if}{model.width} × {model.height} px · {model.extension.toUpperCase()}{model.vector ? ' (view only)' : ''}{editor.document.dirty ? ' · edited' : ''}
+		</span>
+	</div>
+</div>
+
+<style>
+	.image-editor {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		background: var(--cc-bg-editor);
+	}
+	.body {
+		display: flex;
+		flex: 1;
+		min-height: 0;
+	}
+	.canvas {
+		position: relative;
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		outline: none;
+		background: color-mix(in srgb, var(--cc-bg-editor) 88%, black);
+		touch-action: none;
+	}
+	.canvas canvas {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		display: block;
+	}
+	.text-input {
+		position: absolute;
+		min-width: 40px;
+		padding: 0;
+		margin: 0;
+		border: 1px dashed var(--cc-accent);
+		background: transparent;
+		resize: none;
+		overflow: hidden;
+		white-space: pre;
+		outline: none;
+		field-sizing: content;
+	}
+	.message {
+		position: absolute;
+		inset: 0;
+		display: grid;
+		place-items: center;
+		margin: 0;
+		color: var(--cc-fg-muted);
+	}
+	.footer {
+		display: flex;
+		justify-content: space-between;
+		gap: var(--cc-space-4);
+		padding: var(--cc-space-1) var(--cc-space-5);
+		color: var(--cc-fg-subtle);
+		font-size: var(--cc-font-size-xs);
+		border-top: var(--cc-border-width) solid var(--cc-border);
+		font-variant-numeric: tabular-nums;
+	}
+	.path {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+</style>

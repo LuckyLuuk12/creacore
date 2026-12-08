@@ -1,0 +1,83 @@
+/* Global element defaults. Component styles live with their components. */
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	margin: 0;
+	height: 100%;
+	overflow: hidden;
+	background: var(--cc-bg-app);
+	color: var(--cc-fg);
+	font-family: var(--cc-font-ui);
+	font-size: var(--cc-font-size-md);
+	line-height: var(--cc-line-height);
+	-webkit-font-smoothing: antialiased;
+	/* Desktop app: text is not selectable unless a component opts in. */
+	user-select: none;
+	-webkit-user-select: none;
+	cursor: default;
+}
+
+input,
+textarea,
+select,
+button {
+	font: inherit;
+	color: inherit;
+}
+
+input,
+textarea,
+[contenteditable='true'] {
+	user-select: text;
+	-webkit-user-select: text;
+}
+
+button {
+	cursor: default;
+}
+
+:focus-visible {
+	outline: 1px solid var(--cc-focus-ring);
+	outline-offset: -1px;
+}
+
+::-webkit-scrollbar {
+	width: 10px;
+	height: 10px;
+}
+::-webkit-scrollbar-thumb {
+	background: var(--cc-scrollbar);
+	border: 2px solid transparent;
+	background-clip: padding-box;
+	border-radius: 6px;
+}
+::-webkit-scrollbar-corner,
+::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+kbd {
+	font-family: var(--cc-font-ui);
+	font-size: var(--cc-font-size-xs);
+	color: var(--cc-fg-muted);
+	padding: 0 var(--cc-space-1);
+	border: var(--cc-border-width) solid var(--cc-border-strong);
+	border-radius: var(--cc-radius-sm);
+	background: var(--cc-bg-elevated);
+	white-space: nowrap;
+}
+
+.cc-sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}

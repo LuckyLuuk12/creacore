@@ -1,0 +1,158 @@
+/*
+ * Design tokens. Every color, font, spacing and border value used by the UI
+ * comes from here; components never hardcode colors.
+ *
+ * Themes are selected with the `data-theme` attribute on <html>, set by
+ * ThemeService. A future custom theme only needs to provide another
+ * `[data-theme='…']` block (or inline overrides) for the color tokens.
+ */
+
+:root {
+	--cc-font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Inter', 'Ubuntu',
+		sans-serif;
+	--cc-font-mono: 'Cascadia Code', 'JetBrains Mono', 'SF Mono', Consolas, 'Liberation Mono', monospace;
+
+	--cc-font-size-xs: 11px;
+	--cc-font-size-sm: 12px;
+	--cc-font-size-md: 13px;
+	--cc-font-size-lg: 15px;
+	--cc-font-size-xl: 20px;
+	--cc-font-weight-normal: 400;
+	--cc-font-weight-medium: 500;
+	--cc-font-weight-semibold: 600;
+	--cc-line-height: 1.4;
+
+	--cc-space-0: 2px;
+	--cc-space-1: 4px;
+	--cc-space-2: 6px;
+	--cc-space-3: 8px;
+	--cc-space-4: 12px;
+	--cc-space-5: 16px;
+	--cc-space-6: 24px;
+
+	--cc-radius-sm: 3px;
+	--cc-radius-md: 5px;
+	--cc-border-width: 1px;
+
+	--cc-size-menubar: 30px;
+	--cc-size-toolbar: 36px;
+	--cc-size-activitybar: 44px;
+	--cc-size-statusbar: 24px;
+	--cc-size-tab: 32px;
+	--cc-size-control: 26px;
+	--cc-size-icon: 16px;
+
+	--cc-z-dropdown: 1000;
+	--cc-z-overlay: 1100;
+	--cc-z-dialog: 1200;
+	--cc-z-toast: 1300;
+
+	--cc-duration-fast: 80ms;
+}
+
+:root,
+:root[data-theme='dark'] {
+	color-scheme: dark;
+	--cc-bg-app: #17191c;
+	--cc-bg-chrome: #1d2024;
+	--cc-bg-panel: #1f2226;
+	--cc-bg-editor: #191b1f;
+	--cc-bg-elevated: #272b31;
+	--cc-bg-input: #15171a;
+	--cc-bg-hover: rgba(255, 255, 255, 0.06);
+	--cc-bg-active: rgba(255, 255, 255, 0.1);
+	--cc-bg-selected: rgba(76, 141, 255, 0.22);
+	--cc-border: #2c3036;
+	--cc-border-strong: #3a3f47;
+	--cc-fg: #d9dce1;
+	--cc-fg-muted: #9aa0a9;
+	--cc-fg-subtle: #6b717b;
+	--cc-fg-on-accent: #ffffff;
+	--cc-accent: #4c8dff;
+	--cc-accent-hover: #6aa0ff;
+	--cc-accent-muted: rgba(76, 141, 255, 0.16);
+	--cc-focus-ring: #4c8dff;
+	--cc-info: #4c8dff;
+	--cc-success: #3fb27f;
+	--cc-warning: #d9a33f;
+	--cc-danger: #e5534b;
+	--cc-git-added: #3fb27f;
+	--cc-git-modified: #d9a33f;
+	--cc-git-deleted: #e5534b;
+	--cc-git-untracked: #73c991;
+	--cc-git-conflict: #e06c75;
+	--cc-syntax-keyword: #c792ea;
+	--cc-syntax-control: #c792ea;
+	--cc-syntax-string: #a5d6a7;
+	--cc-syntax-number: #f78c6c;
+	--cc-syntax-comment: #6b7280;
+	--cc-syntax-function: #82aaff;
+	--cc-syntax-type: #ffcb6b;
+	--cc-syntax-variable: #e6e6e6;
+	--cc-syntax-property: #89ddff;
+	--cc-syntax-operator: #89ddff;
+	--cc-syntax-tag: #f07178;
+	--cc-syntax-attribute: #ffcb6b;
+	--cc-syntax-heading: #82aaff;
+	--cc-syntax-link: #89ddff;
+	--cc-syntax-invalid: #ff5370;
+	--cc-editor-selection: rgba(130, 170, 255, 0.25);
+	--cc-editor-active-line: rgba(255, 255, 255, 0.04);
+	--cc-editor-match: rgba(255, 203, 107, 0.22);
+	--cc-shadow: 0 6px 24px rgba(0, 0, 0, 0.45), 0 1px 3px rgba(0, 0, 0, 0.35);
+	--cc-scrollbar: rgba(255, 255, 255, 0.14);
+	--cc-backdrop: rgba(0, 0, 0, 0.4);
+}
+
+:root[data-theme='light'] {
+	color-scheme: light;
+	--cc-bg-app: #e9ebee;
+	--cc-bg-chrome: #f3f4f6;
+	--cc-bg-panel: #f7f8f9;
+	--cc-bg-editor: #ffffff;
+	--cc-bg-elevated: #ffffff;
+	--cc-bg-input: #ffffff;
+	--cc-bg-hover: rgba(0, 0, 0, 0.05);
+	--cc-bg-active: rgba(0, 0, 0, 0.09);
+	--cc-bg-selected: rgba(35, 110, 230, 0.16);
+	--cc-border: #dcdfe3;
+	--cc-border-strong: #c6cad0;
+	--cc-fg: #1f2328;
+	--cc-fg-muted: #59616b;
+	--cc-fg-subtle: #858c96;
+	--cc-fg-on-accent: #ffffff;
+	--cc-accent: #236ee6;
+	--cc-accent-hover: #1a5fd0;
+	--cc-accent-muted: rgba(35, 110, 230, 0.12);
+	--cc-focus-ring: #236ee6;
+	--cc-info: #236ee6;
+	--cc-success: #1f8a5b;
+	--cc-warning: #b07a12;
+	--cc-danger: #cf3a32;
+	--cc-git-added: #1f8a5b;
+	--cc-git-modified: #9a6a0a;
+	--cc-git-deleted: #cf3a32;
+	--cc-git-untracked: #2d8a4e;
+	--cc-git-conflict: #c0392b;
+	--cc-syntax-keyword: #7c3aed;
+	--cc-syntax-control: #7c3aed;
+	--cc-syntax-string: #2e7d32;
+	--cc-syntax-number: #c2410c;
+	--cc-syntax-comment: #8a8f98;
+	--cc-syntax-function: #1d4ed8;
+	--cc-syntax-type: #a16207;
+	--cc-syntax-variable: #1f2328;
+	--cc-syntax-property: #0e7490;
+	--cc-syntax-operator: #0e7490;
+	--cc-syntax-tag: #b91c1c;
+	--cc-syntax-attribute: #a16207;
+	--cc-syntax-heading: #1d4ed8;
+	--cc-syntax-link: #0e7490;
+	--cc-syntax-invalid: #dc2626;
+	--cc-editor-selection: rgba(29, 78, 216, 0.18);
+	--cc-editor-active-line: rgba(0, 0, 0, 0.035);
+	--cc-editor-match: rgba(234, 179, 8, 0.25);
+	--cc-shadow: 0 6px 24px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.12);
+	--cc-scrollbar: rgba(0, 0, 0, 0.2);
+	--cc-backdrop: rgba(0, 0, 0, 0.2);
+}

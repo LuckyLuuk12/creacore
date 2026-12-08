@@ -1,0 +1,229 @@
+import { ChangeTracker } from '../events/reactive';
+import { Emitter } from '../events/emitter';
+import { toDisposable, type Disposable } from '../lifecycle/disposable';
+import { PersistedDocument } from '../persistence/persisted-document';
+import type { StateStorage } from '../persistence/state-storage';
+
+/**
+ * A zone is one place inside a container where items can live, for example
+ * the right half of the status bar. Zones with the same `group` form one
+ * container: items can be dragged between them, and the container's context
+ * menu lists all of them.
+ */
+export interface ZoneDescriptor {
+	id: string;
+	label: string;
+	group: string;
+	/** Axis the items flow along; used for drop position and "move" labels. */
+	orientation?: 'horizontal' | 'vertical';
+}
+
+/** Anything that can be shown in a zone. Ids are global across all zones. */
+export interface CustomizableItem {
+	id: string;
+	label: string;
+	/** Zone the item appears in until the user moves it. */
+	zone: string;
+	/** Items with `locked` can be reordered but not hidden (e.g. the last way back to a menu). */
+	locked?: boolean;
+}
+
+export interface ZoneArrangement<T extends CustomizableItem> {
+	zone: ZoneDescriptor;
+	visible: T[];
+	hidden: T[];
+}
+
+interface CustomizationData {
+	/** User order per zone. Lists may contain ids of items that are not registered right now. */
+	zones: Record<string, string[]>;
+	hidden: string[];
+}
+
+const VERSION = 1;
+
+/**
+ * Stores how the user arranged the shell's containers (toolbar, status bar,
+ * menubar, ...): item order, which zone an item lives in, and hidden items.
+ *
+ * Containers keep their own item registries; they pass their current items
+ * through {@link arrange} to apply the user's customization. Unknown ids are
+ * kept, so items of a module that is temporarily unavailable keep their place.
+ */
+export class CustomizationService implements Disposable {
+	#zones = new Map<string, ZoneDescriptor>();
+	#store: PersistedDocument<CustomizationData>;
+	#tracker = new ChangeTracker();
+	#onDidChange = new Emitter<void>();
+	/** Last arranged order of every zone (visible and hidden ids). */
+	#lastOrder = new Map<string, string[]>();
+	#labels = new Map<string, string>();
+
+	readonly onDidChange = this.#onDidChange.event;
+
+	constructor(storage: StateStorage, onError?: (error: unknown, phase: 'load' | 'save') => void) {
+		this.#store = new PersistedDocument<CustomizationData>(storage, {
+			key: 'customization',
+			version: VERSION,
+			defaults: () => ({ zones: {}, hidden: [] }),
+			validate: (raw) => {
+				const d = (raw ?? {}) as Partial<CustomizationData>;
+				const zones: Record<string, string[]> = {};
+				if (d.zones && typeof d.zones === 'object') {
+					for (const [zone, ids] of Object.entries(d.zones)) {
+						if (Array.isArray(ids)) zones[zone] = ids.filter((id): id is string => typeof id === 'string');
+					}
+				}
+				return { zones, hidden: Array.isArray(d.hidden) ? d.hidden.filter((id) => typeof id === 'string') : [] };
+			},
+			onError
+		});
+	}
+
+	async load(): Promise<void> {
+		await this.#store.load();
+		this.#tracker.notify();
+	}
+
+	flush(): Promise<void> {
+		return this.#store.flush();
+	}
+
+	registerZone(zone: ZoneDescriptor): Disposable {
+		this.#zones.set(zone.id, zone);
+		this.#tracker.notify();
+		return toDisposable(() => {
+			this.#zones.delete(zone.id);
+			this.#tracker.notify();
+		});
+	}
+
+	zone(id: string): ZoneDescriptor | undefined {
+		return this.#zones.get(id);
+	}
+
+	zonesOf(group: string): ZoneDescriptor[] {
+		this.#tracker.track();
+		return [...this.#zones.values()].filter((z) => z.group === group);
+	}
+
+	/**
+	 * Applies the user's customization to `items` (given in default order)
+	 * and returns them per zone of `group`.
+	 */
+	arrange<T extends CustomizableItem>(group: string, items: readonly T[]): ZoneArrangement<T>[] {
+		this.#tracker.track();
+		const zones = this.zonesOf(group);
+		const data = this.#store.value;
+		const zoneIds = new Set(zones.map((z) => z.id));
+		const placedIn = new Map<string, string>();
+		for (const zone of zones) for (const id of data.zones[zone.id] ?? []) placedIn.set(id, zone.id);
+		const hidden = new Set(data.hidden);
+
+		return zones.map((zone) => {
+			const members = items.filter((item) => {
+				const placed = placedIn.get(item.id);
+				return (placed ?? (zoneIds.has(item.zone) ? item.zone : zones[0]?.id)) === zone.id;
+			});
+			const custom = data.zones[zone.id];
+			let ordered = members;
+			if (custom) {
+				const rank = new Map(custom.map((id, i) => [id, i]));
+				// Items the user never placed keep their default position relative to the end.
+				ordered = [...members].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
+			}
+			this.#lastOrder.set(zone.id, ordered.map((i) => i.id));
+			for (const item of ordered) this.#labels.set(item.id, item.label);
+			return {
+				zone,
+				visible: ordered.filter((i) => i.locked || !hidden.has(i.id)),
+				hidden: ordered.filter((i) => !i.locked && hidden.has(i.id))
+			};
+		});
+	}
+
+	isHidden(itemId: string): boolean {
+		this.#tracker.track();
+		return this.#store.value.hidden.includes(itemId);
+	}
+
+	setHidden(itemId: string, hidden: boolean): void {
+		const current = this.#store.value.hidden;
+		if (hidden === current.includes(itemId)) return;
+		this.#update((data) => {
+			data.hidden = hidden ? [...current, itemId] : current.filter((id) => id !== itemId);
+		});
+	}
+
+	/**
+	 * Moves an item into `zoneId`, before `beforeId` (or to the end). Works
+	 * for reordering within a zone as well as moving between zones.
+	 */
+	move(itemId: string, zoneId: string, beforeId?: string): void {
+		if (!this.#zones.has(zoneId) || itemId === beforeId) return;
+		const order = (this.#lastOrder.get(zoneId) ?? []).filter((id) => id !== itemId);
+		const index = beforeId ? order.indexOf(beforeId) : -1;
+		order.splice(index < 0 ? order.length : index, 0, itemId);
+		this.#update((data) => {
+			for (const [zone, ids] of Object.entries(data.zones)) {
+				if (zone !== zoneId && ids.includes(itemId)) data.zones[zone] = ids.filter((id) => id !== itemId);
+			}
+			data.zones[zoneId] = order;
+		});
+	}
+
+	/** Moves an item one step towards the start (-1) or end (+1) of its zone. */
+	moveBy(itemId: string, zoneId: string, delta: -1 | 1): void {
+		const order = this.#lastOrder.get(zoneId) ?? [];
+		const hidden = new Set(this.#store.value.hidden);
+		const visible = order.filter((id) => !hidden.has(id));
+		const index = visible.indexOf(itemId);
+		const target = index + delta;
+		if (index < 0 || target < 0 || target >= visible.length) return;
+		// Place before the visible neighbour (or after it when moving right).
+		const before = delta < 0 ? visible[target] : visible[target + 1];
+		this.move(itemId, zoneId, before);
+	}
+
+	/** Restores the default order, placement and visibility of a container. */
+	reset(group: string): void {
+		const zones = this.zonesOf(group).map((z) => z.id);
+		const ids = new Set(zones.flatMap((z) => this.#lastOrder.get(z) ?? []));
+		this.#update((data) => {
+			for (const zone of zones) delete data.zones[zone];
+			data.hidden = data.hidden.filter((id) => !ids.has(id));
+		});
+	}
+
+	isCustomized(group: string): boolean {
+		this.#tracker.track();
+		const zones = this.zonesOf(group).map((z) => z.id);
+		const ids = new Set(zones.flatMap((z) => this.#lastOrder.get(z) ?? []));
+		return zones.some((z) => this.#store.value.zones[z]) || this.#store.value.hidden.some((id) => ids.has(id));
+	}
+
+	/** Hidden items of a container as last arranged, with their labels. */
+	hiddenIn(group: string): { id: string; label: string }[] {
+		this.#tracker.track();
+		const hidden = new Set(this.#store.value.hidden);
+		return this.zonesOf(group)
+			.flatMap((z) => this.#lastOrder.get(z.id) ?? [])
+			.filter((id) => hidden.has(id))
+			.map((id) => ({ id, label: this.labelOf(id) }));
+	}
+
+	/** Label of an item seen in the last arrangement (for messages). */
+	labelOf(itemId: string): string {
+		return this.#labels.get(itemId) ?? itemId;
+	}
+
+	#update(mutate: (data: CustomizationData) => void): void {
+		this.#store.update(mutate);
+		this.#tracker.notify();
+		this.#onDidChange.fire();
+	}
+
+	dispose(): void {
+		this.#onDidChange.dispose();
+	}
+}

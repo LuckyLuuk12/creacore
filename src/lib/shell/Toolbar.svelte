@@ -1,0 +1,126 @@
+<script lang="ts">
+	import Command from '@lucide/svelte/icons/command';
+	import { ContextMenu } from 'bits-ui';
+	import { getApp } from '#lib/app/app-context.ts';
+	import { evaluateWhen } from '#lib/core/context/when.ts';
+	import type { ToolbarItem } from '#lib/core/toolbar/toolbar-registry.ts';
+	import IconButton from '#lib/components/ui/IconButton.svelte';
+	import ContainerMenu from './customize/ContainerMenu.svelte';
+	import CustomizableZone from './customize/CustomizableZone.svelte';
+	import { setToolbarOrientation } from './toolbar-context';
+
+	const app = getApp();
+
+	const position = $derived(app.settings.get('workbench.toolbar.position'));
+	const orientation = $derived(position === 'top' ? 'horizontal' : 'vertical');
+	setToolbarOrientation(() => orientation);
+
+	const items = $derived(
+		app.toolbar
+			.items()
+			.filter((i) => evaluateWhen(i.when, app.context) && (!i.command || app.commands.isAvailable(i.command)))
+	);
+	const arrangement = $derived(app.customization.arrange('toolbar', items));
+	const zone = (id: string) => arrangement.find((a) => a.zone.id === id);
+
+	const positions = [
+		{ value: 'left', label: 'Left' },
+		{ value: 'right', label: 'Right' },
+		{ value: 'top', label: 'Top' }
+	] as const;
+</script>
+
+{#snippet render(entry: ToolbarItem)}
+	{#if entry.component}
+		{@const Widget = entry.component}
+		<Widget />
+	{:else if entry.command}
+		{@const command = app.commands.get(entry.command)}
+		<IconButton
+			icon={entry.icon ?? command?.icon ?? Command}
+			label={entry.label}
+			size={orientation === 'vertical' ? 20 : 16}
+			active={!!entry.toggled && evaluateWhen(entry.toggled, app.context)}
+			shortcut={app.keybindings.labelFor(entry.command)}
+			disabled={!app.commands.isEnabled(entry.command)}
+			onclick={() => app.run(entry.command!, ...(entry.args ?? []))}
+		/>
+	{/if}
+{/snippet}
+
+{#snippet toolbarActions()}
+	<ContextMenu.RadioGroup value={position} onValueChange={(v) => app.settings.set('workbench.toolbar.position', v as typeof position)}>
+		{#each positions as p (p.value)}
+			<ContextMenu.RadioItem class="cc-menu-item" value={p.value}>
+				{#snippet children({ checked })}
+					<span class="cc-menu-check">{#if checked}&#8226;{/if}</span>
+					<span class="cc-menu-label">Toolbar on the {p.label}</span>
+				{/snippet}
+			</ContextMenu.RadioItem>
+		{/each}
+	</ContextMenu.RadioGroup>
+	<ContextMenu.Item class="cc-menu-item" onSelect={() => app.run('workbench.toggleToolbar')}>
+		<span class="cc-menu-check"></span>
+		<span class="cc-menu-label">Hide Toolbar</span>
+	</ContextMenu.Item>
+	<ContextMenu.Separator class="cc-menu-separator" />
+{/snippet}
+
+<ContainerMenu group="toolbar" label="Toolbar" {arrangement} {orientation} extra={toolbarActions}>
+	<div class="toolbar" class:vertical={orientation === 'vertical'} role="toolbar" aria-label="Global toolbar" aria-orientation={orientation}>
+		{#each ['toolbar.start', 'toolbar.center', 'toolbar.end'] as id (id)}
+			{@const a = zone(id)}
+			{#if a}
+				<CustomizableZone
+					zone={id}
+					group="toolbar"
+					{orientation}
+					items={a.visible as ToolbarItem[]}
+					item={render}
+					class="zone-{id.split('.')[1]}"
+				/>
+			{/if}
+		{/each}
+	</div>
+</ContainerMenu>
+
+<style>
+	.toolbar {
+		display: flex;
+		align-items: stretch;
+		gap: var(--cc-space-3);
+		height: 100%;
+		padding: 3px var(--cc-space-3);
+	}
+	.toolbar :global(.zone-start),
+	.toolbar :global(.zone-end) {
+		flex: 0 0 auto;
+	}
+	.toolbar :global(.zone-center) {
+		flex: 1;
+		justify-content: center;
+		min-width: 0;
+		overflow: hidden;
+	}
+	.toolbar.vertical {
+		flex-direction: column;
+		width: 100%;
+		padding: var(--cc-space-2) 0;
+	}
+	.toolbar.vertical :global(.cc-zone) {
+		min-height: 8px;
+		align-items: center;
+	}
+	.toolbar.vertical :global(.zone-center) {
+		justify-content: flex-start;
+		min-height: 0;
+	}
+	.toolbar.vertical :global(.cc-zone-item) {
+		justify-content: center;
+	}
+	.toolbar.vertical :global(.cc-icon-button) {
+		width: 36px;
+		height: 36px;
+		border-radius: var(--cc-radius-md);
+	}
+</style>

@@ -1,0 +1,169 @@
+//! CreaCore native backend.
+//!
+//! Layout:
+//! - `commands`: thin Tauri IPC handlers.
+//! - `storage`:  application-state persistence with atomic writes.
+//! - `terminal`: pseudo-terminal sessions for the Terminal panel.
+//! - `error`:    the error type serialized across IPC.
+
+mod commands;
+mod error;
+pub mod storage;
+pub mod terminal;
+pub mod project;
+pub mod git;
+pub mod convert;
+pub mod accounts;
+
+use tauri::Manager;
+
+/// State shared with command handlers.
+pub struct AppState {
+    pub store: storage::StateStore,
+}
+
+pub fn run() {
+    let log_plugin = tauri_plugin_log::Builder::new()
+        .level(if cfg!(debug_assertions) {
+            log::LevelFilter::Debug
+        } else {
+            log::LevelFilter::Info
+        })
+        .targets([
+            tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout),
+            tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir { file_name: None }),
+            tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Webview),
+        ])
+        .build();
+
+    let mut builder = tauri::Builder::default();
+
+    // Must be registered first: a second launch focuses the running instance
+    // instead of opening another window on the same state files.
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }));
+    }
+
+    let result = builder
+        .plugin(log_plugin)
+        // Restores size, position, maximized and fullscreen state of every
+        // window on launch and saves it on exit.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                // Decorations follow the title bar setting, not the last session.
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all()
+                        - tauri_plugin_window_state::StateFlags::DECORATIONS,
+                )
+                .build(),
+        )
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
+        .setup(|app| {
+            let store = storage::StateStore::new(commands::app::state_dir(app.handle()));
+            log::info!("application state directory: {}", store.root().display());
+            app.manage(AppState { store });
+            app.manage(terminal::TerminalManager::default());
+            app.manage(project::ProjectWatcher::default());
+            app.manage(std::sync::Arc::new(convert::Converter::default()));
+
+            // The updater needs a signing public key and an endpoint in
+            // `plugins.updater` (see docs/decisions/0008). Builds without
+            // that configuration run without the plugin; the frontend asks
+            // `updater_available` before offering update checks.
+            #[cfg(desktop)]
+            if commands::app::updater_configured(app.handle()) {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+            } else {
+                log::info!("updater not configured for this build");
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // A closed window's folder watcher goes with it.
+            if let tauri::WindowEvent::Destroyed = event {
+                window.state::<project::ProjectWatcher>().stop(window.label());
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::app::app_info,
+            commands::app::open_devtools,
+            commands::app::window_open,
+            commands::files::file_read_bytes,
+            commands::history::history_read,
+            commands::history::history_write,
+            commands::history::history_delete,
+            commands::history::history_prune,
+            commands::files::open_in_default_app,
+            commands::convert::office_preview,
+            commands::app::updater_available,
+            commands::storage::state_read,
+            commands::storage::state_write,
+            commands::storage::state_delete,
+            commands::files::file_read_text,
+            commands::images::image_read,
+            commands::accounts::account_helper,
+            commands::accounts::account_sign_in,
+            commands::accounts::account_sign_in_token,
+            commands::accounts::account_sign_out,
+            commands::accounts::git_publish,
+            commands::git::git_remotes,
+            commands::images::image_write,
+            commands::files::file_write_text,
+            commands::files::known_paths,
+            commands::terminal::terminal_spawn,
+            commands::terminal::terminal_write,
+            commands::terminal::terminal_resize,
+            commands::terminal::terminal_kill,
+            commands::terminal::terminal_default_shell,
+            commands::project::fs_list_dir,
+            commands::project::fs_stat,
+            commands::project::fs_list_files,
+            commands::project::fs_create,
+            commands::project::fs_rename,
+            commands::project::fs_copy,
+            commands::project::fs_delete,
+            commands::project::project_watch,
+            commands::project::project_unwatch,
+            commands::git::git_info,
+            commands::git::git_status,
+            commands::git::git_stage,
+            commands::git::git_unstage,
+            commands::git::git_discard,
+            commands::git::git_commit,
+            commands::git::git_branches,
+            commands::git::git_diff,
+            commands::git::git_log,
+            commands::git::git_remote,
+            commands::convert::convert_catalog,
+            commands::convert::convert_targets,
+            commands::convert::convert_file,
+        ])
+        .build(tauri::generate_context!());
+
+    match result {
+        Ok(app) => app.run(|handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(terminals) = handle.try_state::<terminal::TerminalManager>() {
+                    terminals.kill_all();
+                }
+            }
+        }),
+        Err(err) => fatal(err),
+    }
+}
+
+fn fatal(err: tauri::Error) {
+    // Logging may not be initialised if the builder failed early.
+    eprintln!("fatal: failed to run application: {err}");
+    std::process::exit(1);
+}

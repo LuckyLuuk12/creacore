@@ -1,0 +1,129 @@
+import type { Application } from '#lib/app/application.svelte.ts';
+import type { AnySettingDefinition } from '#lib/core/settings/settings-service.ts';
+import type { UserKeybinding } from '#lib/core/keybindings/keybinding-service.ts';
+
+declare module '#lib/core/settings/settings-service.ts' {
+	interface SettingValues {
+		'workbench.colorTheme': string;
+		'workbench.startupWorkspace': string;
+		'workbench.restoreEditors': boolean;
+		'workbench.statusBar.visible': boolean;
+		'workbench.toolbar.visible': boolean;
+		'workbench.toolbar.position': 'left' | 'right' | 'top';
+		'window.titleBar': 'custom' | 'native';
+		'workbench.iconTheme': 'material' | 'minimal' | 'none';
+		'workbench.keybindings': UserKeybinding[];
+	}
+}
+
+/** Settings of the workbench. Some option lists are dynamic and read from the app. */
+export const workbenchSettings = (app: Application): AnySettingDefinition[] => [
+	{
+		key: 'workbench.colorTheme',
+		title: 'Color Theme',
+		description: 'The color theme of the application. "System" follows the operating-system preference.',
+		category: 'Appearance',
+		type: 'enum',
+		default: 'system',
+		options: () => [
+			{ value: 'system', label: 'System' },
+			...app.theme.themes().map((t) => ({ value: t.id, label: t.label }))
+		]
+	},
+	{
+		key: 'workbench.statusBar.visible',
+		title: 'Show Status Bar',
+		category: 'Appearance',
+		type: 'boolean',
+		default: true,
+		scope: 'workspace'
+	},
+	{
+		key: 'workbench.toolbar.visible',
+		title: 'Show Toolbar',
+		category: 'Appearance',
+		type: 'boolean',
+		default: true,
+		scope: 'workspace'
+	},
+	{
+		key: 'workbench.toolbar.position',
+		title: 'Toolbar Position',
+		description: 'Where the toolbar sits: a vertical bar on the left or right side, or a horizontal bar at the top.',
+		category: 'Appearance',
+		type: 'enum',
+		default: 'left',
+		options: [
+			{ value: 'left', label: 'Left' },
+			{ value: 'right', label: 'Right' },
+			{ value: 'top', label: 'Top' }
+		]
+	},
+	{
+		key: 'workbench.iconTheme',
+		title: 'File Icon Theme',
+		description: 'Icons for files and folders in the explorer, tabs and lists. Material shows an icon per file type.',
+		category: 'Appearance',
+		type: 'enum',
+		default: 'material',
+		options: [
+			{ value: 'material', label: 'Material (an icon per file type)' },
+			{ value: 'minimal', label: 'Minimal (outline icons by kind)' },
+			{ value: 'none', label: 'None' }
+		]
+	},
+	{
+		key: 'workbench.editorAssociations',
+		title: 'Editor Associations',
+		description: 'Which editor opens which files, as glob pattern to editor type, such as {"*.svg": "text.file"}. "Open With…" can set these for you.',
+		category: 'Editors',
+		type: 'json',
+		default: {}
+	},
+	{
+		key: 'window.titleBar',
+		title: 'Title Bar',
+		description: 'Custom merges the menu bar into the window title bar. Native uses the operating system frame with the menu bar below it.',
+		category: 'Window',
+		type: 'enum',
+		default: 'custom',
+		options: [
+			{ value: 'custom', label: 'Custom (menu bar in title bar)' },
+			{ value: 'native', label: 'Native' }
+		]
+	},
+	{
+		key: 'workbench.layoutFollowsEditor',
+		title: 'Layout Follows the Active Editor',
+		description: 'Switch to the layout made for the active editor (such as Graphics for images), and back to your layout for other files.',
+		category: 'Layout',
+		type: 'boolean',
+		default: true
+	},
+	{
+		key: 'workbench.startupWorkspace',
+		title: 'Startup Layout',
+		description: 'Layout shown when the application starts. "last" restores the layout that was active when it closed.',
+		category: 'Layout',
+		type: 'string',
+		default: 'last',
+		placeholder: 'last'
+	},
+	{
+		key: 'workbench.restoreEditors',
+		title: 'Restore Open Editors',
+		description: 'Reopen editors from the previous session, including unsaved changes of documents that support it.',
+		category: 'Workspace',
+		type: 'boolean',
+		default: true
+	},
+	{
+		key: 'workbench.keybindings',
+		title: 'Keyboard Shortcuts',
+		description: 'User keyboard shortcuts. Edit them in the Keyboard Shortcuts editor.',
+		category: 'Keyboard',
+		type: 'json',
+		default: [],
+		hidden: true
+	}
+];

@@ -1,0 +1,40 @@
+import type { ModuleDefinition } from './module';
+import { workbenchModule } from '#lib/modules/workbench/index.ts';
+import { explorerModule } from '#lib/modules/explorer/index.ts';
+import { gitModule } from '#lib/modules/git/index.ts';
+import { accountsModule } from '#lib/modules/accounts/index.ts';
+import { converterModule } from '#lib/modules/converter/index.ts';
+import { openEditorsModule } from '#lib/modules/open-editors/index.ts';
+import { outputModule } from '#lib/modules/output/index.ts';
+import { notificationsModule } from '#lib/modules/notifications/index.ts';
+import { terminalModule } from '#lib/modules/terminal/index.ts';
+import { themeEditorModule } from '#lib/modules/theme-editor/index.ts';
+import { welcomeModule } from '#lib/modules/welcome/index.ts';
+import { textFilesModule } from '#lib/modules/text-files/index.ts';
+import { scratchModule } from '#lib/modules/scratch/index.ts';
+import { graphicsModule } from '#lib/modules/graphics/index.ts';
+import { documentsModule } from '#lib/modules/documents/index.ts';
+
+/**
+ * Internal modules compiled into the application. Every module except the
+ * workbench can be turned off live in the Plugins editor. Adding a module
+ * means adding it here; no other core code changes. (Third-party plugins
+ * will be discovered at runtime instead; see docs/architecture.md.)
+ */
+export const builtinModules: ModuleDefinition[] = [
+	workbenchModule,
+	explorerModule,
+	accountsModule,
+	gitModule,
+	converterModule,
+	openEditorsModule,
+	outputModule,
+	notificationsModule,
+	terminalModule,
+	themeEditorModule,
+	welcomeModule,
+	textFilesModule,
+	scratchModule,
+	graphicsModule,
+	documentsModule
+];

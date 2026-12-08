@@ -1,0 +1,363 @@
+<script lang="ts">
+	import { onMount, tick } from 'svelte';
+	import { Compartment, EditorState, Transaction, type Extension } from '@codemirror/state';
+	import {
+		EditorView,
+		crosshairCursor,
+		drawSelection,
+		dropCursor,
+		highlightActiveLine,
+		highlightActiveLineGutter,
+		highlightSpecialChars,
+		keymap,
+		lineNumbers,
+		rectangularSelection
+	} from '@codemirror/view';
+	import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, redoDepth, undoDepth } from '@codemirror/commands';
+	import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
+	import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit } from '@codemirror/language';
+	import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
+	import { getApp } from '#lib/app/app-context.ts';
+	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
+	import { languageOf } from './code/languages';
+	import { codeTheme } from './code/theme';
+	import { registerCodeView } from './code/views';
+	import type { TextFileModel } from './model.svelte';
+
+	/** Code and text editor (CodeMirror 6): highlighting, folding, search, multiple cursors. */
+	let { editor }: EditorProps = $props();
+	const app = getApp();
+	const model = $derived(editor.document.model as TextFileModel);
+	const language = $derived(languageOf(editor.document.resource ?? editor.document.title));
+
+	let host = $state<HTMLDivElement>();
+	let view: EditorView | undefined;
+	let cursor = $state({ line: 1, column: 1, selected: 0 });
+	let lines = $state(1);
+
+	const setting = <K extends Parameters<typeof app.settings.get>[0]>(key: K) => app.settings.get(key);
+	const config = $derived({
+		fontSize: setting('editor.fontSize'),
+		tabSize: setting('editor.tabSize'),
+		insertSpaces: setting('editor.insertSpaces'),
+		detectIndentation: setting('editor.detectIndentation'),
+		wordWrap: setting('editor.wordWrap'),
+		lineNumbers: setting('editor.lineNumbers'),
+		activeLine: setting('editor.highlightActiveLine'),
+		brackets: setting('editor.bracketMatching'),
+		autoClose: setting('editor.autoClosingBrackets'),
+		folding: setting('editor.folding'),
+		completion: setting('editor.autocomplete'),
+		matches: setting('editor.highlightSelectionMatches')
+	});
+
+	// Settings live in compartments so they change without rebuilding the editor.
+	const compartments = {
+		language: new Compartment(),
+		indent: new Compartment(),
+		wrap: new Compartment(),
+		gutter: new Compartment(),
+		features: new Compartment(),
+		readOnly: new Compartment()
+	};
+
+	/** Tabs when the file mostly indents with tabs, else spaces (with detection on). */
+	function indentation(text: string): { spaces: boolean; size: number } {
+		const fallback = { spaces: config.insertSpaces, size: config.tabSize };
+		if (!config.detectIndentation) return fallback;
+		let tabs = 0;
+		let spaces = 0;
+		const widths = new Map<number, number>();
+		for (const line of text.split('\n', 2000)) {
+			if (line.startsWith('\t')) tabs++;
+			else {
+				const m = /^( +)\S/.exec(line);
+				if (m) {
+					spaces++;
+					const w = m[1]!.length;
+					if (w === 2 || w === 4 || w === 8) widths.set(w, (widths.get(w) ?? 0) + 1);
+				}
+			}
+		}
+		if (!tabs && !spaces) return fallback;
+		if (tabs >= spaces) return { spaces: false, size: config.tabSize };
+		const size = [...widths.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? config.tabSize;
+		return { spaces: true, size: Math.min(size, 4) === 2 ? 2 : size };
+	}
+
+	function indentExtension(text: string): Extension {
+		const { spaces, size } = indentation(text);
+		return [EditorState.tabSize.of(size), indentUnit.of(spaces ? ' '.repeat(size) : '\t')];
+	}
+
+	function gutterExtension(): Extension {
+		return [config.lineNumbers ? [lineNumbers(), config.activeLine ? highlightActiveLineGutter() : []] : [], config.folding ? foldGutter() : []];
+	}
+
+	function featureExtension(): Extension {
+		return [
+			config.activeLine ? highlightActiveLine() : [],
+			config.brackets ? bracketMatching() : [],
+			config.autoClose ? closeBrackets() : [],
+			config.completion ? autocompletion() : [],
+			config.matches ? highlightSelectionMatches() : []
+		];
+	}
+
+	// Ctrl+G is Go to Line in the app, so CodeMirror's "find next" keeps only F3.
+	const search_keys = searchKeymap.filter((b) => b.key !== 'Mod-g' && b.key !== 'Shift-Mod-g');
+
+	function updateCursor(state: EditorState) {
+		const main = state.selection.main;
+		const line = state.doc.lineAt(main.head);
+		cursor = { line: line.number, column: main.head - line.from + 1, selected: state.selection.ranges.reduce((n, r) => n + r.to - r.from, 0) };
+		lines = state.doc.lines;
+	}
+
+	/** The loaded grammar, kept so a restored state gets it back. */
+	let languageExtension: Extension = [];
+	/** The latest state, so the history can be written after the view is gone. */
+	let latest: EditorState | undefined;
+	/** Whether the stored history was looked at (once per editor). */
+	let restoreTried = false;
+	/** Whether the editor has shown the loaded file (changes after that are undoable). */
+	let seenLoaded = false;
+
+	const HISTORY_KIND = 'text';
+	const MAX_HISTORY_BYTES = 16 * 1024 * 1024;
+
+	function historyJson(state: EditorState): unknown {
+		return state.toJSON({ history: historyField });
+	}
+
+	function encodeHistory(json: unknown): Uint8Array | undefined {
+		const bytes = new TextEncoder().encode(JSON.stringify(json));
+		return bytes.byteLength <= MAX_HISTORY_BYTES ? bytes : undefined;
+	}
+
+	async function serializeHistory(): Promise<Uint8Array | undefined> {
+		const state = latest;
+		if (!state || (!undoDepth(state) && !redoDepth(state))) return undefined;
+		return encodeHistory(historyJson(state));
+	}
+
+	function extensions(text: string): Extension {
+		return [
+				highlightSpecialChars(),
+				history(),
+				drawSelection(),
+				dropCursor(),
+				EditorState.allowMultipleSelections.of(true),
+				indentOnInput(),
+				rectangularSelection(),
+				crosshairCursor(),
+				search({ top: true }),
+				keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...search_keys, ...historyKeymap, ...foldKeymap, ...completionKeymap, indentWithTab]),
+				codeTheme,
+				compartments.language.of(languageExtension),
+				compartments.indent.of(indentExtension(text)),
+				compartments.wrap.of(config.wordWrap ? EditorView.lineWrapping : []),
+				compartments.gutter.of(gutterExtension()),
+				compartments.features.of(featureExtension()),
+				compartments.readOnly.of(EditorState.readOnly.of(!model.loaded || model.readOnly)),
+				EditorView.updateListener.of((update) => {
+					latest = update.state;
+					if (update.docChanged) {
+						const text = update.state.doc.toString();
+						if (text !== model.text) {
+							model.text = text;
+							editor.document.dirty = true;
+							app.documents.notifyContentChanged(editor.document);
+						}
+						const path = editor.document.resource;
+						if (path) app.histories.changed(path, HISTORY_KIND);
+					}
+					if (update.docChanged || update.selectionSet) updateCursor(update.state);
+				}),
+				EditorView.contentAttributes.of({ 'aria-label': editor.document.title })
+		];
+	}
+
+	/** Brings back the undo history of an earlier tab or session, if the text still matches. */
+	async function restoreHistory() {
+		const path = editor.document.resource;
+		await tick();
+		if (!path || !view) return;
+		let json = app.histories.take<{ doc?: string }>(path, HISTORY_KIND);
+		if (!json) {
+			const bytes = await app.histories.read(path, HISTORY_KIND);
+			if (!bytes?.byteLength) return;
+			try {
+				json = JSON.parse(new TextDecoder().decode(bytes)) as { doc?: string };
+			} catch {
+				return;
+			}
+		}
+		const current = view?.state;
+		// Only into an untouched editor whose text is what the history ends with.
+		if (!view || !current || undoDepth(current) || redoDepth(current) || json.doc !== current.doc.toString()) return;
+		try {
+			const state = EditorState.fromJSON(json, { extensions: extensions(current.doc.toString()) }, { history: historyField });
+			view.setState(state);
+			latest = state;
+			updateCursor(state);
+		} catch (error) {
+			app.log.warn(`Restoring the undo history of ${path} failed: ${String(error)}`);
+		}
+	}
+
+	onMount(() => {
+		const state = EditorState.create({ doc: model.text, extensions: extensions(model.text) });
+		latest = state;
+		view = new EditorView({ state, parent: host! });
+		updateCursor(state);
+		const unregister = registerCodeView(editor.viewId, view);
+		const path = editor.document.resource;
+		const tracked = path ? app.histories.track(path, HISTORY_KIND, serializeHistory) : undefined;
+		return () => {
+			unregister();
+			if (path && latest && (undoDepth(latest) || redoDepth(latest))) app.histories.keep(path, HISTORY_KIND, historyJson(latest), serializeHistory);
+			tracked?.dispose();
+			view?.destroy();
+			view = undefined;
+		};
+	});
+
+	// Once the file has loaded, bring back its undo history.
+	$effect(() => {
+		if (!model.loaded || restoreTried || !view) return;
+		restoreTried = true;
+		void restoreHistory();
+	});
+
+	// Load the grammar for the file type.
+	$effect(() => {
+		const lang = language;
+		let cancelled = false;
+		if (!lang) {
+			languageExtension = [];
+			view?.dispatch({ effects: compartments.language.reconfigure([]) });
+			return;
+		}
+		void lang.load().then((extension) => {
+			if (cancelled) return;
+			languageExtension = extension;
+			view?.dispatch({ effects: compartments.language.reconfigure(extension) });
+		});
+		return () => (cancelled = true);
+	});
+
+	// Apply setting changes.
+	$effect(() => {
+		void config;
+		if (!view) return;
+		view.dispatch({
+			effects: [
+				compartments.indent.reconfigure(indentExtension(view.state.doc.toString())),
+				compartments.wrap.reconfigure(config.wordWrap ? EditorView.lineWrapping : []),
+				compartments.gutter.reconfigure(gutterExtension()),
+				compartments.features.reconfigure(featureExtension())
+			]
+		});
+	});
+
+	// Text changed elsewhere (another view of the document, a reload): replace only what differs.
+	$effect(() => {
+		const text = model.text;
+		const loaded = model.loaded;
+		const locked = !loaded || model.readOnly;
+		if (!view) return;
+		const loadedText = seenLoaded;
+		if (loaded) seenLoaded = true;
+		view.dispatch({ effects: compartments.readOnly.reconfigure(EditorState.readOnly.of(locked)) });
+		const current = view.state.doc.toString();
+		if (current === text) return;
+		let start = 0;
+		while (start < current.length && start < text.length && current[start] === text[start]) start++;
+		let endA = current.length;
+		let endB = text.length;
+		while (endA > start && endB > start && current[endA - 1] === text[endB - 1]) {
+			endA--;
+			endB--;
+		}
+		// The file arriving after the editor opened is not an edit to undo.
+		const initial = !loadedText;
+		view.dispatch({ changes: { from: start, to: endA, insert: text.slice(start, endB) }, annotations: Transaction.addToHistory.of(!initial) });
+		if (!loaded || view.state.doc.length === text.length) view.dispatch({ effects: compartments.indent.reconfigure(indentExtension(text)) });
+	});
+
+	// Focus the text when the tab is shown.
+	$effect(() => {
+		if (editor.visible) queueMicrotask(() => view?.focus());
+	});
+
+	function onClick(event: MouseEvent) {
+		if (!(event.ctrlKey || event.metaKey) || !view) return;
+		const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+		if (pos === null) return;
+		event.preventDefault();
+		void app.run('editor.goToDefinition', editor.viewId, pos);
+	}
+</script>
+
+<div class="text-file" style:--cc-code-font-size="{config.fontSize}px">
+	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+	<div class="code" bind:this={host} onmousedown={onClick}></div>
+	<div class="footer">
+		<span class="path" title={editor.document.resource}>{editor.document.resource ?? 'Not saved to a file yet'}</span>
+		<span class="info">
+			<button type="button" title="Go to Line (Ctrl+G)" onclick={() => app.run('editor.goToLine')}>
+				Ln {cursor.line}, Col {cursor.column}{cursor.selected ? ` (${cursor.selected} selected)` : ''}
+			</button>
+			<span>{lines} lines</span>
+			<span>{language?.label ?? 'Plain Text'}</span>
+		</span>
+	</div>
+</div>
+
+<style>
+	.text-file {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		background: var(--cc-bg-editor);
+	}
+	.code {
+		flex: 1;
+		min-height: 0;
+		overflow: hidden;
+	}
+	.code :global(.cm-editor) {
+		height: 100%;
+	}
+	.footer {
+		display: flex;
+		justify-content: space-between;
+		gap: var(--cc-space-4);
+		padding: var(--cc-space-1) var(--cc-space-5);
+		color: var(--cc-fg-subtle);
+		font-size: var(--cc-font-size-xs);
+		border-top: var(--cc-border-width) solid var(--cc-border);
+	}
+	.path {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.info {
+		display: flex;
+		flex: none;
+		gap: var(--cc-space-4);
+	}
+	.info button {
+		padding: 0;
+		border: none;
+		background: none;
+		color: inherit;
+		font: inherit;
+		cursor: pointer;
+	}
+	.info button:hover {
+		color: var(--cc-fg);
+	}
+</style>

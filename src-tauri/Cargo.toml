@@ -1,0 +1,50 @@
+[package]
+name = "creacore"
+version = "0.1.0"
+description = "Modular desktop environment for creative and productivity work"
+edition = "2021"
+rust-version = "1.80"
+
+[lib]
+# The `_lib` suffix avoids a name clash with the binary on Windows (cargo#8519).
+name = "creacore_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-log = "2"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tauri-plugin-window-state = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-process = "2"
+portable-pty = "0.9"
+notify-debouncer-full = "0.8"
+trash = "5"
+globset = "0.4"
+which = "8"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff", "ico", "tga", "qoi", "pnm"] }
+serde_yaml_ng = "0.10"
+toml = "1"
+csv = "1"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+tempfile = "3"
+ureq = { version = "3", features = ["json"] }
+zip = { version = "4.2.0", default-features = false, features = ["deflate"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"

@@ -1,0 +1,32 @@
+# Architecture decision records
+
+Each record states the context, the decision and its consequences. Records
+are append-only. To change a decision, add a new record that supersedes the
+old one.
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-stack-versions.md) | Stack versions: Tauri 2, SvelteKit 3, Svelte 5, TypeScript 6 | Accepted |
+| [0002](0002-docking-dockview.md) | Docking via dockview-core with an in-repo Svelte 5 adapter and nested docks | Accepted |
+| [0003](0003-ui-kit-bits-ui-tokens.md) | Bits UI + CSS design tokens; shadcn-svelte/Tailwind deferred | Accepted |
+| [0004](0004-in-app-menubar.md) | In-app menubar instead of native OS menus | Accepted |
+| [0005](0005-state-persistence.md) | Versioned JSON state documents with atomic writes and hot exit | Accepted |
+| [0006](0006-modules-not-plugins.md) | Internal module system now, public plugin API later | Accepted |
+| [0007](0007-spec-deviations.md) | Deviations from and clarifications of app_design.md | Accepted |
+| [0008](0008-tauri-plugins.md) | Tauri plugins: window state, single instance, updater, dialogs and files | Accepted |
+| [0009](0009-ui-customization-and-theming.md) | User customization of bars, collapsible groups, theme library and editor | Accepted |
+| [0010](0010-live-toggleable-modules.md) | Features are modules that can be turned on and off live | Accepted |
+| [0011](0011-integrated-terminal.md) | Integrated terminal on real pseudo terminals, following the active file | Accepted |
+| [0012](0012-title-bar-and-toolbar-position.md) | Menu bar merged into a custom title bar; vertical toolbar by default | Accepted |
+| [0013](0013-project-folder-and-file-operations.md) | Project folders, file operations, side panels keep their size, "Layout" name | Accepted |
+| [0014](0014-explorer.md) | Explorer with compact paths and grouped files | Accepted |
+| [0015](0015-source-control.md) | Source control through the git command line | Accepted |
+| [0016](0016-file-converter.md) | File converter with a graph of formats, also on rename | Accepted |
+| [0017](0017-editor-resolver-and-image-editor.md) | Files open in the editor for their type; images in the graphics module's image editor | Accepted |
+| [0018](0018-code-editor-and-file-icons.md) | Code editor on CodeMirror 6 with navigation; Material file icons | Accepted |
+| [0019](0019-accounts-through-git-credential-manager.md) | Accounts and publishing through git's credential manager | Accepted |
+| [0020](0020-layouts-follow-editors-and-windows.md) | Layouts follow the active editor; secondary windows with their own session | Accepted |
+| [0021](0021-archives-as-folders.md) | Zip-based archives browse as read-only folders | Accepted |
+| [0022](0022-document-viewer.md) | PDF viewer (PDF.js); Office files through LibreOffice | Accepted |
+| [0023](0023-image-editor-and-undo-history.md) | Paint-style image editor; undo history that outlives tabs and restarts | Accepted |
+| [0024](0024-image-comparison.md) | Pixel comparison of two images | Accepted |

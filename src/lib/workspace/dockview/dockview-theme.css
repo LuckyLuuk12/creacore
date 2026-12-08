@@ -1,0 +1,85 @@
+/*
+ * Dockview theme mapped onto CreaCore design tokens. Structural variables
+ * mirror dockview's built-in dark theme; every color resolves to a --cc token
+ * so light/dark switching needs no dockview-specific code.
+ */
+.dockview-theme-creacore {
+	--dv-paneview-active-outline-color: var(--cc-focus-ring);
+	--dv-tabs-and-actions-container-font-size: var(--cc-font-size-sm);
+	--dv-tabs-and-actions-container-height: var(--cc-size-tab);
+	--dv-drag-over-background-color: var(--cc-accent-muted);
+	--dv-drag-over-border-color: var(--cc-accent);
+	--dv-drag-over-border: 1px solid var(--cc-accent);
+	--dv-edge-dock-indicator-color: var(--cc-accent);
+	--dv-edge-drop-strip-size: 8px;
+	--dv-tabs-container-scrollbar-color: var(--cc-scrollbar);
+	--dv-icon-hover-background-color: var(--cc-bg-hover);
+	--dv-floating-box-shadow: var(--cc-shadow);
+	--dv-floating-border: var(--cc-border-width) solid var(--cc-border-strong);
+	--dv-overlay-z-index: 999;
+	--dv-tab-font-size: inherit;
+	--dv-border-radius: 0px;
+	--dv-tab-margin: 0;
+	--dv-sash-color: transparent;
+	--dv-active-sash-color: var(--cc-accent);
+	--dv-active-sash-transition-duration: 0.1s;
+	--dv-active-sash-transition-delay: 0.4s;
+	--dv-spacing-padding: 0px;
+	--dv-tab-border-radius: 0px;
+	--dv-sash-border-radius: 0px;
+	--dv-dropdown-border-radius: var(--cc-radius-md);
+	--dv-tab-close-icon-size: inherit;
+	--dv-floating-group-border: none;
+	--dv-floating-group-dragging-opacity: 0.6;
+	--dv-floating-titlebar-height: 18px;
+	--dv-floating-titlebar-background-color: var(--cc-bg-chrome);
+	--dv-floating-titlebar-border-bottom: var(--dv-floating-border);
+
+	--dv-group-view-background-color: var(--cc-bg-panel);
+	--dv-tabs-and-actions-container-background-color: var(--cc-bg-chrome);
+	--dv-activegroup-visiblepanel-tab-background-color: var(--cc-bg-panel);
+	--dv-activegroup-hiddenpanel-tab-background-color: var(--cc-bg-chrome);
+	--dv-inactivegroup-visiblepanel-tab-background-color: var(--cc-bg-panel);
+	--dv-inactivegroup-hiddenpanel-tab-background-color: var(--cc-bg-chrome);
+	--dv-tab-divider-color: var(--cc-border);
+	--dv-activegroup-visiblepanel-tab-color: var(--cc-fg);
+	--dv-activegroup-hiddenpanel-tab-color: var(--cc-fg-muted);
+	--dv-inactivegroup-visiblepanel-tab-color: var(--cc-fg-muted);
+	--dv-inactivegroup-hiddenpanel-tab-color: var(--cc-fg-subtle);
+	--dv-separator-border: var(--cc-border);
+	--dv-paneview-header-border-color: var(--cc-border);
+
+	color-scheme: inherit;
+	font-family: var(--cc-font-ui);
+}
+
+/* Editor area: documents sit on the editor background. */
+.dockview-theme-creacore.cc-editor-dock {
+	--dv-group-view-background-color: var(--cc-bg-editor);
+	--dv-activegroup-visiblepanel-tab-background-color: var(--cc-bg-editor);
+	--dv-inactivegroup-visiblepanel-tab-background-color: var(--cc-bg-editor);
+}
+
+/* Accent line on the active tab of the focused group. */
+.dockview-theme-creacore .dv-groupview.dv-active-group > .dv-tabs-and-actions-container .dv-tab.dv-active-tab {
+	box-shadow: inset 0 1px 0 var(--cc-accent);
+}
+
+.dockview-theme-creacore .dv-tabs-and-actions-container {
+	border-bottom: var(--cc-border-width) solid var(--cc-border);
+}
+
+/*
+ * Tab strips scroll sideways only, without a visible scrollbar: the mouse
+ * wheel scrolls them (see `tab-wheel.ts`) and the active tab is kept in view.
+ * `overflow: auto` on both axes showed a vertical bar when a tab was a pixel
+ * taller than the strip.
+ */
+.dockview-theme-creacore .dv-tabs-container {
+	overflow-x: auto;
+	overflow-y: hidden;
+	scrollbar-width: none;
+}
+.dockview-theme-creacore .dv-tabs-container::-webkit-scrollbar {
+	display: none;
+}

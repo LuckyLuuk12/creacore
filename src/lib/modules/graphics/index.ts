@@ -1,0 +1,162 @@
+import Brush from '@lucide/svelte/icons/paintbrush';
+import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
+import ImageIcon from '@lucide/svelte/icons/image';
+import type { Application } from '#lib/app/application.svelte.ts';
+import type { ModuleDefinition } from '#lib/app/module.ts';
+import Palette from '@lucide/svelte/icons/palette';
+import { readImage, writeImage } from '#lib/app/native-project.ts';
+import { fnv1a } from '#lib/app/undo-history.ts';
+import { basename, samePath } from '#lib/core/paths/paths.ts';
+import type { DocumentInit } from '#lib/workspace/documents/document-service.svelte.ts';
+import { IMAGE_EXTENSIONS, ImageModel, type HistorySnapshot } from './image/image-model.svelte';
+import { PaintState, paintState } from './paint-state.svelte';
+import { COMPARE_EDITOR, registerCompare } from './compare/index';
+
+export const IMAGE_EDITOR = 'graphics.image';
+const HISTORY_KIND = 'image';
+
+/** Image models handed out; each is released once no open document holds it. */
+const models = new Set<ImageModel>();
+
+function imageDocument(app: Application, path: string): DocumentInit {
+	const existing = app.documents.all().find((d) => d.resource && samePath(d.resource, path));
+	const model = new ImageModel(path);
+	models.add(model);
+
+	// The tab shows unsaved edits; the history is stored a moment after each change.
+	const tracked = app.histories.track(path, HISTORY_KIND, () => model.serialize());
+	model.onChange(() => {
+		const document = app.documents.all().find((d) => d.model === model);
+		if (document && document.dirty !== model.dirty) {
+			document.dirty = model.dirty;
+			app.documents.notifyContentChanged(document);
+		}
+		app.histories.changed(model.path, HISTORY_KIND);
+	});
+	(model as ImageModel & { untrack?: () => void }).untrack = () => tracked.dispose();
+
+	// Undo steps from a closed tab or an earlier session come back once the file is read.
+	void model.load().then(async () => {
+		if (!model.loaded) return;
+		const live = app.histories.take<HistorySnapshot>(path, HISTORY_KIND);
+		if (live && model.adopt(live)) return;
+		const stored = await app.histories.read(path, HISTORY_KIND);
+		if (stored) await model.restore(stored).catch(() => false);
+	});
+
+	return {
+		typeId: IMAGE_EDITOR,
+		title: basename(path),
+		resource: path,
+		singletonKey: existing?.singletonKey ?? `image:${path}`,
+		model,
+		save: async (document) => {
+			if (!model.writable) throw new Error(`.${model.extension} images cannot be saved; convert the file to PNG first`);
+			if (document.resource) model.path = document.resource;
+			await writeImage(model.path, await model.encodePng());
+			// The history is tied to the file as written.
+			const written = await readImage(model.path);
+			model.fileHash = `${fnv1a(new Uint8Array(written))}-${written.byteLength}`;
+			model.bytes = written.byteLength;
+			model.markSaved();
+		}
+	};
+}
+
+/**
+ * Graphics module (spec §7.3, §8): the image editor (the default editor for
+ * image files) with painting tools, the Colours and Properties panels, and
+ * image comparison. The 3D editor (Three.js) follows.
+ */
+export const graphicsModule: ModuleDefinition = {
+	id: 'graphics',
+	name: 'Graphics',
+	category: 'Editors',
+	description: 'Image editor with brushes, fill, shapes, text, selections, effects, resizing and undo history; image comparison.',
+	activationEvents: ['onWorkspace:graphics'],
+
+	register(ctx) {
+		const { app, subscriptions: subs } = ctx;
+		const paint = new PaintState(app.storage, (error) => ctx.log.error('Paint settings failed', error));
+		paintState.current = paint;
+		void paint.load();
+		subs.add({ dispose: () => void paint.flush() });
+
+		// A closed image keeps its undo steps for the next time it opens.
+		subs.add(
+			app.events.on('document:closed', ({ documentId }) => {
+				// A document moving to another window keeps its edits; that window restores them.
+				const moving = app.isMoving(documentId);
+				const held = new Set(app.documents.all().map((d) => d.model));
+				for (const model of models) {
+					if (held.has(model)) continue;
+					models.delete(model);
+					// Closing discards unsaved edits: store the history at the saved step, so they can be redone.
+					if (!moving && model.savedIndex >= 0) model.goTo(model.savedIndex);
+					const snapshot = model.snapshot();
+					if (snapshot) app.histories.keep(model.path, HISTORY_KIND, snapshot, () => model.serialize());
+					(model as ImageModel & { untrack?: () => void }).untrack?.();
+					model.dispose();
+				}
+			})
+		);
+		subs.add(
+			app.editors.register({
+				typeId: IMAGE_EDITOR,
+				label: 'Image',
+				icon: ImageIcon,
+				owner: ctx.id,
+				component: () => import('./image/ImageEditor.svelte'),
+				files: { extensions: IMAGE_EXTENSIONS, priority: 'default', open: async (path) => imageDocument(app, path) },
+				session: {
+					save: (document) => ({ path: document.resource }),
+					restore: (state) => {
+						const path = (state as { path?: unknown })?.path;
+						return typeof path === 'string' ? imageDocument(app, path) : undefined;
+					}
+				}
+			})
+		);
+		subs.add(
+			app.panels.register({
+				id: 'graphics.colors',
+				title: 'Colours',
+				icon: Palette,
+				defaultLocation: 'right',
+				owner: ctx.id,
+				component: () => import('./panels/ColorsPanel.svelte')
+			})
+		);
+		subs.add(
+			app.panels.register({
+				id: 'graphics.properties',
+				title: 'Properties',
+				icon: SlidersHorizontal,
+				defaultLocation: 'right',
+				owner: ctx.id,
+				component: () => import('./panels/PropertiesPanel.svelte')
+			})
+		);
+		subs.add(
+			app.workspaces.register({
+				id: 'graphics',
+				label: 'Graphics',
+				description: 'Image editing; shown automatically while an image is active',
+				icon: Brush,
+				order: 10,
+				owner: ctx.id,
+				editorTypes: [IMAGE_EDITOR, COMPARE_EDITOR],
+				layout: {
+					left: { size: 260, groups: [{ panels: ['explorer.panel', 'git.panel', 'workbench.openEditors'] }] },
+					right: { size: 280, groups: [{ panels: ['graphics.colors'] }, { panels: ['graphics.properties'] }] },
+					bottom: { size: 220, collapsed: true, groups: [{ panels: ['terminal.panel', 'workbench.output', 'workbench.notifications'] }] }
+				}
+			})
+		);
+		registerCompare(ctx);
+	},
+
+	activate(ctx) {
+		ctx.log.info('Graphics module activated');
+	}
+};

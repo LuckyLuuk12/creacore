@@ -1,0 +1,15 @@
+//! Tauri command handlers.
+//!
+//! Handlers are intentionally thin: they translate IPC arguments, delegate to
+//! domain modules and move blocking work off the main thread.
+
+pub mod accounts;
+pub mod app;
+pub mod images;
+pub mod convert;
+pub mod files;
+pub mod history;
+pub mod git;
+pub mod project;
+pub mod storage;
+pub mod terminal;

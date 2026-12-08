@@ -1,0 +1,194 @@
+//! Universal file converter.
+//!
+//! Formats are nodes of a graph; every handler adds edges for the
+//! conversions it can do, each with a cost. Converting A to B is a cheapest
+//! path search (Dijkstra), so `.heic` to `.ico` can run as
+//! HEIC → PNG (ImageMagick) → ICO (built-in) when no single tool does both.
+//! Intermediate files live in a temporary folder; the result is written next
+//! to nothing until every step succeeded.
+
+pub mod formats;
+pub mod handlers;
+
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde::Serialize;
+
+use crate::error::{AppError, AppResult};
+use formats::Format;
+use handlers::{Edge, HandlerId, Programs, Tool};
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Step {
+    pub from: &'static str,
+    pub to: &'static str,
+    pub handler: HandlerId,
+    pub handler_label: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Target {
+    pub format: Format,
+    pub steps: Vec<Step>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Catalog {
+    pub formats: &'static [Format],
+    pub tools: Vec<Tool>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Converted {
+    pub output: String,
+    pub steps: Vec<Step>,
+}
+
+/// Cheapest paths from `from` to every reachable format. Fewer steps win ties.
+pub fn shortest_paths(edges: &[Edge], from: &str) -> HashMap<&'static str, Vec<Step>> {
+    let mut best: HashMap<&'static str, (u32, Vec<Step>)> = HashMap::new();
+    let mut queue: BinaryHeap<Reverse<(u32, usize, &'static str)>> = BinaryHeap::new();
+    let start = formats::by_id(from).map(|f| f.id).unwrap_or("");
+    if start.is_empty() {
+        return HashMap::new();
+    }
+    best.insert(start, (0, Vec::new()));
+    queue.push(Reverse((0, 0, start)));
+    while let Some(Reverse((cost, len, node))) = queue.pop() {
+        let Some((known, path)) = best.get(node).cloned() else { continue };
+        if cost > known || len > path.len() {
+            continue;
+        }
+        for edge in edges.iter().filter(|e| e.from == node) {
+            let next_cost = cost + edge.cost;
+            let better = match best.get(edge.to) {
+                None => true,
+                Some((c, p)) => next_cost < *c || (next_cost == *c && path.len() + 1 < p.len()),
+            };
+            if better {
+                let mut next_path = path.clone();
+                next_path.push(Step { from: edge.from, to: edge.to, handler: edge.handler, handler_label: edge.handler.label() });
+                queue.push(Reverse((next_cost, next_path.len(), edge.to)));
+                best.insert(edge.to, (next_cost, next_path));
+            }
+        }
+    }
+    best.remove(start);
+    best.into_iter().map(|(k, (_, p))| (k, p)).collect()
+}
+
+/// Caches program detection; `refresh` looks again (after installing a tool).
+#[derive(Default)]
+pub struct Converter {
+    programs: Mutex<Option<Programs>>,
+}
+
+impl Converter {
+    pub fn programs(&self, refresh: bool) -> Programs {
+        let mut guard = self.programs.lock().unwrap_or_else(|e| e.into_inner());
+        if refresh || guard.is_none() {
+            *guard = Some(Programs::detect());
+        }
+        guard.clone().unwrap_or_default()
+    }
+
+    pub fn catalog(&self, refresh: bool) -> Catalog {
+        Catalog { formats: formats::FORMATS, tools: self.programs(refresh).tools() }
+    }
+
+    pub fn targets(&self, source: &Path) -> Vec<Target> {
+        let Some(from) = formats::from_path(source) else { return Vec::new() };
+        let programs = self.programs(false);
+        let mut targets: Vec<Target> = shortest_paths(&programs.edges(), from.id)
+            .into_iter()
+            .filter_map(|(id, steps)| formats::by_id(id).map(|format| Target { format: *format, steps }))
+            .collect();
+        targets.sort_by(|a, b| a.format.category.cmp(b.format.category).then(a.format.label.cmp(b.format.label)));
+        targets
+    }
+
+    /// Converts `source` into `target`; the target's extension picks the format.
+    pub fn convert(&self, source: &Path, target: &Path, overwrite: bool) -> AppResult<Converted> {
+        let from = formats::from_path(source)
+            .ok_or_else(|| AppError::InvalidArgument(format!("unknown source format: {}", source.display())))?;
+        let to = formats::from_path(target)
+            .ok_or_else(|| AppError::InvalidArgument(format!("unknown target format: {}", target.display())))?;
+        if target.exists() && !overwrite && !same_path(source, target) {
+            return Err(AppError::InvalidArgument(format!("{} already exists", target.display())));
+        }
+        let programs = self.programs(false);
+        let steps = if from.id == to.id {
+            Vec::new()
+        } else {
+            shortest_paths(&programs.edges(), from.id)
+                .remove(to.id)
+                .ok_or_else(|| AppError::Command(format!("no converter can turn {} into {}", from.label, to.label)))?
+        };
+        let work = tempfile::tempdir()?;
+        let mut current: PathBuf = source.to_path_buf();
+        for (i, step) in steps.iter().enumerate() {
+            let ext = formats::by_id(step.to).map(|f| f.extensions[0]).unwrap_or(step.to);
+            let next = work.path().join(format!("step{i}.{ext}"));
+            programs
+                .run(step.handler, &current, step.from, &next, step.to)
+                .map_err(|e| AppError::Command(format!("{} to {} with {}: {e}", step.from, step.to, step.handler.label())))?;
+            current = next;
+        }
+        if steps.is_empty() {
+            std::fs::copy(source, work.path().join("copy"))?;
+            current = work.path().join("copy");
+        }
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(&current, target)?;
+        Ok(Converted { output: target.display().to_string(), steps })
+    }
+}
+
+fn same_path(a: &Path, b: &Path) -> bool {
+    a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_multi_step_paths() {
+        let programs = Programs { magick: Some(PathBuf::from("magick")), ..Default::default() };
+        let paths = shortest_paths(&programs.edges(), "heic");
+        // ICO is reachable directly through ImageMagick (cost 2).
+        assert_eq!(paths["ico"].len(), 1);
+        // TOML is not an image.
+        assert!(!paths.contains_key("toml"));
+        let data = shortest_paths(&programs.edges(), "csv");
+        let steps: Vec<_> = data["yaml"].iter().map(|s| (s.from, s.to)).collect();
+        assert_eq!(steps, [("csv", "json"), ("json", "yaml")]);
+    }
+
+    #[test]
+    fn converts_data_and_images_with_builtin_handlers() {
+        let dir = tempfile::tempdir().unwrap();
+        let csv = dir.path().join("t.csv");
+        std::fs::write(&csv, "name,n\na,1\nb,2\n").unwrap();
+        let converter = Converter { programs: Mutex::new(Some(Programs::default())) };
+        let out = converter.convert(&csv, &dir.path().join("t.yaml"), false).unwrap();
+        assert_eq!(out.steps.len(), 2);
+        let yaml = std::fs::read_to_string(dir.path().join("t.yaml")).unwrap();
+        assert!(yaml.contains("name: a"));
+
+        let png = dir.path().join("p.png");
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 128])).save(&png).unwrap();
+        converter.convert(&png, &dir.path().join("p.jpg"), false).unwrap();
+        assert!(dir.path().join("p.jpg").exists());
+        assert!(converter.convert(&png, &dir.path().join("p.mp3"), false).is_err());
+    }
+}

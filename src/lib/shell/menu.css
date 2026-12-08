@@ -1,0 +1,73 @@
+/* Shared styling for menubar, dropdown and context menus (Bits UI renders them in portals). */
+.cc-menu-content {
+	z-index: var(--cc-z-dropdown);
+	min-width: 220px;
+	max-height: calc(100vh - 80px);
+	overflow-y: auto;
+	padding: var(--cc-space-1);
+	border: var(--cc-border-width) solid var(--cc-border-strong);
+	border-radius: var(--cc-radius-md);
+	background: var(--cc-bg-elevated);
+	box-shadow: var(--cc-shadow);
+	color: var(--cc-fg);
+	font-size: var(--cc-font-size-sm);
+	outline: none;
+}
+
+.cc-menu-item {
+	display: flex;
+	align-items: center;
+	gap: var(--cc-space-2);
+	height: 26px;
+	padding: 0 var(--cc-space-3) 0 var(--cc-space-1);
+	border-radius: var(--cc-radius-sm);
+	outline: none;
+	white-space: nowrap;
+}
+
+.cc-menu-item[data-highlighted] {
+	background: var(--cc-accent);
+	color: var(--cc-fg-on-accent);
+}
+
+.cc-menu-item[data-highlighted] .cc-menu-shortcut {
+	color: var(--cc-fg-on-accent);
+}
+
+.cc-menu-item[data-disabled] {
+	opacity: 0.45;
+}
+
+.cc-menu-check {
+	display: grid;
+	place-items: center;
+	width: 18px;
+	flex: none;
+}
+
+.cc-menu-label {
+	flex: 1;
+}
+
+.cc-menu-shortcut {
+	margin-left: var(--cc-space-5);
+	color: var(--cc-fg-subtle);
+	font-size: var(--cc-font-size-xs);
+}
+
+.cc-menu-separator {
+	height: 1px;
+	margin: var(--cc-space-1) var(--cc-space-2);
+	background: var(--cc-border);
+}
+
+/* dockview's built-in tab context menu, themed to match. */
+.dv-context-menu {
+	border: var(--cc-border-width) solid var(--cc-border-strong) !important;
+	border-radius: var(--cc-radius-md) !important;
+	background: var(--cc-bg-elevated) !important;
+	box-shadow: var(--cc-shadow) !important;
+	color: var(--cc-fg) !important;
+	font-family: var(--cc-font-ui);
+	font-size: var(--cc-font-size-sm) !important;
+}
