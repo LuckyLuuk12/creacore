@@ -6,6 +6,7 @@
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import ListCollapse from '@lucide/svelte/icons/list-collapse';
 	import { getApp } from '#lib/app/app-context.ts';
+	import { copyInto, draggingFiles, droppedItems } from '#lib/app/external-files.ts';
 	import { basename, dirname } from '#lib/core/paths/paths.ts';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import ContextMenuEntries from '#lib/shell/ContextMenuEntries.svelte';
@@ -13,7 +14,7 @@
 	import type { DisplayRow } from './explorer-model.svelte';
 	import type { Row } from './tree';
 	import FileIcon from '#lib/components/ui/FileIcon.svelte';
-	import { explorerModel, EXPLORER_CONTEXT_MENU, setExplorerContext } from './index';
+	import { explorerModel, EXPLORER_CONTEXT_MENU, refreshSystemClipboard, setExplorerContext } from './index';
 
 	let { panel: _panel }: PanelProps = $props();
 	const app = getApp();
@@ -145,19 +146,38 @@
 		return row.kind === 'folder' ? row.path : row.parent;
 	}
 
+	/** Files from the file manager are copied in; archives and their contents are read-only. */
+	function acceptsFiles(folder: string | undefined): folder is string {
+		return !!folder && !!model && !model.inArchive(folder) && !rows.some((r) => r.kind === 'folder' && r.path === folder && r.entry?.archive);
+	}
+
 	function onDragOver(event: DragEvent, row?: Row) {
-		if (!event.dataTransfer?.types.includes(MIME)) return;
+		const external = draggingFiles(event.dataTransfer);
+		if (!event.dataTransfer || (!external && !event.dataTransfer.types.includes(MIME))) return;
+		const target = dropFolder(row);
+		if (external && !acceptsFiles(target)) return;
 		event.preventDefault();
 		event.stopPropagation();
-		event.dataTransfer.dropEffect = event.ctrlKey || event.altKey ? 'copy' : 'move';
-		dropTarget = dropFolder(row);
+		event.dataTransfer.dropEffect = external || event.ctrlKey || event.altKey ? 'copy' : 'move';
+		dropTarget = target;
 	}
 
 	function onDrop(event: DragEvent, row?: Row) {
-		const raw = event.dataTransfer?.getData(MIME);
 		const target = dropFolder(row);
 		dropTarget = undefined;
-		if (!raw || !target || !model) return;
+		if (!target || !model) return;
+		if (draggingFiles(event.dataTransfer)) {
+			if (!acceptsFiles(target)) return;
+			event.preventDefault();
+			event.stopPropagation();
+			const explorer = model;
+			void droppedItems(event)
+				.then((items) => copyInto(app, items, target))
+				.then((written) => (written[0] ? explorer.reveal(written[0]) : undefined));
+			return;
+		}
+		const raw = event.dataTransfer?.getData(MIME);
+		if (!raw) return;
 		event.preventDefault();
 		event.stopPropagation();
 		void model.move(JSON.parse(raw) as string[], target, event.ctrlKey || event.altKey);
@@ -319,7 +339,10 @@
 					aria-multiselectable="true"
 					tabindex="0"
 					onkeydown={onKeydown}
-					onfocusin={(e) => app.context.set('explorerFocus', !(e.target instanceof HTMLInputElement))}
+					onfocusin={(e) => {
+						app.context.set('explorerFocus', !(e.target instanceof HTMLInputElement));
+						void refreshSystemClipboard(app);
+					}}
 					onfocusout={(e) => {
 						const next = e.relatedTarget as HTMLElement | null;
 						// Focus moving into the explorer's own context menu keeps its commands available.

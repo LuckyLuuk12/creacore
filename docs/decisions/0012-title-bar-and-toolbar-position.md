@@ -10,7 +10,9 @@ decorations" part of ADR 0004.
 - The window is created without decorations (`tauri.conf.json`). The
   `window.titleBar` setting (default `custom`) decides the frame at startup
   and live:
-  - `custom`: the title bar row holds the brand, the menu bar, the active
+  - `custom`: the title bar row holds the brand (logo and name in the
+    brand gradient; clicking it opens a card with the version, Check for
+    Updates and Update Now, and a dot marks a waiting update), the menu bar, the active
     document and workspace, and on Windows and Linux minimize, maximize
     and close buttons. A document backed by a file shows its full path
     instead: clicking it shows the file in the system file manager, and a

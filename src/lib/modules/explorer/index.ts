@@ -5,6 +5,7 @@ import FolderPlus from '@lucide/svelte/icons/folder-plus';
 import type { Application } from '#lib/app/application.svelte.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import { revealInFileManager } from '#lib/app/native.ts';
+import { clipboardFilePaths, copyInto, setClipboardFilePaths } from '#lib/app/external-files.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
 import { extname, samePath } from '#lib/core/paths/paths.ts';
 import type { Grouping, Row, SortBy, SortOrder } from './tree';
@@ -37,6 +38,18 @@ export function explorerModel(): ExplorerModel | undefined {
 	return explorerState.model;
 }
 
+/** Paste is possible with explorer Cut or Copy, or files copied in the file manager. */
+function updateCanPaste(app: Application): void {
+	app.context.set('explorerCanPaste', !!explorerState.model?.clipboard || explorerState.systemFiles.length > 0);
+}
+
+/** Checks the system clipboard for files (copied in the file manager) so Paste is offered. */
+export async function refreshSystemClipboard(app: Application): Promise<string[]> {
+	explorerState.systemFiles = await clipboardFilePaths();
+	updateCanPaste(app);
+	return explorerState.systemFiles;
+}
+
 /** Context keys for the explorer's context menu, set right before it opens. */
 export function setExplorerContext(app: Application, row: Row | undefined, count: number): void {
 	app.context.set('explorerItem', !!row);
@@ -45,7 +58,7 @@ export function setExplorerContext(app: Application, row: Row | undefined, count
 	app.context.set('explorerIsGroup', row?.kind === 'group');
 	app.context.set('explorerMulti', count > 1);
 	app.context.set('explorerExt', row?.kind === 'file' ? extname(row.path) : '');
-	app.context.set('explorerCanPaste', !!explorerState.model?.clipboard);
+	updateCanPaste(app);
 	// Entries inside a browsed archive cannot be changed; nothing can be added to an archive.
 	const model = explorerState.model;
 	const inArchive = !!row && !!model?.inArchive(row.path);
@@ -269,6 +282,11 @@ export const explorerModule: ModuleDefinition = {
 			}
 		});
 
+		const onFocus = () => void refreshSystemClipboard(app);
+		window.addEventListener('focus', onFocus);
+		subs.add({ dispose: () => window.removeEventListener('focus', onFocus) });
+		void refreshSystemClipboard(app);
+
 		const folderOf = (path: unknown) => {
 			const target = targetOf(path);
 			const row = rowFor(target);
@@ -307,11 +325,34 @@ export const explorerModule: ModuleDefinition = {
 		set('explorer.rename', (path) => writable(targetOf(path)) && m.startRename(rowFor(targetOf(path))));
 		set('explorer.delete', (path, paths) => writable(...pathsOf(path, paths)) && m.delete(pathsOf(path, paths)));
 		set('explorer.deletePermanently', (path, paths) => writable(...pathsOf(path, paths)) && m.delete(pathsOf(path, paths), true));
-		set('explorer.cut', (path, paths) => writable(...pathsOf(path, paths)) && m.setClipboard(pathsOf(path, paths), true));
-		set('explorer.copy', (path, paths) => m.setClipboard(pathsOf(path, paths), false));
-		set('explorer.paste', (path) => {
+		set('explorer.cut', async (path, paths) => {
+			const list = pathsOf(path, paths);
+			if (!writable(...list) || !list.length) return;
+			m.setClipboard(list, true);
+			// Replaces files copied earlier in the file manager, so Paste moves these.
+			await navigator.clipboard.writeText(list.join('\n')).catch(() => undefined);
+			await refreshSystemClipboard(app);
+		});
+		set('explorer.copy', async (path, paths) => {
+			const list = pathsOf(path, paths);
+			m.setClipboard(list, false);
+			// Also on the system clipboard, so the file manager can paste them.
+			await setClipboardFilePaths(list).catch(() => undefined);
+			await refreshSystemClipboard(app);
+		});
+		set('explorer.paste', async (path) => {
 			const folder = intoFolder(path);
-			if (folder) return m.paste(folder);
+			if (!folder) return;
+			const system = await refreshSystemClipboard(app);
+			const own = m.clipboard;
+			const same = !!own && own.paths.length === system.length && own.paths.every((p, i) => samePath(p, system[i]!));
+			// Files copied in the file manager since the explorer's own Cut or Copy are pasted as copies.
+			if (system.length && !same) {
+				const written = await copyInto(app, system.map((p) => ({ path: p })), folder);
+				if (written[0]) await m.reveal(written[0]);
+				return;
+			}
+			return m.paste(folder);
 		});
 		set('explorer.duplicate', (path) => {
 			const target = targetOf(path);

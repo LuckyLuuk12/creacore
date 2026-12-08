@@ -48,6 +48,13 @@ well, so nothing can get lost.
 Items marked `locked` can be moved but not hidden. Use this for items that
 are the only way to reach something.
 
+Items marked `hiddenByDefault` start hidden; the user shows them from the
+container's context menu, and that choice is stored (`shown`), so it holds
+after updates. The default toolbar keeps only Explorer, Accounts, the theme
+button, Theme Editor and Settings visible. Source Control, Open Editors,
+Terminal, Command Palette, Toggle Bottom Panel and Plugins are hidden by
+default; their panels and commands work as before.
+
 ## Collapsible panel groups
 
 Dockview's built-in collapsing only applies to its special edge groups,
@@ -64,6 +71,11 @@ A group can be collapsed or expanded four ways:
 - a double-click on empty tab space;
 - the tab context menu;
 - `Mod+J` for the bottom area.
+
+The full-width group along the bottom (Terminal, Output, Notifications)
+does not keep its tab strip when collapsed: it shrinks to nothing and the
+status bar shows its front panel with an up chevron (`workbench.bottomPanel`,
+context key `bottomPanelMerged`). Clicking it, or `Mod+J`, expands it.
 
 Clicking a tab of a collapsed group expands it. The collapsed state is saved
 per workspace together with the layout.
@@ -94,6 +106,14 @@ The theme button in the toolbar toggles light and dark while only the
 built-in themes exist. Once a custom theme is saved it opens a list of all
 themes (System, the built-in ones, then custom ones), with Toggle
 Light/Dark and the Theme Editor below.
+
+The dark theme steps its surfaces apart (app gaps, editor, title bar, tab
+strips, toolbar, side panels, popups, darkest to lightest) and gives the
+status bar a soft blurple. Title bar, toolbar and status bar have their own
+tokens (`bg-titlebar`, `bg-toolbar`, `bg-statusbar`, `fg-statusbar`,
+`bg-statusbar-hover`), as do the brand gradient (`brand-gradient`) and the
+two start buttons of the empty editor area (`new-image`, `new-text`, each
+with a `-to` gradient end).
 
 Theme files are YAML: `name`, `kind`, and `tokens` with short names such as
 `accent`. JSON is accepted on import because it is valid YAML.

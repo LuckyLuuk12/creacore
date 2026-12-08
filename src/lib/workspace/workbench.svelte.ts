@@ -80,12 +80,15 @@ export class WorkbenchService implements Disposable {
 		() => {
 			if (!this.#loading) this.#scheduleLayoutSave();
 			this.#syncShownPanels();
-		}
+		},
+		(group) => this.#isBottomPanel(group)
 	);
 	/** Panels that are the front tab of an expanded group (`panelShown.<id>` context keys). */
 	#shown = new Set<string>();
 
 	activeWorkspaceId = $state<string>(DEFAULT_WORKSPACE_ID);
+	/** Front panel titles of the bottom panel while it is collapsed into the status bar. */
+	mergedBottomPanels = $state<string[]>([]);
 	/** Ids of tool panels currently in the layout. */
 	openPanels = $state<string[]>([]);
 
@@ -269,16 +272,7 @@ export class WorkbenchService implements Disposable {
 	 */
 	toggleBottomCollapse(fallbackPanel?: string): void {
 		const api = this.api;
-		const bottom = api.groups.filter(
-			(g) =>
-				!g.panels.some((p) => p.id === EDITOR_AREA_ID) &&
-				this.#collapse.axisOf(g) === 'height' &&
-				this.#collapse.edgeOf(g) === 'bottom' &&
-				g.api.location.type === 'grid' &&
-				g.width >= api.width * 0.5 &&
-				g.api.boundingBox !== undefined &&
-				g.api.boundingBox.top + g.height >= api.height - 2
-		);
+		const bottom = api.groups.filter((g) => this.#isBottomPanel(g));
 		if (!bottom.length) {
 			if (fallbackPanel) this.showPanel(fallbackPanel);
 			return;
@@ -288,6 +282,21 @@ export class WorkbenchService implements Disposable {
 			if (anyExpanded) this.#collapse.collapse(group);
 			else this.#collapse.expand(group);
 		}
+	}
+
+	/** A tool group along the bottom of the dock, at least half its width. */
+	#isBottomPanel(g: DockviewGroupPanel): boolean {
+		const api = this.#api;
+		if (!api || g.panels.some((p) => p.id === EDITOR_AREA_ID)) return false;
+		const box = g.api.boundingBox;
+		return (
+			this.#collapse.axisOf(g) === 'height' &&
+			this.#collapse.edgeOf(g) === 'bottom' &&
+			g.api.location.type === 'grid' &&
+			g.width >= api.width * 0.5 &&
+			box !== undefined &&
+			box.top + g.height >= api.height - 2
+		);
 	}
 
 	isGroupCollapsed(panelId: string): boolean {
@@ -591,6 +600,9 @@ export class WorkbenchService implements Disposable {
 		for (const id of this.#shown) if (!shown.has(id)) this.deps.context.set(`panelShown.${id}`, false);
 		for (const id of shown) if (!this.#shown.has(id)) this.deps.context.set(`panelShown.${id}`, true);
 		this.#shown = shown;
+		const merged = this.#collapse.mergedGroups().flatMap((g) => (g.activePanel ? [g.activePanel.title ?? g.activePanel.id] : []));
+		if (merged.join('|') !== this.mergedBottomPanels.join('|')) this.mergedBottomPanels = merged;
+		this.deps.context.set('bottomPanelMerged', merged.length > 0);
 	}
 
 	#syncOpenPanels(): void {

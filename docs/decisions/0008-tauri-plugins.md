@@ -42,6 +42,10 @@ when the repository has the variable `TAURI_UPDATER_PUBKEY` and the secret
 `TAURI_SIGNING_PRIVATE_KEY`, so tauri.conf.json in the repository stays
 without updater configuration.
 
+The title bar's CreaCore card (ADR 0012) and Help > Check for Updates share
+one update state (`app/updates.svelte.ts`). Each window checks quietly once
+at startup, so the card can say an update is waiting before it is opened.
+
 **Consequences.**
 - File access is limited to text files the user picked.
 - Window state lives in `.window-state.json` next to the `state/` folder.

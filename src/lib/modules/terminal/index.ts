@@ -82,6 +82,7 @@ export const terminalModule: ModuleDefinition = {
 		subs.add(
 			app.toolbar.register({
 				id: 'terminal.toggle',
+				hiddenByDefault: true,
 				label: 'Terminal',
 				zone: ToolbarZones.start,
 				order: 40,

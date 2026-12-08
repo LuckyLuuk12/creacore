@@ -3,6 +3,7 @@ import Keyboard from '@lucide/svelte/icons/keyboard';
 import Settings from '@lucide/svelte/icons/settings';
 import Puzzle from '@lucide/svelte/icons/puzzle';
 import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
+import ChevronUp from '@lucide/svelte/icons/chevron-up';
 import type { ModuleContext, ModuleDefinition } from '#lib/app/module.ts';
 import type { Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { setCustomTitleBar, setNativeTheme, setWindowTitle } from '#lib/app/native.ts';
@@ -257,6 +258,19 @@ function registerStatusBarItems(ctx: ModuleContext): void {
 				const type = app.editors.get(document.typeId)?.label ?? document.typeId;
 				return document.dirty ? `${type} · unsaved` : type;
 			}
+		})
+	)	// The collapsed bottom panel lives in the status bar: its name and a chevron that expands it.
+	subs.add(
+		app.statusBar.register({
+			id: 'workbench.bottomPanel',
+			name: 'Bottom Panel',
+			alignment: 'right',
+			priority: -10,
+			icon: ChevronUp,
+			text: () => app.workbench.mergedBottomPanels[0] ?? '',
+			tooltip: () => `Show ${app.workbench.mergedBottomPanels.join(', ')} (${app.keybindings.labelFor('workbench.toggleBottomCollapse') ?? 'Collapse/Expand Bottom Panel'})`,
+			command: 'workbench.toggleBottomCollapse',
+			when: 'bottomPanelMerged'
 		})
 	);
 }

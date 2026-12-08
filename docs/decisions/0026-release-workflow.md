@@ -29,6 +29,12 @@ with major and minor at most 255 and patch at most 65535.
   without the updater (ADR 0008).
 - `CREACORE_DISCORD_CLIENT_ID` (repository variable) is built in for
   Rich Presence (ADR 0025).
+- Tool versions live in package.json only: `packageManager` and `volta`
+  pin Bun and Node for developers using Volta, `engines` states the
+  minimum, and CI reads the same fields (`setup-bun` with
+  `bun-version-file`, `setup-node` with `node-version-file`). Raising a
+  version is one edit in package.json. Actions are on releases that run on
+  the Node 24 runtime.
 
 **Why not a pre-push hook or a commit back.** A hook runs on one
 developer's machine only, not for merges made on GitHub. Committing the

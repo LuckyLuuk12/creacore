@@ -26,6 +26,12 @@ editors (video, audio) will want their own file types later.
   back in the original format. SVG, GIF and AVIF are view only.
 - Image bytes travel as raw IPC bodies (`tauri::ipc::Response` and a raw
   request body with the path in a header), not as JSON arrays or base64.
+- New files: `graphics.newImage` (a transparent 1024 by 1024 PNG) and
+  `file.newTextFile` create `Untitled.png` / `Untitled.txt` (or
+  "Untitled 2", ...) in the root of the open folder and open them. Without
+  a folder they open untitled, and Save asks where to put them. The empty
+  editor area shows both as large "NEW IMG" and "NEW TXT" buttons either
+  side of the logo and a few shortcuts; they are in the File menu too.
 
 **Consequences.**
 - New editors only declare their extensions; nothing else changes.

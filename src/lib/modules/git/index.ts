@@ -75,6 +75,7 @@ export const gitModule: ModuleDefinition = {
 		subs.add(
 			app.toolbar.register({
 				id: 'git.toggle',
+				hiddenByDefault: true,
 				label: 'Source Control',
 				zone: ToolbarZones.start,
 				order: 16,

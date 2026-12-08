@@ -71,4 +71,23 @@ describe('CustomizationService', () => {
 		second.reset('bar');
 		expect(second.arrange('bar', items)[0]!.visible.map((i) => i.id)).toEqual(['x', 'y']);
 	});
+
+	it('hides items hidden by default until the user shows them', () => {
+		const service = new CustomizationService(new MemoryStateStorage());
+		service.registerZone({ id: 'bar.end', label: 'End', group: 'bar' });
+		const items = [
+			{ id: 'x', label: 'X', zone: 'bar.end' },
+			{ id: 'y', label: 'Y', zone: 'bar.end', hiddenByDefault: true }
+		];
+		const visible = () => service.arrange('bar', items)[0]!.visible.map((i) => i.id);
+		expect(visible()).toEqual(['x']);
+		expect(service.isCustomized('bar')).toBe(false);
+		service.setHidden('y', false);
+		expect(visible()).toEqual(['x', 'y']);
+		service.setHidden('y', true);
+		expect(visible()).toEqual(['x']);
+		service.setHidden('y', false);
+		service.reset('bar');
+		expect(visible()).toEqual(['x']);
+	});
 });

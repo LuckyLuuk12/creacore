@@ -84,12 +84,12 @@ export const workbenchMenuItems: MenuEntry[] = [
 	{ menu: MenuIds.editorTabContext, command: 'editor.save', group: '3_save' }
 ];
 
-/** Default toolbar. Users can reorder, move and hide every item. */
+/** Default toolbar. Users can reorder, move, hide and show every item; the default keeps only the essentials visible. */
 export const workbenchToolbarItems: ToolbarItem[] = [
-	{ id: 'workbench.commandPalette', label: 'Command Palette', zone: ToolbarZones.end, order: 10, command: 'workbench.showCommands' },
-	{ id: 'workbench.toggleBottomPanel', label: 'Toggle Bottom Panel', zone: ToolbarZones.end, order: 15, command: 'workbench.toggleBottomCollapse' },
+	{ id: 'workbench.commandPalette', label: 'Command Palette', zone: ToolbarZones.end, order: 10, command: 'workbench.showCommands', hiddenByDefault: true },
+	{ id: 'workbench.toggleBottomPanel', label: 'Toggle Bottom Panel', zone: ToolbarZones.end, order: 15, command: 'workbench.toggleBottomCollapse', hiddenByDefault: true },
 	// Toggles light and dark; a theme list once custom themes exist.
 	{ id: 'workbench.toggleTheme', label: 'Color Theme', zone: ToolbarZones.end, order: 20, component: ThemeButton },
-	{ id: 'workbench.plugins', label: 'Plugins', zone: ToolbarZones.end, order: 28, command: 'preferences.openPlugins' },
+	{ id: 'workbench.plugins', label: 'Plugins', zone: ToolbarZones.end, order: 28, command: 'preferences.openPlugins', hiddenByDefault: true },
 	{ id: 'workbench.settings', label: 'Settings', zone: ToolbarZones.end, order: 30, command: 'preferences.openSettings' }
 ];

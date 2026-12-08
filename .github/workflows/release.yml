@@ -12,6 +12,8 @@
 #                                                 in-app updates from these releases
 #   variable CREACORE_DISCORD_CLIENT_ID           Discord application id built in
 #                                                 for Rich Presence
+# Node and Bun versions come from package.json (volta and packageManager), the
+# same pins Volta uses locally.
 # See docs/decisions/0026-release-workflow.md.
 name: Release
 
@@ -36,8 +38,14 @@ jobs:
     name: Check and test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
       - run: bun install --frozen-lockfile
       - run: bun run check
       - run: bun run test
@@ -51,10 +59,16 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       release_id: ${{ steps.release.outputs.id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
       - id: version
         name: Next version
         env:
@@ -103,8 +117,14 @@ jobs:
             args: ''
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.rust-targets }}

@@ -6,6 +6,7 @@
  * developed and tested there. Git and conversion need the desktop app.
  */
 import { isTauri } from '#lib/core/platform/platform.ts';
+import { join } from '#lib/core/paths/paths.ts';
 
 export interface FsEntry {
 	name: string;
@@ -140,6 +141,30 @@ function browserHistory(op: 'get' | 'put' | 'delete', key: string, bytes?: Uint8
 export async function writeImage(path: string, png: Uint8Array): Promise<void> {
 	if (!isTauri()) return demo.writeBytes(path, png);
 	await invoke('image_write', png, { headers: { 'x-path': encodeURIComponent(path) } });
+}
+
+/**
+ * Writes a file's contents into `folder` under `name` (or a free "name copy"
+ * variant), or into a fresh folder in the app's cache when no folder is
+ * given. For dropped files whose path the webview does not reveal. Returns
+ * the path written.
+ */
+export async function importBytes(bytes: Uint8Array, name: string, folder?: string): Promise<string> {
+	if (!isTauri()) return demo.importBytes(bytes, name, folder ?? '/dropped');
+	const headers: Record<string, string> = { 'x-name': encodeURIComponent(name) };
+	if (folder) headers['x-folder'] = encodeURIComponent(folder);
+	return invoke('fs_import_bytes', bytes, { headers });
+}
+
+/** `name` in `folder`, or "name 2", "name 3"... when taken. */
+export async function freePath(folder: string, name: string): Promise<string> {
+	const dot = name.lastIndexOf('.');
+	const stem = dot > 0 ? name.slice(0, dot) : name;
+	const ext = dot > 0 ? name.slice(dot) : '';
+	for (let i = 1; ; i++) {
+		const path = join(folder, i === 1 ? name : `${stem} ${i}${ext}`);
+		if (!(await statPath(path).catch(() => null))) return path;
+	}
 }
 
 export function statPath(path: string): Promise<FsEntry | null> {
@@ -440,6 +465,13 @@ class DemoFs {
 		let raw = '';
 		for (const b of bytes) raw += String.fromCharCode(b);
 		this.writeText(path, `base64:${btoa(raw)}`);
+	}
+
+	importBytes(bytes: Uint8Array, name: string, folder: string): string {
+		const target = this.stat(`${folder}/${name}`) ? this.copy(`${folder}/${name}`, `${folder}/${name}`) : `${folder}/${name}`;
+		this.#mkdirs(folder);
+		this.writeBytes(target, bytes);
+		return target;
 	}
 
 	writeText(path: string, text: string) {

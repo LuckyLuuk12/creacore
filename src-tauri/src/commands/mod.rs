@@ -8,6 +8,7 @@ pub mod app;
 pub mod images;
 pub mod convert;
 pub mod discord;
+pub mod external_files;
 pub mod files;
 pub mod history;
 pub mod git;

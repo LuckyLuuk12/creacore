@@ -24,6 +24,7 @@ export const openEditorsModule: ModuleDefinition = {
 		subs.add(
 			app.toolbar.register({
 				id: 'openEditors.toggle',
+				hiddenByDefault: true,
 				label: 'Open Editors',
 				zone: ToolbarZones.start,
 				order: 20,

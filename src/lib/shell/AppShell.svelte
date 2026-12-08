@@ -56,7 +56,7 @@
 	.toolbar-row {
 		flex: none;
 		height: var(--cc-size-toolbar);
-		background: var(--cc-bg-chrome);
+		background: var(--cc-bg-toolbar);
 		border-bottom: var(--cc-border-width) solid var(--cc-border);
 	}
 	.body {
@@ -70,7 +70,7 @@
 	.toolbar-column {
 		flex: none;
 		width: var(--cc-size-activitybar);
-		background: var(--cc-bg-chrome);
+		background: var(--cc-bg-toolbar);
 		border-right: var(--cc-border-width) solid var(--cc-border);
 	}
 	.toolbar-right .toolbar-column {
@@ -86,7 +86,6 @@
 	.statusbar-row {
 		flex: none;
 		height: var(--cc-size-statusbar);
-		background: var(--cc-bg-chrome);
-		border-top: var(--cc-border-width) solid var(--cc-border);
+		background: var(--cc-bg-statusbar);
 	}
 </style>

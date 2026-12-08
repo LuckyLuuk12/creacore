@@ -1,10 +1,12 @@
 import Brush from '@lucide/svelte/icons/paintbrush';
 import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 import ImageIcon from '@lucide/svelte/icons/image';
+import ImagePlus from '@lucide/svelte/icons/image-plus';
+import { pickSavePath } from '#lib/app/native.ts';
 import type { Application } from '#lib/app/application.svelte.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import Palette from '@lucide/svelte/icons/palette';
-import { readImage, writeImage } from '#lib/app/native-project.ts';
+import { freePath, readImage, writeImage } from '#lib/app/native-project.ts';
 import { fnv1a } from '#lib/app/undo-history.ts';
 import { basename, samePath } from '#lib/core/paths/paths.ts';
 import type { DocumentInit } from '#lib/workspace/documents/document-service.svelte.ts';
@@ -63,6 +65,71 @@ function imageDocument(app: Application, path: string): DocumentInit {
 	};
 }
 
+/** Size of a new image (pixels); resize it in the Properties panel. */
+export const NEW_IMAGE_SIZE = { width: 1024, height: 1024 };
+let untitledImages = 0;
+
+/** A new transparent image with no file yet: Save asks where to put it. */
+function untitledImageDocument(app: Application): DocumentInit {
+	untitledImages++;
+	const name = untitledImages === 1 ? 'Untitled.png' : `Untitled ${untitledImages}.png`;
+	const model = new ImageModel(name);
+	model.untitled = true;
+	model.blank(NEW_IMAGE_SIZE.width, NEW_IMAGE_SIZE.height);
+	models.add(model);
+	model.onChange(() => {
+		const document = app.documents.all().find((d) => d.model === model);
+		if (document && document.dirty !== model.dirty) {
+			document.dirty = model.dirty;
+			app.documents.notifyContentChanged(document);
+		}
+	});
+	return {
+		typeId: IMAGE_EDITOR,
+		title: name,
+		model,
+		save: async (document) => {
+			if (!document.resource) {
+				const path = await pickSavePath({ title: 'Save Image', defaultPath: name, filters: [{ name: 'PNG image', extensions: ['png'] }] });
+				if (!path) throw new Error('Save cancelled');
+				document.resource = path;
+				document.title = basename(path);
+				model.path = path;
+				model.untitled = false;
+			}
+			await writeImage(model.path, await model.encodePng());
+			model.markSaved();
+			app.documents.notifyContentChanged(document);
+		}
+	};
+}
+
+/** PNG bytes of an empty transparent image. */
+async function blankPng(width: number, height: number): Promise<Uint8Array> {
+	const canvas = document.createElement('canvas');
+	canvas.width = width;
+	canvas.height = height;
+	const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+	if (!blob) throw new Error('Could not create the image');
+	return new Uint8Array(await blob.arrayBuffer());
+}
+
+/**
+ * New transparent PNG: in the root of the open folder, otherwise untitled
+ * until saved.
+ */
+async function newImage(app: Application): Promise<void> {
+	const root = app.project.root;
+	if (!root) {
+		app.editorArea.open(untitledImageDocument(app));
+		return;
+	}
+	const path = await freePath(root, 'Untitled.png');
+	await writeImage(path, await blankPng(NEW_IMAGE_SIZE.width, NEW_IMAGE_SIZE.height));
+	app.project.notifyChanged([root]);
+	await app.run('file.openPath', path);
+}
+
 /**
  * Graphics module (spec §7.3, §8): the image editor (the default editor for
  * image files) with painting tools, the Colours and Properties panels, and
@@ -93,7 +160,7 @@ export const graphicsModule: ModuleDefinition = {
 					models.delete(model);
 					// Closing discards unsaved edits: store the history at the saved step, so they can be redone.
 					if (!moving && model.savedIndex >= 0) model.goTo(model.savedIndex);
-					const snapshot = model.snapshot();
+					const snapshot = model.untitled ? undefined : model.snapshot();
 					if (snapshot) app.histories.keep(model.path, HISTORY_KIND, snapshot, () => model.serialize());
 					(model as ImageModel & { untrack?: () => void }).untrack?.();
 					model.dispose();
@@ -143,6 +210,17 @@ export const graphicsModule: ModuleDefinition = {
 			return model instanceof ImageModel && model.editable ? model : undefined;
 		};
 		const imageKeys = `activeEditorType == ${IMAGE_EDITOR} && !inputFocus`;
+		subs.add(
+			app.commands.register({
+				id: 'graphics.newImage',
+				title: 'New Image',
+				category: 'File',
+				icon: ImagePlus,
+				owner: ctx.id,
+				handler: () => newImage(app)
+			})
+		);
+		subs.add(app.menus.registerItems([{ menu: 'file', command: 'graphics.newImage', group: '1_new', order: 1 }]));
 		subs.add(
 			app.commands.register({
 				id: 'graphics.undo',

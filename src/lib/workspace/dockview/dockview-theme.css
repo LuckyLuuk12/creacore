@@ -83,3 +83,8 @@
 .dockview-theme-creacore .dv-tabs-container::-webkit-scrollbar {
 	display: none;
 }
+
+/* A collapsed bottom panel takes no room; the status bar item expands it. */
+.dv-groupview.cc-group-merged {
+	visibility: hidden;
+}

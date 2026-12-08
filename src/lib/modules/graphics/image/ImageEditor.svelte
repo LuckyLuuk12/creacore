@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
 	import { getApp } from '#lib/app/app-context.ts';
+	import { editorsFor } from '#lib/app/editor-resolver.ts';
+	import { clipboardFilePaths, planReceive } from '#lib/app/external-files.ts';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import { paintState, type ToolId } from '../paint-state.svelte';
 	import type { ImageModel } from './image-model.svelte';
@@ -296,7 +298,7 @@
 			const file = item?.getAsFile();
 			if (!file) return;
 			event.preventDefault();
-			void pasteBlob(file);
+			void pasteFileOrPixels(file);
 		};
 		window.addEventListener('paste', onPaste);
 		return () => {
@@ -313,6 +315,19 @@
 		if (model.editable) return true;
 		app.notifications.info(model.vector ? 'Vector images are view only' : 'The image is not loaded');
 		return false;
+	}
+
+	/**
+	 * An image file copied in the file manager is compared with this image
+	 * (other files open); copied pixels, such as a screenshot, are pasted in.
+	 */
+	async function pasteFileOrPixels(pixels: Blob) {
+		const files = await clipboardFilePaths();
+		const resource = editor.document.resource;
+		if (!files.length || !resource) return pasteBlob(pixels);
+		const plan = planReceive({ files, folders: [], compareWith: resource, isImage: (p) => editorsFor(app, p)[0]?.editor.typeId === 'graphics.image' });
+		if (plan.kind === 'compare') return app.run('graphics.compareImages', undefined, [plan.left, plan.right]);
+		if (plan.kind === 'open') for (const path of plan.files) await app.run('file.openPath', path);
 	}
 
 	async function pasteBlob(blob: Blob) {

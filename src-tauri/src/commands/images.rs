@@ -63,7 +63,7 @@ pub fn write_from_png(path: &Path, png: &[u8]) -> AppResult<()> {
 }
 
 /// Decodes a `%XX`-encoded header value (paths are sent URI-encoded).
-fn percent_decode(value: &str) -> AppResult<String> {
+pub(crate) fn percent_decode(value: &str) -> AppResult<String> {
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;

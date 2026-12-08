@@ -53,12 +53,23 @@
 :root,
 :root[data-theme='dark'] {
 	color-scheme: dark;
-	--cc-bg-app: #17191c;
-	--cc-bg-chrome: #1d2024;
-	--cc-bg-panel: #1f2226;
-	--cc-bg-editor: #191b1f;
-	--cc-bg-elevated: #272b31;
-	--cc-bg-input: #15171a;
+	/* Depth, darkest to lightest: app gaps, editor, title bar, tab strips, toolbar, side panels, popups. */
+	--cc-bg-app: #131418;
+	--cc-bg-editor: #181a1f;
+	--cc-bg-titlebar: #1a1c22;
+	--cc-bg-chrome: #1c1f25;
+	--cc-bg-toolbar: #1e2028;
+	--cc-bg-panel: #21242b;
+	--cc-bg-elevated: #2a2e37;
+	--cc-bg-input: #15171b;
+	--cc-bg-statusbar: #2d2b52;
+	--cc-bg-statusbar-hover: rgba(255, 255, 255, 0.09);
+	--cc-fg-statusbar: #d6d4f7;
+	--cc-brand-gradient: linear-gradient(90deg, #5b9bff 0%, #7c6cf5 100%);
+	--cc-new-image: #e8743b;
+	--cc-new-image-to: #d9468f;
+	--cc-new-text: #3a8dde;
+	--cc-new-text-to: #2bb3a3;
 	--cc-bg-hover: rgba(255, 255, 255, 0.06);
 	--cc-bg-active: rgba(255, 255, 255, 0.1);
 	--cc-bg-selected: rgba(76, 141, 255, 0.22);
@@ -107,11 +118,21 @@
 :root[data-theme='light'] {
 	color-scheme: light;
 	--cc-bg-app: #e9ebee;
+	--cc-bg-titlebar: #eef0f3;
 	--cc-bg-chrome: #f3f4f6;
+	--cc-bg-toolbar: #eceef2;
 	--cc-bg-panel: #f7f8f9;
 	--cc-bg-editor: #ffffff;
 	--cc-bg-elevated: #ffffff;
 	--cc-bg-input: #ffffff;
+	--cc-bg-statusbar: #e7e5fb;
+	--cc-bg-statusbar-hover: rgba(60, 50, 160, 0.08);
+	--cc-fg-statusbar: #3d3889;
+	--cc-brand-gradient: linear-gradient(90deg, #236ee6 0%, #6a55e0 100%);
+	--cc-new-image: #e0662a;
+	--cc-new-image-to: #cf3d84;
+	--cc-new-text: #236ee6;
+	--cc-new-text-to: #149c8c;
 	--cc-bg-hover: rgba(0, 0, 0, 0.05);
 	--cc-bg-active: rgba(0, 0, 0, 0.09);
 	--cc-bg-selected: rgba(35, 110, 230, 0.16);

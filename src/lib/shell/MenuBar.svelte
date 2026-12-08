@@ -6,6 +6,7 @@
 	import ContainerMenu from './customize/ContainerMenu.svelte';
 	import CustomizableZone from './customize/CustomizableZone.svelte';
 	import MenuEntries from './MenuEntries.svelte';
+	import BrandMenu from './BrandMenu.svelte';
 
 	const app = getApp();
 
@@ -41,7 +42,7 @@
 
 <ContainerMenu group="menubar" label="Menu Bar" {arrangement}>
 	<div class="menubar-area">
-		<span class="brand" aria-hidden="true">CreaCore</span>
+		<BrandMenu />
 		<Menubar.Root class="menubar" aria-label="Application menu">
 			<CustomizableZone zone="menubar" group="menubar" items={visible} item={menu} />
 		</Menubar.Root>
@@ -55,12 +56,6 @@
 		gap: var(--cc-space-2);
 		height: 100%;
 		padding: 0 var(--cc-space-2);
-	}
-	.brand {
-		padding: 0 var(--cc-space-2);
-		font-size: var(--cc-font-size-sm);
-		font-weight: var(--cc-font-weight-semibold);
-		color: var(--cc-accent);
 	}
 	:global(.menubar) {
 		display: flex;

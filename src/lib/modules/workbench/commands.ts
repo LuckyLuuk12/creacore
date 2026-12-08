@@ -14,10 +14,9 @@ import {
 	toggleFullscreen,
 	closeWindow,
 	isUpdaterAvailable,
-	checkForUpdate,
-	relaunch,
 	openFolder
 } from '#lib/app/native.ts';
+import { updates } from '#lib/app/updates.svelte.ts';
 import { showCommandPalette, showQuickOpen } from './palette';
 import { EditorTypes } from './ids';
 import { openSingletonEditor } from './editors/open.svelte';
@@ -467,7 +466,11 @@ async function checkUpdates(app: Application): Promise<void> {
 		app.notifications.info('Updates are not configured', 'This build has no update endpoint. See docs/decisions/0008-tauri-plugins.md.');
 		return;
 	}
-	const update = await app.notifications.withProgress({ title: 'Checking for updates…' }, () => checkForUpdate());
+	const update = await app.notifications.withProgress({ title: 'Checking for updates…' }, () => updates.check());
+	if (updates.status === 'error') {
+		app.notifications.error('Could not check for updates', updates.error);
+		return;
+	}
 	if (!update) {
 		app.notifications.success(`CreaCore ${app.info?.version ?? ''} is up to date`);
 		return;
@@ -482,9 +485,5 @@ async function checkUpdates(app: Application): Promise<void> {
 		cancelId: 'later'
 	});
 	if (choice !== 'install') return;
-	await app.notifications.withProgress({ title: `Installing CreaCore ${update.version}` }, (progress) =>
-		update.install((fraction) => progress.report({ fraction }))
-	);
-	await app.flush();
-	await relaunch();
+	await app.notifications.withProgress({ title: `Installing CreaCore ${update.version}` }, () => updates.install(() => app.flush()));
 }

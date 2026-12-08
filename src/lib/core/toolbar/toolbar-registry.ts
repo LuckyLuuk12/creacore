@@ -29,6 +29,8 @@ export interface ToolbarItem {
 	when?: string;
 	/** When-expression that shows a command button as pressed, e.g. `panelOpen.terminal.panel`. */
 	toggled?: string;
+	/** Not shown until the user turns it on in the toolbar's context menu. */
+	hiddenByDefault?: boolean;
 	owner?: string;
 }
 

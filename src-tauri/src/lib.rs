@@ -6,6 +6,7 @@
 //! - `terminal`: pseudo-terminal sessions for the Terminal panel.
 //! - `error`:    the error type serialized across IPC.
 //! - `discord`:  Discord Rich Presence over Discord's local IPC.
+//! - `external_files`: paths of dropped files and of files on the clipboard.
 
 mod commands;
 mod error;
@@ -16,6 +17,7 @@ pub mod git;
 pub mod convert;
 pub mod accounts;
 pub mod discord;
+pub mod external_files;
 
 use tauri::Manager;
 
@@ -77,6 +79,7 @@ pub fn run() {
             app.manage(terminal::TerminalManager::default());
             app.manage(project::ProjectWatcher::default());
             app.manage(discord::DiscordPresence::default());
+            app.manage(external_files::DropBridge::default());
             app.manage(std::sync::Arc::new(convert::Converter::default()));
 
             // The updater needs a signing public key and an endpoint in
@@ -95,6 +98,7 @@ pub fn run() {
             // A closed window's folder watcher goes with it.
             if let tauri::WindowEvent::Destroyed = event {
                 window.state::<project::ProjectWatcher>().stop(window.label());
+                window.state::<external_files::DropBridge>().forget(window.label());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -153,6 +157,10 @@ pub fn run() {
             commands::discord::discord_update,
             commands::discord::discord_disconnect,
             commands::discord::discord_built_in_id,
+            commands::external_files::drop_bridge_enable,
+            commands::external_files::clipboard_file_paths,
+            commands::external_files::clipboard_set_file_paths,
+            commands::external_files::fs_import_bytes,
         ])
         .build(tauri::generate_context!());
 

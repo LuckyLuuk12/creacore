@@ -1,5 +1,6 @@
 import FileText from '@lucide/svelte/icons/file-text';
 import FolderOpen from '@lucide/svelte/icons/folder-open';
+import FilePlus from '@lucide/svelte/icons/file-plus-2';
 import type { Application } from '#lib/app/application.svelte.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import { ContextKeys } from '#lib/core/context/context-key-service.ts';
@@ -11,7 +12,7 @@ import {
 	revealInFileManager,
 	saveTextFile
 } from '#lib/app/native.ts';
-import { nativeErrorMessage, readText as readTextFileAt, writeText as writeTextFileAt } from '#lib/app/native-project.ts';
+import { freePath, nativeErrorMessage, readText as readTextFileAt, writeText as writeTextFileAt } from '#lib/app/native-project.ts';
 import { samePath } from '#lib/core/paths/paths.ts';
 import { isInsideArchive } from '#lib/app/archives.ts';
 import { openFile as openInEditor } from '#lib/app/editor-resolver.ts';
@@ -76,6 +77,7 @@ export const textFilesModule: ModuleDefinition = {
 
 		const commands = [
 			{ id: 'file.open', title: 'Open File…', icon: FolderOpen, keybinding: 'Mod+O', handler: () => openFile(app) },
+			{ id: 'file.newTextFile', title: 'New Text File', icon: FilePlus, handler: () => newTextFile(app) },
 			{
 				id: 'file.saveAs',
 				title: 'Save As…',
@@ -109,6 +111,7 @@ export const textFilesModule: ModuleDefinition = {
 		subs.add(registerEditorCommands(ctx, TEXT_FILE_TYPE));
 		subs.add(
 			app.menus.registerItems([
+				{ menu: 'file', command: 'file.newTextFile', group: '1_new', order: 0 },
 				{ menu: 'file', command: 'file.open', group: '1_new', order: 2 },
 				{ menu: 'file', command: 'file.saveAs', group: '2_save', order: 2 },
 				{ menu: 'file', command: 'file.revealInFileManager', group: '4_path' },
@@ -142,6 +145,18 @@ function fileDocument(app: Application, path: string | undefined, model: TextFil
 			await writeTextFileAt(document.resource, model.text);
 		}
 	};
+}
+
+/** New empty text file: in the root of the open folder, otherwise untitled until saved. */
+async function newTextFile(app: Application): Promise<void> {
+	const root = app.project.root;
+	if (!root) {
+		app.editorArea.open(fileDocument(app, undefined, new TextFileModel('')));
+		return;
+	}
+	const path = await freePath(root, 'Untitled.txt');
+	await app.files.create(path, false);
+	await app.run('file.openPath', path);
 }
 
 async function openFile(app: Application): Promise<void> {

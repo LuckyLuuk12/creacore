@@ -66,7 +66,7 @@
 		grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr) auto;
 		align-items: center;
 		height: 100%;
-		background: var(--cc-bg-chrome);
+		background: var(--cc-bg-titlebar);
 		border-bottom: var(--cc-border-width) solid var(--cc-border);
 		user-select: none;
 	}

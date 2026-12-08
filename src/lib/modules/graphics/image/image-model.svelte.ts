@@ -145,7 +145,22 @@ export class ImageModel {
 	#listeners = new Set<() => void>();
 	#colors: { revision: number; size: number; result: Palette } | undefined;
 
+	/** A new image that has no file yet; Save asks where to put it. */
+	untitled = false;
+
 	constructor(public path: string) {}
+
+	/** Starts as an empty transparent image instead of reading `path`. */
+	blank(width: number, height: number): void {
+		this.canvas = canvasOf(width, height);
+		this.width = width;
+		this.height = height;
+		this.transparent = true;
+		this.#transparentAtSave = true;
+		this.loaded = true;
+		this.#loading = Promise.resolve();
+		this.#changed();
+	}
 
 	get extension(): string {
 		return extname(this.path);

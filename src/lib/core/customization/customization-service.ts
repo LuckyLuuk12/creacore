@@ -26,6 +26,8 @@ export interface CustomizableItem {
 	zone: string;
 	/** Items with `locked` can be reordered but not hidden (e.g. the last way back to a menu). */
 	locked?: boolean;
+	/** Hidden until the user shows it (from the container's context menu). */
+	hiddenByDefault?: boolean;
 }
 
 export interface ZoneArrangement<T extends CustomizableItem> {
@@ -38,6 +40,8 @@ interface CustomizationData {
 	/** User order per zone. Lists may contain ids of items that are not registered right now. */
 	zones: Record<string, string[]>;
 	hidden: string[];
+	/** Items hidden by default that the user showed. */
+	shown: string[];
 }
 
 const VERSION = 1;
@@ -58,6 +62,8 @@ export class CustomizationService implements Disposable {
 	/** Last arranged order of every zone (visible and hidden ids). */
 	#lastOrder = new Map<string, string[]>();
 	#labels = new Map<string, string>();
+	/** Items registered as hidden by default. */
+	#hiddenByDefault = new Set<string>();
 
 	readonly onDidChange = this.#onDidChange.event;
 
@@ -65,7 +71,7 @@ export class CustomizationService implements Disposable {
 		this.#store = new PersistedDocument<CustomizationData>(storage, {
 			key: 'customization',
 			version: VERSION,
-			defaults: () => ({ zones: {}, hidden: [] }),
+			defaults: () => ({ zones: {}, hidden: [], shown: [] }),
 			validate: (raw) => {
 				const d = (raw ?? {}) as Partial<CustomizationData>;
 				const zones: Record<string, string[]> = {};
@@ -74,7 +80,8 @@ export class CustomizationService implements Disposable {
 						if (Array.isArray(ids)) zones[zone] = ids.filter((id): id is string => typeof id === 'string');
 					}
 				}
-				return { zones, hidden: Array.isArray(d.hidden) ? d.hidden.filter((id) => typeof id === 'string') : [] };
+				const ids = (list: unknown) => (Array.isArray(list) ? list.filter((id): id is string => typeof id === 'string') : []);
+				return { zones, hidden: ids(d.hidden), shown: ids(d.shown) };
 			},
 			onError
 		});
@@ -118,7 +125,8 @@ export class CustomizationService implements Disposable {
 		const zoneIds = new Set(zones.map((z) => z.id));
 		const placedIn = new Map<string, string>();
 		for (const zone of zones) for (const id of data.zones[zone.id] ?? []) placedIn.set(id, zone.id);
-		const hidden = new Set(data.hidden);
+		for (const item of items) if (item.hiddenByDefault) this.#hiddenByDefault.add(item.id);
+		const hidden = this.#hiddenIds();
 
 		return zones.map((zone) => {
 			const members = items.filter((item) => {
@@ -142,16 +150,27 @@ export class CustomizationService implements Disposable {
 		});
 	}
 
+	/** Hidden by the user, or hidden by default and not shown by the user. */
+	#hiddenIds(): Set<string> {
+		const { hidden, shown } = this.#store.value;
+		const ids = new Set(hidden);
+		for (const id of this.#hiddenByDefault) if (!shown.includes(id)) ids.add(id);
+		return ids;
+	}
+
 	isHidden(itemId: string): boolean {
 		this.#tracker.track();
-		return this.#store.value.hidden.includes(itemId);
+		return this.#hiddenIds().has(itemId);
 	}
 
 	setHidden(itemId: string, hidden: boolean): void {
-		const current = this.#store.value.hidden;
-		if (hidden === current.includes(itemId)) return;
+		if (hidden === this.#hiddenIds().has(itemId)) return;
 		this.#update((data) => {
-			data.hidden = hidden ? [...current, itemId] : current.filter((id) => id !== itemId);
+			data.hidden = data.hidden.filter((id) => id !== itemId);
+			data.shown = data.shown.filter((id) => id !== itemId);
+			if (this.#hiddenByDefault.has(itemId)) {
+				if (!hidden) data.shown.push(itemId);
+			} else if (hidden) data.hidden.push(itemId);
 		});
 	}
 
@@ -175,7 +194,7 @@ export class CustomizationService implements Disposable {
 	/** Moves an item one step towards the start (-1) or end (+1) of its zone. */
 	moveBy(itemId: string, zoneId: string, delta: -1 | 1): void {
 		const order = this.#lastOrder.get(zoneId) ?? [];
-		const hidden = new Set(this.#store.value.hidden);
+		const hidden = this.#hiddenIds();
 		const visible = order.filter((id) => !hidden.has(id));
 		const index = visible.indexOf(itemId);
 		const target = index + delta;
@@ -192,6 +211,7 @@ export class CustomizationService implements Disposable {
 		this.#update((data) => {
 			for (const zone of zones) delete data.zones[zone];
 			data.hidden = data.hidden.filter((id) => !ids.has(id));
+			data.shown = data.shown.filter((id) => !ids.has(id));
 		});
 	}
 
@@ -199,13 +219,14 @@ export class CustomizationService implements Disposable {
 		this.#tracker.track();
 		const zones = this.zonesOf(group).map((z) => z.id);
 		const ids = new Set(zones.flatMap((z) => this.#lastOrder.get(z) ?? []));
-		return zones.some((z) => this.#store.value.zones[z]) || this.#store.value.hidden.some((id) => ids.has(id));
+		const { zones: placed, hidden, shown } = this.#store.value;
+		return zones.some((z) => placed[z]) || [...hidden, ...shown].some((id) => ids.has(id));
 	}
 
 	/** Hidden items of a container as last arranged, with their labels. */
 	hiddenIn(group: string): { id: string; label: string }[] {
 		this.#tracker.track();
-		const hidden = new Set(this.#store.value.hidden);
+		const hidden = this.#hiddenIds();
 		return this.zonesOf(group)
 			.flatMap((z) => this.#lastOrder.get(z.id) ?? [])
 			.filter((id) => hidden.has(id))

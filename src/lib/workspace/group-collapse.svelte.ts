@@ -12,6 +12,8 @@ export interface CollapsedGroupState {
 	size: number;
 	/** Header position before collapsing (width collapse turns the tab strip vertical). */
 	headerPosition?: 'top' | 'bottom' | 'left' | 'right';
+	/** A bottom panel collapsed away completely; the status bar offers to expand it. */
+	merged?: boolean;
 }
 
 const MIN_EXPANDED = 120;
@@ -32,7 +34,9 @@ export class GroupCollapseController {
 	constructor(
 		private readonly getApi: () => DockviewApi | undefined,
 		private readonly isToolGroup: (group: DockviewGroupPanel) => boolean,
-		private readonly onChange: () => void
+		private readonly onChange: () => void,
+		/** The full-width group at the bottom of the dock: it collapses into the status bar instead of to its tab strip. */
+		private readonly isBottomPanel: (group: DockviewGroupPanel) => boolean = () => false
 	) {}
 
 	/** Header-action renderer factory for `createRightHeaderActionComponent`. */
@@ -74,6 +78,15 @@ export class GroupCollapseController {
 		};
 	};
 
+	/** Collapsed bottom panels shown only as a status bar item. */
+	mergedGroups(): DockviewGroupPanel[] {
+		const api = this.getApi();
+		return [...this.#state].flatMap(([id, state]) => {
+			const group = state.merged ? (api?.getGroup(id) as DockviewGroupPanel | undefined) : undefined;
+			return group ? [group] : [];
+		});
+	}
+
 	isCollapsed(groupId: string): boolean {
 		return this.#state.has(groupId);
 	}
@@ -90,7 +103,8 @@ export class GroupCollapseController {
 		const state: CollapsedGroupState = {
 			axis,
 			size: expandedSize ?? (axis === 'height' ? group.height : group.width),
-			headerPosition: group.api.getHeaderPosition()
+			headerPosition: group.api.getHeaderPosition(),
+			merged: axis === 'height' && this.isBottomPanel(group)
 		};
 		this.#state.set(group.id, state);
 		this.#pin(group, state);
@@ -130,6 +144,7 @@ export class GroupCollapseController {
 		for (const [id, state] of Object.entries(saved ?? {})) {
 			const group = api.getGroup(id) as DockviewGroupPanel | undefined;
 			if (!group || !this.isToolGroup(group)) continue;
+			state.merged ??= state.axis === 'height' && this.isBottomPanel(group);
 			this.#state.set(id, state);
 			this.#pin(group, state);
 		}
@@ -162,7 +177,7 @@ export class GroupCollapseController {
 	}
 
 	#pin(group: DockviewGroupPanel, state: CollapsedGroupState): void {
-		const size = headerExtent();
+		const size = state.merged ? 0 : headerExtent();
 		if (state.axis === 'height') {
 			group.api.setConstraints({ minimumHeight: size, maximumHeight: size });
 			group.api.setSize({ height: size });
@@ -178,6 +193,7 @@ export class GroupCollapseController {
 		const renderer = this.#renderers.get(group.id);
 		const collapsed = this.isCollapsed(group.id);
 		group.element.classList.toggle('cc-group-collapsed', collapsed);
+		group.element.classList.toggle('cc-group-merged', collapsed && !!this.#state.get(group.id)?.merged);
 		if (!renderer) return;
 		renderer.props.collapsed = collapsed;
 		renderer.props.axis = this.#state.get(group.id)?.axis ?? this.axisOf(group);

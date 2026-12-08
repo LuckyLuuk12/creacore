@@ -59,7 +59,7 @@
 		height: 100%;
 		padding: 0 var(--cc-space-2);
 		font-size: var(--cc-font-size-xs);
-		color: var(--cc-fg-muted);
+		color: var(--cc-fg-statusbar);
 	}
 	.statusbar :global(.side) {
 		gap: 1px;
@@ -78,7 +78,6 @@
 		white-space: nowrap;
 	}
 	button.item:hover {
-		background: var(--cc-bg-hover);
-		color: var(--cc-fg);
+		background: var(--cc-bg-statusbar-hover);
 	}
 </style>
