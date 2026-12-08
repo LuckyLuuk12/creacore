@@ -2,18 +2,51 @@
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import Check from '@lucide/svelte/icons/check';
 	import X from '@lucide/svelte/icons/x';
+	import Copy from '@lucide/svelte/icons/copy';
+	import Download from '@lucide/svelte/icons/download';
+	import { getApp } from '#lib/app/app-context.ts';
+	import { openExternalUrl } from '#lib/app/native.ts';
+	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import { converter, nativeErrorMessage, type ConvertFormat, type ConvertTool } from '#lib/app/native-project.ts';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import { resetFormats } from './convert';
 
 	let {}: EditorProps = $props();
+	const app = getApp();
 
 	/** Overview of the conversion tools that were found and the formats they cover. */
 	let tools = $state<ConvertTool[]>([]);
 	let formats = $state<ConvertFormat[]>([]);
 	let error = $state<string | undefined>(undefined);
 	let loading = $state(false);
+	/** Tools being installed, by id. */
+	let installing = $state<string[]>([]);
+	const missing = $derived(tools.filter((t) => !t.available && t.package));
+
+	async function install(list: ConvertTool[]) {
+		for (const tool of list) {
+			installing = [...installing, tool.id];
+			try {
+				const catalog = await converter.install(tool.id);
+				tools = catalog.tools;
+				formats = catalog.formats;
+				resetFormats();
+				const now = catalog.tools.find((t) => t.id === tool.id);
+				if (now?.available) app.notifications.success(`${tool.label} is installed`);
+				else app.notifications.warn(`${tool.label} was not found after installing`, 'If the installer finished, use Search for tools again.');
+			} catch (e) {
+				app.notifications.error(`Could not install ${tool.label}`, nativeErrorMessage(e));
+			} finally {
+				installing = installing.filter((id) => id !== tool.id);
+			}
+		}
+	}
+
+	async function copyCommand(command: string) {
+		await navigator.clipboard.writeText(command);
+		app.notifications.info('Copied the install command', command);
+	}
 
 	const categories = $derived.by(() => {
 		const map = new Map<string, ConvertFormat[]>();
@@ -53,9 +86,9 @@
 		<p class="message">{error}</p>
 	{:else}
 		<p class="intro">
-			Files are converted through a chain of tools: the converter finds the shortest route from the source format to the target. Built-in
-			converters handle common images, data files (JSON, YAML, TOML, CSV) and Markdown. Install the tools below to unlock audio, video,
-			documents and more; they are found on the PATH. Use "Convert To…" in the explorer or on an editor tab, or rename a file to another
+			Files are converted through a chain of tools: the converter finds the best route from the source format to the target, preferring
+			routes that lose no quality. Built-in converters handle common images, SVG, PDF output, data files (JSON, YAML, TOML, CSV) and
+			Markdown. Install the tools below to unlock audio, video, office documents and many more image formats. Use "Convert To…" in the explorer or on an editor tab, or rename a file to another
 			extension.
 		</p>
 		<ul class="list">
@@ -65,10 +98,34 @@
 						{#if tool.available}<Check size={14} />{:else}<X size={14} />{/if}
 					</span>
 					<span class="name">{tool.label}</span>
-					<span class="detail">{tool.available ? (tool.program ?? 'built in') : tool.hint}</span>
+					<span class="detail" title={tool.available ? (tool.program ?? '') : tool.hint}>{tool.available ? (tool.program ?? 'built in') : tool.hint}</span>
+					<span class="actions">
+						{#if !tool.available && tool.package}
+							<button type="button" class="install" disabled={installing.includes(tool.id)} onclick={() => install([tool])}>
+								<Download size={12} />
+								{installing.includes(tool.id) ? 'Installing…' : 'Install'}
+							</button>
+						{:else if !tool.available && tool.installCommand?.startsWith('https://')}
+							<button type="button" class="install" title={tool.installCommand} onclick={() => openExternalUrl(tool.installCommand!)}>
+								<ExternalLink size={12} /> Download page
+							</button>
+						{:else if !tool.available && tool.installCommand}
+							<button type="button" class="install" title={tool.installCommand} onclick={() => copyCommand(tool.installCommand!)}>
+								<Copy size={12} /> Copy command
+							</button>
+						{/if}
+					</span>
 				</li>
 			{/each}
 		</ul>
+		{#if missing.length > 1}
+			<p class="install-all">
+				<button type="button" class="install primary" disabled={installing.length > 0} onclick={() => install(missing)}>
+					<Download size={12} /> Install all missing tools
+				</button>
+				<span>Each installer opens in its own window; some ask for permission.</span>
+			</p>
+		{/if}
 		<h2>Known formats</h2>
 		{#each categories as [category, list] (category)}
 			<section>
@@ -131,7 +188,8 @@
 	}
 	.list li {
 		display: grid;
-		grid-template-columns: 20px 180px 1fr;
+		grid-template-columns: 20px 180px 1fr auto;
+		gap: var(--cc-space-2);
 		align-items: center;
 		padding: var(--cc-space-1) var(--cc-space-2);
 		border-radius: var(--cc-radius-sm, 4px);
@@ -154,6 +212,44 @@
 		color: var(--cc-fg-subtle);
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.actions {
+		display: flex;
+		justify-content: flex-end;
+	}
+	.install {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 2px 8px;
+		border: var(--cc-border-width) solid var(--cc-border);
+		border-radius: var(--cc-radius-sm, 4px);
+		background: var(--cc-bg-elevated);
+		color: var(--cc-fg);
+		font: inherit;
+		font-size: var(--cc-font-size-xs);
+		white-space: nowrap;
+		cursor: pointer;
+	}
+	.install:hover:not(:disabled) {
+		background: var(--cc-bg-hover);
+	}
+	.install:disabled {
+		opacity: 0.6;
+		cursor: default;
+	}
+	.install.primary {
+		border-color: var(--cc-accent);
+		background: var(--cc-accent);
+		color: var(--cc-fg-on-accent);
+	}
+	.install-all {
+		display: flex;
+		align-items: center;
+		gap: var(--cc-space-3);
+		margin: var(--cc-space-3) 0 0;
+		color: var(--cc-fg-subtle);
+		font-size: var(--cc-font-size-xs);
 	}
 	.formats {
 		display: flex;

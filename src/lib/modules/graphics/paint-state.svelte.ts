@@ -31,6 +31,10 @@ export interface PaintSettings {
 	collapsed: string[];
 	/** How many colours "In this image" extracts. */
 	paletteSize: number;
+	/** Resizing (Properties panel and the handles on the image edges) keeps the aspect ratio. */
+	resizeLock: boolean;
+	/** Resizing stretches the pixels; off changes only the canvas. */
+	resizeWithImage: boolean;
 }
 
 /** A palette in the spirit of classic paint programs: greys, then hues light to dark. */
@@ -62,7 +66,9 @@ const DEFAULTS: PaintSettings = {
 	favorites: [],
 	custom: [],
 	collapsed: [],
-	paletteSize: 16
+	paletteSize: 16,
+	resizeLock: true,
+	resizeWithImage: true
 };
 
 /**

@@ -28,6 +28,18 @@ pub async fn convert_file(converter: State<'_, Arc<Converter>>, source: String, 
         .map_err(|e| AppError::Internal(e.to_string()))?
 }
 
+/// Installs a conversion tool with winget (Windows), then looks for tools again.
+#[tauri::command]
+pub async fn convert_install(converter: State<'_, Arc<Converter>>, tool: crate::convert::handlers::HandlerId) -> AppResult<Catalog> {
+    let c = converter.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::convert::handlers::install(tool)?;
+        Ok(c.catalog(true))
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
 /// Converts an Office file (Word, Excel, PowerPoint, OpenDocument) to PDF
 /// with LibreOffice for viewing, and returns the PDF's path. The result is
 /// cached in the temp folder until the source changes.

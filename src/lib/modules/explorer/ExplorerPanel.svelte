@@ -372,7 +372,8 @@
 				</div>
 			</ContextMenu.Trigger>
 			<ContextMenu.Portal>
-				<ContextMenu.Content class="cc-menu-content">
+				<!-- Rename and New File/Folder focus an inline input: the closing menu must not take focus back (its blur would commit the input). -->
+				<ContextMenu.Content class="cc-menu-content" onCloseAutoFocus={(e) => model?.edit && e.preventDefault()}>
 					<ContextMenuEntries menu={EXPLORER_CONTEXT_MENU} args={menuArgs} />
 				</ContextMenu.Content>
 			</ContextMenu.Portal>

@@ -154,6 +154,7 @@ pub fn run() {
             commands::convert::convert_catalog,
             commands::convert::convert_targets,
             commands::convert::convert_file,
+            commands::convert::convert_install,
             commands::discord::discord_update,
             commands::discord::discord_disconnect,
             commands::discord::discord_built_in_id,

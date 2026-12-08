@@ -7,7 +7,7 @@
 	import { paintState, type ToolId } from '../paint-state.svelte';
 	import type { ImageModel } from './image-model.svelte';
 	import { PAINT_TOOLS, Painter, type Point } from './painter';
-	import { clampRect, cssColor, hardenAlpha, rectBetween, toHex, type Rect } from './raster';
+	import { clampRect, cssColor, hardenAlpha, keepAspect, rectBetween, toHex, type Rect } from './raster';
 	import ToolStrip from './ToolStrip.svelte';
 	import OptionsBar from './OptionsBar.svelte';
 
@@ -40,9 +40,16 @@
 
 	const painter = $derived(new Painter(model, () => schedule()));
 
-	// Text being typed with the Text tool, in image coordinates.
-	let text = $state<{ x: number; y: number; value: string } | undefined>(undefined);
+	// Text being typed with the Text tool: a box in image coordinates whose
+	// width wraps the lines. The box grows downwards to fit the text.
+	let text = $state<{ x: number; y: number; w: number; h: number; value: string } | undefined>(undefined);
 	let textArea = $state<HTMLTextAreaElement>();
+
+	type Handle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+	const HANDLES: Handle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+	/** Where each handle sits on a box, as fractions of its width and height. */
+	const HANDLE_AT: Record<Handle, [number, number]> = { nw: [0, 0], n: [0.5, 0], ne: [1, 0], e: [1, 0.5], se: [1, 1], s: [0.5, 1], sw: [0, 1], w: [0, 0.5] };
+	const HANDLE_CURSOR: Record<Handle, string> = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize' };
 
 	function size() {
 		return { w: host?.clientWidth ?? 1, h: host?.clientHeight ?? 1 };
@@ -201,6 +208,54 @@
 		ctx.strokeStyle = 'rgba(128, 128, 128, 0.6)';
 		ctx.strokeRect(o.x - 0.5 / dpr, o.y - 0.5 / dpr, W + 1 / dpr, H + 1 / dpr);
 
+		// Resize handles on the image edges, and the new size while dragging one.
+		if (resizeDrag) {
+			const r = resizeDrag.rect;
+			const x = o.x + r.x * zoom;
+			const y = o.y + r.y * zoom;
+			if (resizeDrag.scale) {
+				ctx.save();
+				ctx.globalAlpha = 0.6;
+				ctx.imageSmoothingEnabled = true;
+				ctx.drawImage(source, x, y, r.w * zoom, r.h * zoom);
+				ctx.restore();
+			}
+			ctx.save();
+			ctx.lineWidth = 1;
+			ctx.setLineDash([5, 4]);
+			ctx.strokeStyle = '#ffffff';
+			ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(r.w * zoom) - 1, Math.round(r.h * zoom) - 1);
+			ctx.lineDashOffset = 4;
+			ctx.strokeStyle = '#000000';
+			ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(r.w * zoom) - 1, Math.round(r.h * zoom) - 1);
+			ctx.restore();
+			const label = `${r.w} × ${r.h}`;
+			ctx.font = '12px system-ui, sans-serif';
+			const lw = ctx.measureText(label).width + 12;
+			const lx = Math.round(x + (r.w * zoom) / 2 - lw / 2);
+			const ly = Math.round(y + r.h * zoom + 8);
+			ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+			ctx.fillRect(lx, ly, lw, 20);
+			ctx.fillStyle = '#ffffff';
+			ctx.textBaseline = 'middle';
+			ctx.fillText(label, lx + 6, ly + 10);
+		} else if (showImageHandles()) {
+			ctx.save();
+			for (const handle of HANDLES) {
+				const [hx, hy] = HANDLE_AT[handle];
+				const cx = Math.round(o.x + W * hx);
+				const cy = Math.round(o.y + H * hy);
+				ctx.beginPath();
+				ctx.arc(cx, cy, imageHover === handle ? 5.5 : 4.5, 0, Math.PI * 2);
+				ctx.fillStyle = imageHover === handle ? accentColor() : '#ffffff';
+				ctx.fill();
+				ctx.lineWidth = 1;
+				ctx.strokeStyle = 'rgba(0, 0, 0, 0.65)';
+				ctx.stroke();
+			}
+			ctx.restore();
+		}
+
 		// Selection, or the rectangle being dragged.
 		const sel = selecting ? rectBetween(selecting.from, selecting.to) : model.selection;
 		if (sel) {
@@ -278,7 +333,7 @@
 
 	// Redraw when the model, the view or the settings change.
 	$effect(() => {
-		void [model.revision, model.width, model.height, model.transparent, model.selection, model.floating, model.cropRect, zoom, panX, panY, settings.showGrid, settings.tool];
+		void [model.revision, model.width, model.height, model.transparent, model.selection, model.floating, model.cropRect, zoom, panX, panY, settings.showGrid, settings.tool, imageHover];
 		untrack(schedule);
 	});
 
@@ -369,18 +424,48 @@
 		}
 	}
 
+	const textFont = () => `${settings.italic ? 'italic ' : ''}${settings.bold ? 'bold ' : ''}${settings.fontSize}px "${settings.font}", sans-serif`;
+	const lineHeight = () => Math.ceil(settings.fontSize * 1.25);
+
+	/** Lines of `value` wrapped to `width` pixels the way the text box shows them: at spaces, or inside words longer than a line. */
+	function wrapText(value: string, width: number, measure: CanvasRenderingContext2D): string[] {
+		const fits = (s: string) => measure.measureText(s).width <= width;
+		const lines: string[] = [];
+		for (const paragraph of value.split('\n')) {
+			let line = '';
+			for (const word of paragraph.split(/(?<= )/)) {
+				if (fits(line + word.trimEnd())) {
+					line += word;
+					continue;
+				}
+				if (line) lines.push(line.trimEnd());
+				line = '';
+				let rest = word;
+				while (rest && !fits(rest.trimEnd())) {
+					let cut = rest.length - 1;
+					while (cut > 1 && !fits(rest.slice(0, cut))) cut--;
+					lines.push(rest.slice(0, cut));
+					rest = rest.slice(cut);
+				}
+				line = rest;
+			}
+			lines.push(line.trimEnd());
+		}
+		return lines;
+	}
+
 	function commitText() {
 		const t = text;
 		text = undefined;
+		host?.focus();
 		if (!t || !t.value.trim()) return;
 		const s = settings;
-		const font = `${s.italic ? 'italic ' : ''}${s.bold ? 'bold ' : ''}${s.fontSize}px "${s.font}", sans-serif`;
-		const lines = t.value.split('\n');
+		const font = textFont();
 		const measure = model.ctx;
 		measure.font = font;
-		const width = Math.ceil(Math.max(...lines.map((l) => measure.measureText(l).width))) + 4;
-		const lineHeight = Math.ceil(s.fontSize * 1.25);
-		const rect = clampRect({ x: t.x, y: t.y, w: width, h: lineHeight * lines.length + 4 }, model.width, model.height);
+		const lines = wrapText(t.value, t.w, measure);
+		const lh = lineHeight();
+		const rect = clampRect({ x: t.x, y: t.y, w: t.w + 4, h: Math.max(t.h, lh * lines.length) + 4 }, model.width, model.height);
 		if (!rect) return;
 		const layer = document.createElement('canvas');
 		layer.width = model.width;
@@ -389,7 +474,7 @@
 		l.font = font;
 		l.textBaseline = 'top';
 		l.fillStyle = cssColor(s.primary);
-		lines.forEach((line, i) => l.fillText(line, t.x, t.y + i * lineHeight));
+		lines.forEach((line, i) => l.fillText(line, t.x, t.y + i * lh));
 		if (!s.antialias) {
 			const data = l.getImageData(rect.x, rect.y, rect.w, rect.h);
 			hardenAlpha(data);
@@ -548,10 +633,133 @@
 		return !!r && p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h;
 	}
 
+	// Resizing the image by its edge handles, with the Properties panel's options.
+	let resizeDrag = $state<{ handle: Handle; from: Point; scale: boolean; rect: Rect } | undefined>(undefined);
+	let imageHover = $state<Handle | undefined>(undefined);
+
+	function accentColor(): string {
+		return getComputedStyle(host!).getPropertyValue('--cc-accent').trim() || '#4f8cff';
+	}
+
+	function showImageHandles(): boolean {
+		return model.editable && model.loaded && settings.tool !== 'crop' && !text && !painter.active && !selecting && !cropDrag;
+	}
+
+	/** The handle of the box (in image coordinates) under a point of the view, if any. */
+	function handleAt(clientX: number, clientY: number, box: Rect, reach = 7): Handle | undefined {
+		const rect = host!.getBoundingClientRect();
+		const o = origin();
+		const x = clientX - rect.left;
+		const y = clientY - rect.top;
+		return HANDLES.find((h) => {
+			const [hx, hy] = HANDLE_AT[h];
+			return Math.abs(x - (o.x + (box.x + box.w * hx) * zoom)) <= reach && Math.abs(y - (o.y + (box.y + box.h * hy) * zoom)) <= reach;
+		});
+	}
+
+	function dragImageEdge(p: Point, invertLock: boolean) {
+		const d = resizeDrag!;
+		const W = model.width;
+		const H = model.height;
+		const dx = Math.round(p.x - d.from.x);
+		const dy = Math.round(p.y - d.from.y);
+		const clamp = (v: number) => Math.max(1, Math.min(16384, v));
+		let w = clamp(d.handle.includes('e') ? W + dx : d.handle.includes('w') ? W - dx : W);
+		let h = clamp(d.handle.includes('s') ? H + dy : d.handle.includes('n') ? H - dy : H);
+		if (settings.resizeLock !== invertLock) {
+			const byWidth = d.handle === 'e' || d.handle === 'w' || (d.handle.length === 2 && Math.abs(w / W - 1) >= Math.abs(h / H - 1));
+			({ width: w, height: h } = byWidth ? keepAspect(W, H, 'width', w) : keepAspect(W, H, 'height', h));
+		}
+		// The opposite edge stays put; an edge handle with a locked ratio grows both sides of the other axis.
+		const x = d.handle.includes('w') ? W - w : d.handle.includes('e') ? 0 : Math.round((W - w) / 2);
+		const y = d.handle.includes('n') ? H - h : d.handle.includes('s') ? 0 : Math.round((H - h) / 2);
+		resizeDrag = { ...d, rect: { x, y, w, h } };
+	}
+
+	function finishImageResize() {
+		const d = resizeDrag;
+		resizeDrag = undefined;
+		if (!d || (d.rect.w === model.width && d.rect.h === model.height)) return;
+		const v = d.handle.includes('n') ? 'bottom' : d.handle.includes('s') ? 'top' : 'middle';
+		const h = d.handle.includes('w') ? 'right' : d.handle.includes('e') ? 'left' : 'center';
+		const anchor = v === 'middle' && h === 'center' ? 'center' : `${v}-${h}`;
+		if (model.floating) model.commitFloating();
+		// Like the Properties panel: small images are usually pixel art, so keep their pixels sharp.
+		model.resize(d.rect.w, d.rect.h, { scale: d.scale, smooth: Math.max(model.width, model.height) > 256, anchor });
+	}
+
+	// The text box: drawn with the Text tool, resized by its handles, moved by its frame.
+	let textDrag: { handle: Handle | 'move' | 'new'; from: Point; start: Rect } | undefined;
+
+	function dragText(p: Point) {
+		const d = textDrag!;
+		const t = text;
+		if (!t) return;
+		const s = d.start;
+		const minW = Math.max(8, settings.fontSize);
+		const minH = lineHeight();
+		const dx = Math.round(p.x - d.from.x);
+		const dy = Math.round(p.y - d.from.y);
+		if (d.handle === 'move') {
+			t.x = s.x + dx;
+			t.y = s.y + dy;
+		} else if (d.handle === 'new') {
+			const r = rectBetween(d.from, p);
+			Object.assign(t, { x: Math.floor(r.x), y: Math.floor(r.y), w: Math.max(1, Math.round(r.w)), h: Math.max(1, Math.round(r.h)) });
+		} else {
+			let { x, y, w, h } = s;
+			if (d.handle.includes('e')) w = Math.max(minW, s.w + dx);
+			if (d.handle.includes('w')) {
+				w = Math.max(minW, s.w - dx);
+				x = s.x + s.w - w;
+			}
+			if (d.handle.includes('s')) h = Math.max(minH, s.h + dy);
+			if (d.handle.includes('n')) {
+				h = Math.max(minH, s.h - dy);
+				y = s.y + s.h - h;
+			}
+			Object.assign(t, { x, y, w, h });
+		}
+	}
+
+	function finishTextDrag() {
+		const d = textDrag;
+		textDrag = undefined;
+		const t = text;
+		if (!d || !t) return;
+		if (d.handle === 'new') {
+			// A click (or a small drag) gives a box wide enough for a few words.
+			if (t.w * zoom < 12) t.w = Math.max(Math.round(settings.fontSize * 10), Math.min(model.width - t.x, Math.round(settings.fontSize * 16)));
+			t.w = Math.max(t.w, settings.fontSize);
+			t.h = Math.max(t.h, lineHeight());
+		}
+		setTimeout(() => textArea?.focus());
+	}
+
 	function onPointerDown(event: PointerEvent) {
-		host!.focus();
+		const target = event.target as HTMLElement;
+		// Typing, selecting and clicking inside the text box belong to its text field.
+		if (target === textArea) return;
 		const p = toImage(event.clientX, event.clientY);
 		const tool = settings.tool;
+		const textHandle = target.closest<HTMLElement>('[data-text-handle]')?.dataset.textHandle as Handle | 'move' | undefined;
+		if (textHandle && text && event.button === 0) {
+			// Keep the text field focused while the box is moved or resized.
+			event.preventDefault();
+			host!.setPointerCapture(event.pointerId);
+			textDrag = { handle: textHandle, from: p, start: { x: text.x, y: text.y, w: text.w, h: text.h } };
+			return;
+		}
+		host!.focus();
+		if (event.button === 0 && showImageHandles() && !spaceDown && tool !== 'pan') {
+			const handle = handleAt(event.clientX, event.clientY, fullRect());
+			if (handle) {
+				host!.setPointerCapture(event.pointerId);
+				resizeDrag = { handle, from: p, scale: settings.resizeWithImage, rect: fullRect() };
+				schedule();
+				return;
+			}
+		}
 		if (event.button === 1 || spaceDown || tool === 'pan' || (!model.editable && event.button === 0)) {
 			(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
 			panning = { x: event.clientX, y: event.clientY, panX, panY };
@@ -588,8 +796,10 @@
 		if (model.floating) model.commitFloating();
 		if (tool === 'picker') return pickColor(p, secondary);
 		if (tool === 'text') {
-			text = { x: Math.floor(p.x), y: Math.floor(p.y), value: '' };
-			queueMicrotask(() => textArea?.focus());
+			// Drag to size the box, or click for a default one; the field takes focus on release.
+			event.preventDefault();
+			text = { x: Math.floor(p.x), y: Math.floor(p.y), w: 1, h: 1, value: '' };
+			textDrag = { handle: 'new', from: p, start: { x: text.x, y: text.y, w: 1, h: 1 } };
 			return;
 		}
 		painter.begin(tool, p, secondary, $state.snapshot(settings) as typeof settings, paint.size);
@@ -599,7 +809,14 @@
 		const p = toImage(event.clientX, event.clientY);
 		pointer = p;
 		if (settings.tool === 'crop' && !cropDrag) cropHover = cropHandleAt(event.clientX, event.clientY);
-		if (panning) {
+		if (!resizeDrag && !painter.active) imageHover = showImageHandles() && !spaceDown && settings.tool !== 'pan' ? handleAt(event.clientX, event.clientY, fullRect()) : undefined;
+		if (textDrag) {
+			dragText(p);
+			return;
+		}
+		if (resizeDrag) {
+			dragImageEdge(p, event.shiftKey);
+		} else if (panning) {
 			panX = panning.panX + event.clientX - panning.x;
 			panY = panning.panY + event.clientY - panning.y;
 			fitted = false;
@@ -617,6 +834,8 @@
 	}
 
 	function onPointerUp() {
+		if (textDrag) return finishTextDrag();
+		if (resizeDrag) finishImageResize();
 		panning = undefined;
 		cropDrag = undefined;
 		moving = undefined;
@@ -667,7 +886,8 @@
 		else if (settings.tool === 'crop' && event.key === 'Enter') applyCrop();
 		else if (settings.tool === 'crop' && event.key === 'Escape') model.cropRect = fullRect();
 		else if (event.key === 'Escape') {
-			if (painter.active) painter.cancel();
+			if (resizeDrag) resizeDrag = undefined;
+			else if (painter.active) painter.cancel();
 			else if (model.floating) model.cancelFloating();
 			else model.selection = undefined;
 		} else if (event.key === 'Enter' && model.floating) model.commitFloating();
@@ -699,7 +919,11 @@
 	}
 
 	const cursor = $derived(
-		spaceDown || settings.tool === 'pan' || !model.editable
+		resizeDrag
+			? HANDLE_CURSOR[resizeDrag.handle]
+			: imageHover && !spaceDown
+				? HANDLE_CURSOR[imageHover]
+				: spaceDown || settings.tool === 'pan' || !model.editable
 			? 'grab'
 			: settings.tool === 'crop'
 				? cropHover === 'move'
@@ -724,16 +948,20 @@
 						: 'crosshair'
 	);
 
+	const boxStyle = $derived.by(() => {
+		if (!text) return '';
+		void [zoom, panX, panY, model.width, model.height];
+		const o = origin();
+		return [`left:${o.x + text.x * zoom}px`, `top:${o.y + text.y * zoom}px`, `width:${text.w * zoom}px`, `min-height:${text.h * zoom}px`].join(';');
+	});
+
 	const textStyle = $derived.by(() => {
 		if (!text) return '';
-		void [zoom, panX, panY];
-		const o = origin();
 		return [
-			`left:${o.x + text.x * zoom}px`,
-			`top:${o.y + text.y * zoom}px`,
 			`font:${settings.italic ? 'italic ' : ''}${settings.bold ? 'bold ' : ''}${settings.fontSize * zoom}px "${settings.font}", sans-serif`,
 			`color:${cssColor(settings.primary)}`,
-			`line-height:${Math.ceil(settings.fontSize * 1.25) * zoom}px`
+			`opacity:${settings.opacity}`,
+			`line-height:${lineHeight() * zoom}px`
 		].join(';');
 	});
 </script>
@@ -774,6 +1002,11 @@
 				schedule();
 			}}
 			onwheel={onWheel}
+			onscroll={(e) => {
+				// A text box near the edge makes the browser scroll its caret into view; the view pans by zoom and pan only.
+				e.currentTarget.scrollTop = 0;
+				e.currentTarget.scrollLeft = 0;
+			}}
 			onkeydown={onKeyDown}
 			onkeyup={(e) => {
 				if (e.key === ' ') spaceDown = false;
@@ -788,22 +1021,28 @@
 		>
 			<canvas bind:this={view}></canvas>
 			{#if text}
-				<textarea
-					bind:this={textArea}
-					class="text-input"
-					style={textStyle}
-					bind:value={text.value}
-					rows={Math.max(1, text.value.split('\n').length)}
-					spellcheck="false"
-					aria-label="Text"
-					onkeydown={(e) => {
-						if (e.key === 'Escape') text = undefined;
-						else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) commitText();
-						else return;
-						e.preventDefault();
-						host?.focus();
-					}}
-				></textarea>
+				<div class="text-box" style={boxStyle} data-text-handle="move" title="Drag the frame to move the text">
+					<textarea
+						bind:this={textArea}
+						class="text-input"
+						style={textStyle}
+						bind:value={text.value}
+						spellcheck="false"
+						placeholder="Type here"
+						aria-label="Text"
+						onkeydown={(e) => {
+							if (e.key === 'Escape') {
+								text = undefined;
+								host?.focus();
+							} else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) commitText();
+							else return;
+							e.preventDefault();
+						}}
+					></textarea>
+					{#each HANDLES as handle (handle)}
+						<span class="text-handle" data-text-handle={handle} style:left="{HANDLE_AT[handle][0] * 100}%" style:top="{HANDLE_AT[handle][1] * 100}%" style:cursor={HANDLE_CURSOR[handle]}></span>
+					{/each}
+				</div>
 			{/if}
 			{#if model.error}
 				<p class="message">Cannot show "{editor.document.title}": {model.error}</p>
@@ -850,18 +1089,48 @@
 		height: 100%;
 		display: block;
 	}
-	.text-input {
+	/* The frame around the text is a grip for moving it; the handles resize it. */
+	.text-box {
 		position: absolute;
-		min-width: 40px;
+		box-sizing: content-box;
+		display: flex;
+		margin: -6px 0 0 -6px;
+		padding: 5px;
+		border: 1px dashed var(--cc-accent);
+		cursor: move;
+	}
+	.text-input {
+		flex: 1;
+		box-sizing: border-box;
+		width: 100%;
+		min-height: 100%;
 		padding: 0;
 		margin: 0;
-		border: 1px dashed var(--cc-accent);
+		border: none;
 		background: transparent;
 		resize: none;
 		overflow: hidden;
-		white-space: pre;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
 		outline: none;
+		cursor: text;
 		field-sizing: content;
+	}
+	.text-input::placeholder {
+		color: color-mix(in srgb, currentColor 45%, transparent);
+	}
+	.text-handle {
+		position: absolute;
+		width: 9px;
+		height: 9px;
+		margin: -5px 0 0 -5px;
+		border-radius: 50%;
+		background: #ffffff;
+		border: 1px solid var(--cc-accent);
+		box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25);
+	}
+	.text-handle:hover {
+		background: var(--cc-accent);
 	}
 	.message {
 		position: absolute;

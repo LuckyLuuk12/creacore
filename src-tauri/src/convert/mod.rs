@@ -9,6 +9,7 @@
 
 pub mod formats;
 pub mod handlers;
+pub mod pdf;
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
@@ -120,6 +121,9 @@ impl Converter {
             .ok_or_else(|| AppError::InvalidArgument(format!("unknown source format: {}", source.display())))?;
         let to = formats::from_path(target)
             .ok_or_else(|| AppError::InvalidArgument(format!("unknown target format: {}", target.display())))?;
+        if !source.is_file() {
+            return Err(AppError::InvalidArgument(format!("{} does not exist", source.display())));
+        }
         if target.exists() && !overwrite && !same_path(source, target) {
             return Err(AppError::InvalidArgument(format!("{} already exists", target.display())));
         }
@@ -175,6 +179,22 @@ mod tests {
     }
 
     #[test]
+    fn prefers_lossless_and_built_in_routes() {
+        let route = |programs: &Programs, from: &str, to: &str| -> Vec<(&str, &str)> {
+            shortest_paths(&programs.edges(), from)[to].iter().map(|s| (s.from, s.to)).collect()
+        };
+        let builtin = Programs::default();
+        assert_eq!(route(&builtin, "svg", "jpeg"), [("svg", "png"), ("png", "jpeg")]);
+        assert_eq!(route(&builtin, "md", "pdf"), [("md", "txt"), ("txt", "pdf")]);
+        let ffmpeg = Programs { ffmpeg: Some(PathBuf::from("ffmpeg")), ..Default::default() };
+        // Straight to video, not through a lossy GIF.
+        assert_eq!(route(&ffmpeg, "png", "mp4"), [("png", "mp4")]);
+        let via = route(&ffmpeg, "tga", "mp4");
+        assert_eq!(via.len(), 2);
+        assert_ne!(via[0].1, "gif");
+    }
+
+    #[test]
     fn converts_data_and_images_with_builtin_handlers() {
         let dir = tempfile::tempdir().unwrap();
         let csv = dir.path().join("t.csv");
@@ -192,3 +212,4 @@ mod tests {
         assert!(converter.convert(&png, &dir.path().join("p.mp3"), false).is_err());
     }
 }
+

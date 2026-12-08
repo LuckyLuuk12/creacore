@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
+	import { paintState } from '../paint-state.svelte';
 	import type { ImageModel } from './image-model.svelte';
 	import { keepAspect } from './raster';
 
@@ -7,15 +8,17 @@
 	 * Size controls for the Properties panel: the current width and height,
 	 * editable in pixels or percent, with the aspect ratio locked or free and
 	 * the image resized with the canvas (stretching its pixels) or only the
-	 * canvas (keeping the pixels at an anchor).
+	 * canvas (keeping the pixels at an anchor). Both choices are shared with
+	 * the resize handles on the image's edges.
 	 */
 	let { model }: { model: ImageModel } = $props();
 
 	const ANCHORS = ['top-left', 'top-center', 'top-right', 'middle-left', 'center', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right'];
 
 	let percent = $state(false);
-	let lock = $state(true);
-	let withImage = $state(true);
+	const paint = $derived(paintState.current);
+	const lock = $derived(paint?.settings.resizeLock ?? true);
+	const withImage = $derived(paint?.settings.resizeWithImage ?? true);
 	let smooth = $state(false);
 	let anchor = $state('center');
 	let width = $state(0);
@@ -70,8 +73,8 @@
 		<label>Width <input type="number" min="1" step="any" value={shown(width, model.width)} disabled={!model.editable} onchange={(e) => change('width', +e.currentTarget.value)} /></label>
 		<label>Height <input type="number" min="1" step="any" value={shown(height, model.height)} disabled={!model.editable} onchange={(e) => change('height', +e.currentTarget.value)} /></label>
 	</div>
-	<label class="check"><input type="checkbox" bind:checked={lock} /> Lock aspect ratio</label>
-	<label class="check"><input type="checkbox" bind:checked={withImage} /> Resize image with canvas</label>
+	<label class="check"><input type="checkbox" checked={lock} onchange={(e) => paint?.update({ resizeLock: e.currentTarget.checked })} /> Lock aspect ratio</label>
+	<label class="check"><input type="checkbox" checked={withImage} onchange={(e) => paint?.update({ resizeWithImage: e.currentTarget.checked })} /> Resize image with canvas</label>
 	{#if withImage}
 		<label class="check"><input type="checkbox" bind:checked={smooth} /> Smooth (off keeps pixels sharp)</label>
 	{:else}

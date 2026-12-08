@@ -20,6 +20,11 @@ ideally, after a restart.
   secondary), text (font, size, bold, italic) and pan. Size, opacity,
   hardness and smooth edges are per tool. A stroke paints on a layer and
   is composited once, so opacity does not build up inside one stroke.
+- The Text tool draws a text box: drag to size it, or click for a box a
+  few words wide. Lines wrap to the box's width; the box grows downwards to
+  fit. Its round handles resize it and its frame moves it, while the text
+  field keeps focus. Clicking outside (or Ctrl+Enter) places the text with
+  the same wrapping; Esc discards it.
 - The Crop tool (C) shows a frame over the image, starting from the
   selection or the whole image: drag its edges and corners, move it, or
   drag a new one; Shift or an aspect preset (original, 1:1, 4:3, 16:9 and
@@ -27,7 +32,10 @@ ideally, after a restart.
   double-clicking inside it or Crop applies it; Esc resets it.
 - Image operations: resize in the Properties panel (current width and
   height, pixels or percent, Lock aspect ratio, Resize image with canvas or
-  grow the canvas around an anchor), rotate, flip, crop to selection, effects (grayscale, invert, sepia, brightness, contrast, blur,
+  grow the canvas around an anchor), also by dragging the round handles on
+  the image's corners and edge midpoints with the same two options (Shift
+  inverts the ratio lock while dragging; the opposite edge stays put). The
+  two options are paint settings, so the panel and the handles agree. Then rotate, flip, crop to selection, effects (grayscale, invert, sepia, brightness, contrast, blur,
   sharpen, posterize, pixelate, outline, remove colour), and a transparent
   canvas toggle (off flattens onto white when saving). Copy, cut and paste
   use the system clipboard; pasted pixels float until committed.

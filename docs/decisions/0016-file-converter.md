@@ -8,13 +8,42 @@ file to another extension should convert it as well.
 - Formats are nodes in a graph (`convert/formats.rs`: images, audio,
   video, documents, spreadsheets, presentations and data). Each handler
   adds edges with a cost (`convert/handlers.rs`). The converter finds the
-  cheapest route with Dijkstra's algorithm; ties go to fewer steps.
+  cheapest route with Dijkstra's algorithm; ties go to fewer steps. As in
+  p2r3/convert, writing a lossy format (JPEG, GIF, compressed audio and
+  video, plain text from a richer format) costs extra, so a lossless chain
+  wins when there is one.
 - Built-in handlers need nothing installed: images through the `image`
-  crate, data files (JSON, YAML, TOML, CSV) through serde, and Markdown or
-  plain text to HTML. External handlers are used when they are on the PATH:
+  crate, data files (JSON, YAML, TOML, CSV) through serde, Markdown or
+  plain text to HTML, HTML and data files to text, SVG to PNG through
+  resvg, any picture to an SVG that embeds it, and pictures or text to PDF
+  through a small PDF writer (`convert/pdf.rs`: one image per page, or
+  wrapped Courier text on A4). So Markdown, HTML and SVG reach PDF without
+  extra programs. External handlers are used when they are on the PATH:
   ffmpeg, ImageMagick, pandoc and LibreOffice (also looked up in its
-  standard install folder). Programs are detected once and cached; the
-  Conversion Tools editor shows what was found and refreshes on request.
+  standard install folder). FFmpeg also turns a still image into a five
+  second video and a video into its first frame, and reports "the video
+  has no audio track" instead of its generic error.
+- Coverage comes mostly from the external tools, which read and write far
+  more than the built-in handlers: ImageMagick adds HEIC, AVIF, PSD, JPEG
+  XL, JPEG 2000, DDS, EXR, HDR, GIMP and camera RAW files (and PDF, EPS and
+  Illustrator pages when Ghostscript is installed); FFmpeg covers about 12
+  audio and 11 video containers; Pandoc adds Org, MediaWiki, AsciiDoc,
+  Textile, Typst, notebooks, FictionBook and PowerPoint output; LibreOffice
+  exports documents to HTML and EPUB too. Embedding p2r3/convert instead
+  was considered: it is a browser app without an API, so CreaCore could
+  not call it, and the native tools are faster and cover more.
+- Programs are looked up on the PATH as this process has it, the PATH as
+  stored in the registry now (so a tool installed while the app runs is
+  found), winget's links folder and the tools' install folders. Results
+  are cached; the Conversion Tools editor shows what was found and
+  refreshes on request.
+- The Conversion Tools editor installs a missing tool, or all of them,
+  with winget on Windows. Each install runs in its own console window so
+  the user sees it and can answer the installer; the list refreshes when it
+  ends. Ghostscript is not on winget, so its button opens the download
+  page. Elsewhere the editor copies the Homebrew or apt command.
+- Without Ghostscript, LibreOffice renders the first page of a PDF to PNG,
+  so PDF pages still reach every image format.
 - Each step runs in a temporary folder; only the final file is copied to
   the target, so a failed chain leaves nothing behind.
 - The `converter` module adds "Convert To…" to the explorer and editor tab

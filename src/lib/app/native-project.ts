@@ -343,6 +343,10 @@ export interface ConvertTool {
 	program?: string | null;
 	available: boolean;
 	hint: string;
+	/** Set when the app can install the tool (winget on Windows). */
+	package?: string | null;
+	/** The command that installs it by hand. */
+	installCommand?: string | null;
 }
 
 export const converter = {
@@ -350,7 +354,9 @@ export const converter = {
 	catalog: (refresh = false) => invoke<{ formats: ConvertFormat[]; tools: ConvertTool[] }>('convert_catalog', { refresh }),
 	targets: (path: string) => invoke<{ format: ConvertFormat; steps: ConvertStep[] }[]>('convert_targets', { path }),
 	convert: (source: string, target: string, overwrite = false) =>
-		invoke<{ output: string; steps: ConvertStep[] }>('convert_file', { source, target, overwrite })
+		invoke<{ output: string; steps: ConvertStep[] }>('convert_file', { source, target, overwrite }),
+	/** Installs a tool (winget, in a console window) and returns the refreshed catalog. */
+	install: (tool: string) => invoke<{ formats: ConvertFormat[]; tools: ConvertTool[] }>('convert_install', { tool })
 };
 
 // ---- browser demo file system ---------------------------------------------------------

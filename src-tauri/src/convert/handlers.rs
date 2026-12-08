@@ -1,7 +1,8 @@
 //! Conversion handlers. Each handler declares the edges it can convert
 //! (with a cost, lower is preferred) and performs one step.
 //!
-//! Built-in handlers need nothing installed. External ones are used when
+//! Built-in handlers need nothing installed (images, SVG rendering, PDF
+//! output, data and text). External ones are used when
 //! their program is found: FFmpeg (audio, video, some images), ImageMagick
 //! (images, including SVG, HEIC and PSD), Pandoc (documents) and LibreOffice
 //! (office formats and PDF export).
@@ -13,14 +14,17 @@ use serde::Serialize;
 
 use crate::error::{AppError, AppResult};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HandlerId {
     Image,
     Data,
     Text,
+    Pdf,
+    Svg,
     Ffmpeg,
     Magick,
+    Ghostscript,
     Pandoc,
     Office,
 }
@@ -31,8 +35,11 @@ impl HandlerId {
             HandlerId::Image => "Built-in images",
             HandlerId::Data => "Built-in data (JSON, YAML, TOML, CSV)",
             HandlerId::Text => "Built-in text and Markdown",
+            HandlerId::Pdf => "Built-in PDF writer",
+            HandlerId::Svg => "Built-in SVG",
             HandlerId::Ffmpeg => "FFmpeg",
             HandlerId::Magick => "ImageMagick",
+            HandlerId::Ghostscript => "Ghostscript",
             HandlerId::Pandoc => "Pandoc",
             HandlerId::Office => "LibreOffice",
         }
@@ -55,25 +62,43 @@ pub struct Tool {
     pub program: Option<String>,
     pub available: bool,
     pub hint: &'static str,
+    /// Package that installs the program (winget on Windows), when it can be installed from the app.
+    pub package: Option<&'static str>,
+    /// Command that installs it by hand on this system.
+    pub install_command: Option<String>,
 }
 
 const RASTER: &[&str] = &["png", "jpeg", "gif", "bmp", "webp", "tiff", "ico", "tga", "qoi", "pnm"];
-const AUDIO: &[&str] = &["mp3", "wav", "flac", "ogg", "opus", "aac", "m4a", "aiff"];
-const VIDEO: &[&str] = &["mp4", "mkv", "webm", "mov", "avi"];
+const AUDIO: &[&str] = &["mp3", "wav", "flac", "ogg", "opus", "aac", "m4a", "aiff", "wma", "ac3", "mka", "caf"];
+const VIDEO: &[&str] = &["mp4", "mkv", "webm", "mov", "avi", "wmv", "flv", "mpeg", "ts", "3gp", "ogv"];
 const FFMPEG_IMAGES: &[&str] = &["png", "jpeg", "bmp", "webp", "tiff", "gif"];
-const MAGICK_IN: &[&str] = &["png", "jpeg", "gif", "bmp", "webp", "tiff", "ico", "tga", "pnm", "svg", "heic", "avif", "psd", "pdf"];
-const MAGICK_OUT: &[&str] = &["png", "jpeg", "gif", "bmp", "webp", "tiff", "ico", "tga", "pnm", "avif", "pdf"];
-const PANDOC_IN: &[&str] = &["md", "html", "docx", "odt", "epub", "tex", "rst", "txt"];
-const PANDOC_OUT: &[&str] = &["md", "html", "docx", "odt", "rtf", "epub", "tex", "rst", "txt"];
+/// Still images ffmpeg turns into a short video, and video frames it writes.
+const FFMPEG_STILLS: &[&str] = &["png", "jpeg", "bmp", "webp"];
+/// Formats that lose information when written. Routes through them cost
+/// more, so a lossless chain wins when there is one (as in p2r3/convert).
+const LOSSY: &[&str] = &["jpeg", "gif", "avif", "mp3", "ogg", "opus", "aac", "m4a", "mp4", "mkv", "webm", "mov", "avi", "txt"];
+/// Seconds of video made from a still image.
+const STILL_SECONDS: &str = "5";
+const MAGICK_IN: &[&str] = &[
+    "png", "jpeg", "gif", "bmp", "webp", "tiff", "ico", "tga", "pnm", "qoi", "svg", "heic", "avif", "psd", "jxl", "jp2", "dds", "exr", "hdr", "pcx", "xcf", "raw",
+];
+const MAGICK_OUT: &[&str] = &["png", "jpeg", "gif", "bmp", "webp", "tiff", "ico", "tga", "pnm", "qoi", "avif", "psd", "jxl", "jp2", "dds", "exr", "hdr", "pcx", "pdf"];
+/// ImageMagick reads these through Ghostscript.
+const GHOSTSCRIPT_IN: &[&str] = &["pdf", "eps"];
+const PANDOC_IN: &[&str] = &["md", "html", "docx", "odt", "epub", "tex", "rst", "txt", "rtf", "org", "wiki", "textile", "typ", "ipynb", "fb2", "csv"];
+const PANDOC_OUT: &[&str] = &["md", "html", "docx", "odt", "rtf", "epub", "tex", "rst", "txt", "org", "wiki", "adoc", "textile", "typ", "ipynb", "fb2", "pptx"];
 const OFFICE_TEXT_IN: &[&str] = &["doc", "docx", "odt", "rtf", "txt", "html"];
-const OFFICE_TEXT_OUT: &[&str] = &["pdf", "docx", "odt", "rtf", "doc"];
+const OFFICE_TEXT_OUT: &[&str] = &["pdf", "docx", "odt", "rtf", "doc", "html", "epub"];
 const OFFICE_SHEET: &[&str] = &["xls", "xlsx", "ods", "csv"];
 const OFFICE_SLIDES: &[&str] = &["ppt", "pptx", "odp"];
 
+/// Adds an edge for every pair. Costs are doubled so that writing a lossy
+/// format can add one without outweighing a cheaper handler.
 fn all_pairs(out: &mut Vec<Edge>, from: &[&'static str], to: &[&'static str], cost: u32, handler: HandlerId) {
     for &a in from {
         for &b in to {
             if a != b {
+                let cost = cost * 2 + u32::from(LOSSY.contains(&b));
                 out.push(Edge { from: a, to: b, cost, handler });
             }
         }
@@ -85,39 +110,110 @@ fn all_pairs(out: &mut Vec<Edge>, from: &[&'static str], to: &[&'static str], co
 pub struct Programs {
     pub ffmpeg: Option<PathBuf>,
     pub magick: Option<PathBuf>,
+    pub ghostscript: Option<PathBuf>,
     pub pandoc: Option<PathBuf>,
     pub office: Option<PathBuf>,
 }
 
+/// Folders searched besides this process's PATH: the PATH as stored now
+/// (a tool installed after the app started is found without a restart),
+/// winget's links, and where the installers put the tools.
+fn search_path() -> std::ffi::OsString {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    #[cfg(windows)]
+    {
+        dirs.extend(stored_windows_path());
+        let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+        if let Some(local) = env("LOCALAPPDATA") {
+            dirs.push(local.join(r"Microsoft\WinGet\Links"));
+            dirs.push(local.join("Pandoc"));
+        }
+        for root in [env("ProgramFiles"), env("ProgramFiles(x86)")].into_iter().flatten() {
+            dirs.push(root.join("Pandoc"));
+            dirs.push(root.join(r"LibreOffice\program"));
+            // Versioned folders such as ImageMagick-7.1.2-Q16-HDRI and gs\gs10.05.1\bin, newest first.
+            for (parent, prefix, sub) in [(root.clone(), "ImageMagick", ""), (root.join("gs"), "gs", "bin")] {
+                let mut found: Vec<PathBuf> = std::fs::read_dir(&parent)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter(|e| e.file_name().to_string_lossy().starts_with(prefix))
+                    .map(|e| e.path().join(sub))
+                    .collect();
+                found.sort();
+                dirs.extend(found.into_iter().rev());
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/Applications/LibreOffice.app/Contents/MacOS"].map(PathBuf::from));
+    std::env::join_paths(dirs.into_iter().filter(|d| d.is_dir())).unwrap_or_default()
+}
+
+/// The user and system PATH from the registry, with variables expanded.
+#[cfg(windows)]
+fn stored_windows_path() -> Vec<PathBuf> {
+    use winreg::{enums::*, RegKey};
+    let read = |root: winreg::HKEY, key: &str| -> Option<String> { RegKey::predef(root).open_subkey(key).ok()?.get_value::<String, _>("Path").ok() };
+    let expand = |s: String| -> String {
+        let mut out = s.clone();
+        for (k, v) in std::env::vars() {
+            out = out.replace(&format!("%{k}%"), &v).replace(&format!("%{}%", k.to_uppercase()), &v);
+        }
+        out
+    };
+    [read(HKEY_CURRENT_USER, "Environment"), read(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")]
+        .into_iter()
+        .flatten()
+        .flat_map(|p| std::env::split_paths(&expand(p)).collect::<Vec<_>>())
+        .collect()
+}
+
+/// Whether winget is there to install tools from the app.
+pub fn has_winget() -> bool {
+    cfg!(windows) && which::which("winget").is_ok()
+}
+
 impl Programs {
     pub fn detect() -> Self {
-        let find = |name: &str| which::which(name).ok();
-        let office = find("soffice").or_else(|| {
-            [r"C:\Program Files\LibreOffice\program\soffice.exe", r"C:\Program Files (x86)\LibreOffice\program\soffice.exe", "/Applications/LibreOffice.app/Contents/MacOS/soffice"]
-                .iter()
-                .map(PathBuf::from)
-                .find(|p| p.exists())
-        });
-        Self { ffmpeg: find("ffmpeg"), magick: find("magick"), pandoc: find("pandoc"), office }
+        let paths = search_path();
+        let cwd = std::env::current_dir().unwrap_or_default();
+        let find = |names: &[&str]| names.iter().find_map(|n| which::which_in(n, Some(&paths), &cwd).ok());
+        Self {
+            ffmpeg: find(&["ffmpeg"]),
+            magick: find(&["magick"]),
+            ghostscript: find(&["gswin64c", "gswin32c", "gs"]),
+            pandoc: find(&["pandoc"]),
+            office: find(&["soffice"]),
+        }
     }
 
     pub fn tools(&self) -> Vec<Tool> {
-        let builtin = |id| Tool { id, label: id.label(), program: None, available: true, hint: "Included" };
-        let external = |id: HandlerId, p: &Option<PathBuf>, hint| Tool {
-            id,
-            label: id.label(),
-            program: p.as_ref().map(|p| p.display().to_string()),
-            available: p.is_some(),
-            hint,
+        let builtin = |id| Tool { id, label: id.label(), program: None, available: true, hint: "Included", package: None, install_command: None };
+        let winget = has_winget();
+        let external = |id: HandlerId, p: &Option<PathBuf>, hint| {
+            let (package, command) = install_info(id);
+            Tool {
+                id,
+                label: id.label(),
+                program: p.as_ref().map(|p| p.display().to_string()),
+                available: p.is_some(),
+                hint,
+                package: package.filter(|_| winget),
+                install_command: command,
+            }
         };
         vec![
             builtin(HandlerId::Image),
             builtin(HandlerId::Data),
             builtin(HandlerId::Text),
+            builtin(HandlerId::Pdf),
+            builtin(HandlerId::Svg),
             external(HandlerId::Ffmpeg, &self.ffmpeg, "Audio and video. Install from ffmpeg.org or with winget install ffmpeg."),
-            external(HandlerId::Magick, &self.magick, "SVG, HEIC, PSD and PDF pages. Install from imagemagick.org."),
-            external(HandlerId::Pandoc, &self.pandoc, "Documents such as Markdown, Word and EPUB. Install from pandoc.org."),
-            external(HandlerId::Office, &self.office, "Office files and PDF export. Install LibreOffice."),
+            external(HandlerId::Magick, &self.magick, "HEIC, AVIF, PSD, JPEG XL, camera RAW, EXR and about 100 more image formats."),
+            external(HandlerId::Ghostscript, &self.ghostscript, "Lets ImageMagick read PDF pages, EPS and Illustrator files."),
+            external(HandlerId::Pandoc, &self.pandoc, "Documents: Markdown, Word, EPUB, LaTeX, Org, Typst, notebooks and more."),
+            external(HandlerId::Office, &self.office, "Word, Excel and PowerPoint files, and PDF export of documents."),
         ]
     }
 
@@ -129,16 +225,29 @@ impl Programs {
         all_pairs(&mut e, &["json"], &["csv"], 1, HandlerId::Data);
         all_pairs(&mut e, &["md"], &["html", "txt"], 1, HandlerId::Text);
         all_pairs(&mut e, &["txt"], &["md", "html"], 1, HandlerId::Text);
+        all_pairs(&mut e, &["html"], &["txt"], 1, HandlerId::Text);
+        all_pairs(&mut e, &["csv", "json", "yaml", "toml"], &["txt"], 1, HandlerId::Text);
+        all_pairs(&mut e, RASTER, &["pdf"], 2, HandlerId::Pdf);
+        // Plain text in a PDF is a last resort: Pandoc or LibreOffice lay documents out properly.
+        all_pairs(&mut e, &["txt"], &["pdf"], 4, HandlerId::Pdf);
+        all_pairs(&mut e, &["svg"], &["png"], 1, HandlerId::Svg);
+        // An SVG that embeds the picture: it opens anywhere SVG does, but is not traced.
+        all_pairs(&mut e, RASTER, &["svg"], 3, HandlerId::Svg);
         if self.ffmpeg.is_some() {
             all_pairs(&mut e, AUDIO, AUDIO, 1, HandlerId::Ffmpeg);
             all_pairs(&mut e, VIDEO, VIDEO, 1, HandlerId::Ffmpeg);
             all_pairs(&mut e, VIDEO, AUDIO, 1, HandlerId::Ffmpeg);
             all_pairs(&mut e, VIDEO, &["gif"], 2, HandlerId::Ffmpeg);
-            all_pairs(&mut e, &["gif"], &["mp4", "webm"], 2, HandlerId::Ffmpeg);
+            all_pairs(&mut e, &["gif"], &["mp4", "webm"], 3, HandlerId::Ffmpeg);
             all_pairs(&mut e, FFMPEG_IMAGES, FFMPEG_IMAGES, 3, HandlerId::Ffmpeg);
+            all_pairs(&mut e, VIDEO, FFMPEG_STILLS, 2, HandlerId::Ffmpeg);
+            all_pairs(&mut e, FFMPEG_STILLS, &["mp4", "webm"], 3, HandlerId::Ffmpeg);
         }
         if self.magick.is_some() {
             all_pairs(&mut e, MAGICK_IN, MAGICK_OUT, 2, HandlerId::Magick);
+            if self.ghostscript.is_some() {
+                all_pairs(&mut e, GHOSTSCRIPT_IN, MAGICK_OUT, 2, HandlerId::Magick);
+            }
         }
         if self.pandoc.is_some() {
             all_pairs(&mut e, PANDOC_IN, PANDOC_OUT, 2, HandlerId::Pandoc);
@@ -147,6 +256,8 @@ impl Programs {
             all_pairs(&mut e, OFFICE_TEXT_IN, OFFICE_TEXT_OUT, 3, HandlerId::Office);
             all_pairs(&mut e, OFFICE_SHEET, &["xlsx", "ods", "csv", "pdf"], 3, HandlerId::Office);
             all_pairs(&mut e, OFFICE_SLIDES, &["pptx", "odp", "pdf"], 3, HandlerId::Office);
+            // The first page of a PDF through LibreOffice Draw, when ImageMagick cannot read PDFs.
+            all_pairs(&mut e, &["pdf"], &["png"], 4, HandlerId::Office);
         }
         e
     }
@@ -157,20 +268,54 @@ impl Programs {
             HandlerId::Image => builtin_image(input, output, to),
             HandlerId::Data => builtin_data(input, from, output, to),
             HandlerId::Text => builtin_text(input, from, output, to),
+            HandlerId::Pdf => builtin_pdf(input, from, output),
+            HandlerId::Svg => builtin_svg(input, from, output),
             HandlerId::Ffmpeg => {
                 let program = self.ffmpeg.as_ref().ok_or_else(|| missing("FFmpeg"))?;
-                let mut args: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into(), "-y".into(), "-i".into(), path_arg(input)];
-                if VIDEO.contains(&from) && AUDIO.contains(&to) {
-                    args.push("-vn".into());
+                let mut args: Vec<String> = vec!["-hide_banner".into(), "-loglevel".into(), "error".into(), "-y".into()];
+                let still = FFMPEG_STILLS.contains(&from) && VIDEO.contains(&to);
+                if still {
+                    args.extend(["-loop".into(), "1".into()]);
+                }
+                args.extend(["-i".into(), path_arg(input)]);
+                let to_audio = VIDEO.contains(&from) && AUDIO.contains(&to);
+                if to_audio {
+                    args.extend(["-map".into(), "0:a:0".into(), "-vn".into()]);
+                }
+                if still {
+                    args.extend(["-t".into(), STILL_SECONDS.into()]);
+                }
+                if VIDEO.contains(&from) && FFMPEG_STILLS.contains(&to) {
+                    // The first frame.
+                    args.extend(["-frames:v".into(), "1".into(), "-update".into(), "1".into()]);
+                } else if !VIDEO.contains(&from) && matches!(to, "mp4" | "mov" | "mkv") {
+                    // H.264 players need even sizes and 4:2:0 colour.
+                    args.extend(["-vf".into(), "scale=trunc(iw/2)*2:trunc(ih/2)*2".into(), "-pix_fmt".into(), "yuv420p".into()]);
+                }
+                if to == "3gp" {
+                    // 3GP's default H.263 takes only a few fixed frame sizes; H.264 takes any even size.
+                    args.extend(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:a", "aac"].map(String::from));
                 }
                 args.push(path_arg(output));
-                external(program, &args)
+                external(program, &args).map_err(|e| match e {
+                    AppError::Command(m) if to_audio && m.contains("matches no streams") => AppError::Command("the video has no audio track".into()),
+                    other => other,
+                })
             }
+            HandlerId::Ghostscript => Err(AppError::Command("Ghostscript is used through ImageMagick".into())),
             HandlerId::Magick => {
                 let program = self.magick.as_ref().ok_or_else(|| missing("ImageMagick"))?;
                 // Only the first page of a PDF or layered file.
-                let source = if matches!(from, "pdf" | "psd") { format!("{}[0]", path_arg(input)) } else { path_arg(input) };
-                let mut args = vec![source];
+                let source = if matches!(from, "pdf" | "eps" | "psd" | "xcf") { format!("{}[0]", path_arg(input)) } else { path_arg(input) };
+                let mut args = Vec::new();
+                if matches!(from, "pdf" | "eps") {
+                    // Render pages at 150 dpi instead of 72.
+                    args.extend(["-density".into(), "150".into()]);
+                }
+                args.push(source);
+                if matches!(from, "psd" | "xcf") {
+                    args.push("-flatten".into());
+                }
                 if to == "ico" {
                     args.extend(["-resize".into(), "256x256>".into()]);
                 }
@@ -179,7 +324,8 @@ impl Programs {
             }
             HandlerId::Pandoc => {
                 let program = self.pandoc.as_ref().ok_or_else(|| missing("Pandoc"))?;
-                let reader = pandoc_name(from);
+                // Pandoc has no plain text reader; text is read as Markdown.
+                let reader = if from == "txt" { "markdown" } else { pandoc_name(from) };
                 let writer = pandoc_name(to);
                 let args = vec![
                     "-f".into(),
@@ -230,8 +376,63 @@ fn pandoc_name(format: &str) -> &str {
         "md" => "markdown",
         "txt" => "plain",
         "tex" => "latex",
+        "wiki" => "mediawiki",
+        "adoc" => "asciidoc",
+        "typ" => "typst",
         other => other,
     }
+}
+
+/// The winget package of a tool, and the command that installs it by hand.
+fn install_info(id: HandlerId) -> (Option<&'static str>, Option<String>) {
+    let package = match id {
+        HandlerId::Ffmpeg => "Gyan.FFmpeg",
+        HandlerId::Magick => "ImageMagick.ImageMagick",
+        HandlerId::Pandoc => "JohnMacFarlane.Pandoc",
+        HandlerId::Office => "TheDocumentFoundation.LibreOffice",
+        // Not on winget: the download page.
+        HandlerId::Ghostscript if cfg!(windows) => return (None, Some("https://ghostscript.com/releases/gsdnld.html".into())),
+        HandlerId::Ghostscript => "",
+        _ => return (None, None),
+    };
+    let command = if cfg!(windows) {
+        format!("winget install --id {package} -e")
+    } else {
+        let (brew, apt) = match id {
+            HandlerId::Ffmpeg => ("ffmpeg", "ffmpeg"),
+            HandlerId::Magick => ("imagemagick", "imagemagick"),
+            HandlerId::Ghostscript => ("ghostscript", "ghostscript"),
+            HandlerId::Pandoc => ("pandoc", "pandoc"),
+            _ => ("--cask libreoffice", "libreoffice"),
+        };
+        if cfg!(target_os = "macos") { format!("brew install {brew}") } else { format!("sudo apt install {apt}") }
+    };
+    (Some(package), Some(command))
+}
+
+/// Installs a tool with winget in a console window the user can follow
+/// (and answer, when an installer asks), and waits until it is done.
+pub fn install(id: HandlerId) -> AppResult<()> {
+    let Some(package) = install_info(id).0.filter(|p| !p.is_empty()) else {
+        return Err(AppError::InvalidArgument(format!("{} cannot be installed from here", id.label())));
+    };
+    if !has_winget() {
+        return Err(AppError::Command("winget is not available; install the tool by hand".into()));
+    }
+    let mut command = Command::new("winget");
+    command.args(["install", "--id", package, "-e", "--source", "winget"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NEW_CONSOLE
+        command.creation_flags(0x0000_0010);
+    }
+    let status = command.status()?;
+    // winget exits with a code when the package is already installed; detection decides what counts.
+    if !status.success() && Programs::detect().tools().iter().all(|t| t.id != id || !t.available) {
+        return Err(AppError::Command(format!("winget could not install {} (exit code {})", id.label(), status.code().unwrap_or(-1))));
+    }
+    Ok(())
 }
 
 fn external(program: &Path, args: &[String]) -> AppResult<()> {
@@ -247,7 +448,9 @@ fn external(program: &Path, args: &[String]) -> AppResult<()> {
         Ok(())
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let message = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("failed").trim().to_string();
+        // The last line, unless an earlier one names the cause (ffmpeg ends with a generic "Error opening output files").
+        let lines: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+        let message = lines.iter().find(|l| l.contains("matches no streams")).or(lines.last()).copied().unwrap_or("failed").to_string();
         Err(AppError::Command(format!("{}: {message}", program.file_stem().unwrap_or_default().to_string_lossy())))
     }
 }
@@ -343,6 +546,80 @@ fn builtin_data(input: &Path, from: &str, output: &Path, to: &str) -> AppResult<
     Ok(())
 }
 
+fn builtin_pdf(input: &Path, from: &str, output: &Path) -> AppResult<()> {
+    let pdf = if from == "txt" {
+        super::pdf::from_text(&std::fs::read_to_string(input)?)
+    } else {
+        let image = image::ImageReader::open(input)?
+            .with_guessed_format()?
+            .decode()
+            .map_err(|e| AppError::Command(format!("could not read the image: {e}")))?;
+        super::pdf::from_image(&image).map_err(|e| AppError::Command(format!("could not write the PDF: {e}")))?
+    };
+    std::fs::write(output, pdf)?;
+    Ok(())
+}
+
+/// Renders an SVG to PNG at its own size (at least 512 pixels on the long
+/// side, so icons stay sharp), or wraps a picture in an SVG.
+fn builtin_svg(input: &Path, from: &str, output: &Path) -> AppResult<()> {
+    use base64::Engine;
+    use resvg::{tiny_skia, usvg};
+    if from != "svg" {
+        let image = image::ImageReader::open(input)?
+            .with_guessed_format()?
+            .decode()
+            .map_err(|e| AppError::Command(format!("could not read the image: {e}")))?;
+        let mut png = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut png, image::ImageFormat::Png).map_err(|e| AppError::Command(e.to_string()))?;
+        let data = base64::engine::general_purpose::STANDARD.encode(png.into_inner());
+        let (w, h) = (image.width(), image.height());
+        let svg = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\">\n  <image width=\"{w}\" height=\"{h}\" href=\"data:image/png;base64,{data}\"/>\n</svg>\n"
+        );
+        std::fs::write(output, svg)?;
+        return Ok(());
+    }
+    let mut options = usvg::Options::default();
+    options.resources_dir = input.parent().map(Path::to_path_buf);
+    options.fontdb_mut().load_system_fonts();
+    let tree = usvg::Tree::from_data(&std::fs::read(input)?, &options).map_err(|e| AppError::Command(format!("could not read the SVG: {e}")))?;
+    let size = tree.size();
+    let scale = (512.0 / size.width().max(size.height())).clamp(1.0, 8.0);
+    let (w, h) = ((size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32);
+    let mut pixmap = tiny_skia::Pixmap::new(w.max(1), h.max(1)).ok_or_else(|| AppError::Command("the SVG is too large to render".into()))?;
+    resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    pixmap.save_png(output).map_err(|e| AppError::Command(format!("could not write the image: {e}")))
+}
+
+/// Visible text of an HTML page: no tags, scripts or styles; block ends become line breaks.
+fn html_to_text(html: &str) -> String {
+    let mut out = String::new();
+    let mut rest = html;
+    while let Some(start) = rest.find('<') {
+        out.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let end = rest.find('>').map_or(rest.len(), |i| i + 1);
+        let tag = rest[..end].to_ascii_lowercase();
+        rest = &rest[end..];
+        let name: String = tag.trim_start_matches(['<', '/']).chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        if !tag.starts_with("</") && matches!(name.as_str(), "script" | "style" | "head" | "title") {
+            let close = format!("</{name}");
+            let skip = rest.to_ascii_lowercase().find(&close).unwrap_or(rest.len());
+            rest = &rest[skip..];
+            continue;
+        }
+        if matches!(name.as_str(), "br" | "p" | "div" | "li" | "tr" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "pre" | "blockquote" | "table" | "ul" | "ol") {
+            out.push('\n');
+        }
+    }
+    out.push_str(rest);
+    let text = out.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
+    let mut lines: Vec<&str> = text.lines().map(str::trim_end).collect();
+    lines.dedup_by(|a, b| a.is_empty() && b.is_empty());
+    lines.join("\n").trim().to_string() + "\n"
+}
+
 fn escape_html(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
@@ -360,6 +637,9 @@ fn builtin_text(input: &Path, from: &str, output: &Path, to: &str) -> AppResult<
         ("txt", "html") => page(format!("<pre>{}</pre>\n", escape_html(&text))),
         // Markdown is readable as text, and text is valid Markdown.
         ("md", "txt") | ("txt", "md") => text,
+        ("html", "txt") => html_to_text(&text),
+        // Data files are text already.
+        ("csv" | "json" | "yaml" | "toml", "txt") => text,
         _ => return Err(AppError::InvalidArgument(format!("cannot convert {from} to {to} as text"))),
     };
     std::fs::write(output, result)?;
