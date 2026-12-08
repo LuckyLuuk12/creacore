@@ -1,0 +1,82 @@
+/**
+ * Release helper, used by .github/workflows/release.yml and by hand.
+ *
+ *   bun scripts/release.ts next            print the next release version
+ *                                          (and write it to $GITHUB_OUTPUT)
+ *   bun scripts/release.ts apply <version> write <version> into package.json,
+ *                                          tauri.conf.json and Cargo.toml; with
+ *                                          TAURI_UPDATER_PUBKEY set, also turn
+ *                                          on the updater for this build
+ *   bun scripts/release.ts set <version>   raise the base version by hand
+ *                                          (same as apply, without the updater)
+ *
+ * See docs/decisions/0026-release-workflow.md.
+ */
+import { execSync } from 'node:child_process';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { formatVersion, msiProblem, nextVersion, parseVersion } from './release/version.ts';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const path = (p: string) => `${root}${p}`;
+const git = (args: string) => execSync(`git ${args}`, { cwd: root, encoding: 'utf8' }).trim();
+
+function fail(message: string): never {
+	console.error(`release: ${message}`);
+	process.exit(1);
+}
+
+function baseVersion() {
+	const pkg = JSON.parse(readFileSync(path('package.json'), 'utf8')) as { version: string };
+	return parseVersion(pkg.version) ?? fail(`package.json version "${pkg.version}" is not MAJOR.MINOR.PATCH`);
+}
+
+function next() {
+	const tags = git('tag --list "v*"').split('\n').filter(Boolean);
+	const message = process.env.RELEASE_MESSAGE ?? git('log -1 --format=%B');
+	const version = nextVersion(baseVersion(), tags, message);
+	const problem = msiProblem(version);
+	if (problem) fail(`${formatVersion(version)}: ${problem}. Raise the base with "bun scripts/release.ts set <version>".`);
+	const text = formatVersion(version);
+	console.log(text);
+	if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `version=${text}\ntag=v${text}\n`);
+}
+
+function apply(text: string | undefined, withUpdater: boolean) {
+	const version = text ? parseVersion(text) : undefined;
+	if (!version) fail(`expected a version like 1.2.3, got "${text ?? ''}"`);
+	const problem = msiProblem(version);
+	if (problem) fail(problem);
+	const value = formatVersion(version);
+
+	// package.json and tauri.conf.json: replace the field in place to keep formatting.
+	for (const file of ['package.json', 'src-tauri/tauri.conf.json']) {
+		const source = readFileSync(path(file), 'utf8');
+		const updated = source.replace(/("version"\s*:\s*")[^"]*(")/, `$1${value}$2`);
+		if (updated === source && !source.includes(`"version": "${value}"`)) fail(`no "version" field in ${file}`);
+		writeFileSync(path(file), updated);
+	}
+	// Cargo.toml: the version of the [package] table.
+	const cargo = readFileSync(path('src-tauri/Cargo.toml'), 'utf8');
+	writeFileSync(path('src-tauri/Cargo.toml'), cargo.replace(/(\[package\][^[]*?\nversion\s*=\s*")[^"]*(")/, `$1${value}$2`));
+
+	const pubkey = process.env.TAURI_UPDATER_PUBKEY?.trim();
+	if (withUpdater && pubkey) {
+		const repository = process.env.GITHUB_REPOSITORY ?? fail('GITHUB_REPOSITORY is needed for the updater endpoint');
+		const conf = JSON.parse(readFileSync(path('src-tauri/tauri.conf.json'), 'utf8'));
+		conf.bundle = { ...conf.bundle, createUpdaterArtifacts: true };
+		conf.plugins = {
+			...conf.plugins,
+			updater: { pubkey, endpoints: [`https://github.com/${repository}/releases/latest/download/latest.json`] }
+		};
+		writeFileSync(path('src-tauri/tauri.conf.json'), `${JSON.stringify(conf, null, '\t')}\n`);
+		console.log(`release: updater on, endpoint github.com/${repository}/releases/latest`);
+	} else if (withUpdater) console.log('release: no TAURI_UPDATER_PUBKEY, building without the updater');
+	console.log(`release: version ${value}`);
+}
+
+const [command, argument] = process.argv.slice(2);
+if (command === 'next') next();
+else if (command === 'apply') apply(argument, true);
+else if (command === 'set') apply(argument, false);
+else fail('usage: bun scripts/release.ts next | apply <version> | set <version>');

@@ -37,6 +37,7 @@ csv = "1"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 tempfile = "3"
 ureq = { version = "3", features = ["json"] }
+discord-rich-presence = "1.1"
 zip = { version = "4.2.0", default-features = false, features = ["deflate"] }
 
 [profile.release]

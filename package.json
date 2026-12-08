@@ -16,7 +16,9 @@
 		"test:watch": "vitest",
 		"tauri": "tauri",
 		"app:dev": "tauri dev",
-		"app:build": "tauri build"
+		"app:build": "tauri build",
+		"release:next": "bun scripts/release.ts next",
+		"release:set": "bun scripts/release.ts set"
 	},
 	"dependencies": {
 		"@codemirror/autocomplete": "^6.20.4",

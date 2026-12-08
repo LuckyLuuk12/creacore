@@ -5,6 +5,7 @@
 //! - `storage`:  application-state persistence with atomic writes.
 //! - `terminal`: pseudo-terminal sessions for the Terminal panel.
 //! - `error`:    the error type serialized across IPC.
+//! - `discord`:  Discord Rich Presence over Discord's local IPC.
 
 mod commands;
 mod error;
@@ -14,6 +15,7 @@ pub mod project;
 pub mod git;
 pub mod convert;
 pub mod accounts;
+pub mod discord;
 
 use tauri::Manager;
 
@@ -74,6 +76,7 @@ pub fn run() {
             app.manage(AppState { store });
             app.manage(terminal::TerminalManager::default());
             app.manage(project::ProjectWatcher::default());
+            app.manage(discord::DiscordPresence::default());
             app.manage(std::sync::Arc::new(convert::Converter::default()));
 
             // The updater needs a signing public key and an endpoint in
@@ -147,6 +150,9 @@ pub fn run() {
             commands::convert::convert_catalog,
             commands::convert::convert_targets,
             commands::convert::convert_file,
+            commands::discord::discord_update,
+            commands::discord::discord_disconnect,
+            commands::discord::discord_built_in_id,
         ])
         .build(tauri::generate_context!());
 
@@ -155,6 +161,9 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 if let Some(terminals) = handle.try_state::<terminal::TerminalManager>() {
                     terminals.kill_all();
+                }
+                if let Some(presence) = handle.try_state::<discord::DiscordPresence>() {
+                    presence.disconnect();
                 }
             }
         }),

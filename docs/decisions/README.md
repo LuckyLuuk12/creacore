@@ -30,3 +30,5 @@ old one.
 | [0022](0022-document-viewer.md) | PDF viewer (PDF.js); Office files through LibreOffice | Accepted |
 | [0023](0023-image-editor-and-undo-history.md) | Paint-style image editor; undo history that outlives tabs and restarts | Accepted |
 | [0024](0024-image-comparison.md) | Pixel comparison of two images | Accepted |
+| [0025](0025-discord-rich-presence.md) | Discord Rich Presence through the local Discord app, with privacy settings | Accepted |
+| [0026](0026-release-workflow.md) | Releases from main or master with versions computed from tags | Accepted |

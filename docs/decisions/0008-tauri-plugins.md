@@ -37,6 +37,11 @@ when `plugins.updater` has a `pubkey` and at least one endpoint. Otherwise
 3. Publish the generated `latest.json` and signed bundles at that
    endpoint. GitHub Releases works.
 
+The release workflow (ADR 0026) does steps 2 and 3 on the build machine
+when the repository has the variable `TAURI_UPDATER_PUBKEY` and the secret
+`TAURI_SIGNING_PRIVATE_KEY`, so tauri.conf.json in the repository stays
+without updater configuration.
+
 **Consequences.**
 - File access is limited to text files the user picked.
 - Window state lives in `.window-state.json` next to the `state/` folder.

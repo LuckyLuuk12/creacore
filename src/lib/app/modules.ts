@@ -14,6 +14,7 @@ import { textFilesModule } from '#lib/modules/text-files/index.ts';
 import { scratchModule } from '#lib/modules/scratch/index.ts';
 import { graphicsModule } from '#lib/modules/graphics/index.ts';
 import { documentsModule } from '#lib/modules/documents/index.ts';
+import { discordModule } from '#lib/modules/discord/index.ts';
 
 /**
  * Internal modules compiled into the application. Every module except the
@@ -36,5 +37,6 @@ export const builtinModules: ModuleDefinition[] = [
 	textFilesModule,
 	scratchModule,
 	graphicsModule,
-	documentsModule
+	documentsModule,
+	discordModule
 ];

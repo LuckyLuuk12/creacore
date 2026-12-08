@@ -7,6 +7,7 @@ pub mod accounts;
 pub mod app;
 pub mod images;
 pub mod convert;
+pub mod discord;
 pub mod files;
 pub mod history;
 pub mod git;
