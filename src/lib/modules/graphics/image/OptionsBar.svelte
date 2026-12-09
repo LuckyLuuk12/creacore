@@ -36,6 +36,8 @@
 	import { paintState, type ShapeKind } from '../paint-state.svelte';
 	import type { ImageModel } from './image-model.svelte';
 	import { EFFECTS } from './raster';
+	import Hideable from '#lib/shell/customize/Hideable.svelte';
+	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
 
 	interface Props {
 		model: ImageModel;
@@ -132,94 +134,95 @@
 	}
 </script>
 
+<HideableGroup group="graphics.options" label="Image Toolbar">
 <div class="bar" role="toolbar" aria-label="Image">
 	<div class="options">
 		{#if !model.editable}
 			<span class="note">{model.vector ? 'Vector image: view only. Convert it to PNG to edit.' : model.error ? '' : 'Loading…'}</span>
 		{:else}
 			{#if s.tool === 'shape'}
-				<div class="group" role="radiogroup" aria-label="Shape">
+				<Hideable id="graphics.option.shapes" label="Shapes"><div class="group" role="radiogroup" aria-label="Shape">
 					{#each SHAPES as shape (shape.id)}
 						<IconButton icon={shape.icon} size={14} label={shape.label} active={s.shape === shape.id} onclick={() => paint.update({ shape: shape.id })} />
 					{/each}
-				</div>
-				<label class="check" title="Outline in the primary colour"><input type="checkbox" checked={s.shapeStroke} onchange={(e) => paint.update({ shapeStroke: e.currentTarget.checked })} /> Outline</label>
-				<label class="check" title="Fill with the secondary colour"><input type="checkbox" checked={s.shapeFill} onchange={(e) => paint.update({ shapeFill: e.currentTarget.checked })} /> Fill</label>
+				</div></Hideable>
+				<Hideable id="graphics.option.shapeOutline" label="Outline"><label class="check" title="Outline in the primary colour"><input type="checkbox" checked={s.shapeStroke} onchange={(e) => paint.update({ shapeStroke: e.currentTarget.checked })} /> Outline</label></Hideable>
+				<Hideable id="graphics.option.shapeFill" label="Fill"><label class="check" title="Fill with the secondary colour"><input type="checkbox" checked={s.shapeFill} onchange={(e) => paint.update({ shapeFill: e.currentTarget.checked })} /> Fill</label></Hideable>
 			{/if}
 			{#if sized}
-				<label class="field" title="Alt+wheel, [ and ] also change the size">
+				<Hideable id="graphics.option.size" label="Size"><label class="field" title="Alt+wheel, [ and ] also change the size">
 					{s.tool === 'shape' ? 'Width' : 'Size'}
 					<input type="range" min="1" max={s.tool === 'pencil' ? 32 : 200} value={paint.size} oninput={(e) => paint.setSize(+e.currentTarget.value)} />
 					<input class="num" type="number" min="1" max="256" value={paint.size} onchange={(e) => paint.setSize(+e.currentTarget.value)} />
-				</label>
+				</label></Hideable>
 			{/if}
 			{#if sized || s.tool === 'text'}
-				<label class="field">
+				<Hideable id="graphics.option.opacity" label="Opacity"><label class="field">
 					Opacity
 					<input type="range" min="1" max="100" value={Math.round(s.opacity * 100)} oninput={(e) => paint.update({ opacity: +e.currentTarget.value / 100 })} />
 					<span class="value">{Math.round(s.opacity * 100)}%</span>
-				</label>
+				</label></Hideable>
 			{/if}
 			{#if s.tool === 'soft'}
-				<label class="field">
+				<Hideable id="graphics.option.hardness" label="Hardness"><label class="field">
 					Hardness
 					<input type="range" min="0" max="95" value={Math.round(s.hardness * 100)} oninput={(e) => paint.update({ hardness: +e.currentTarget.value / 100 })} />
-				</label>
+				</label></Hideable>
 			{/if}
 			{#if s.tool === 'fill'}
-				<label class="field" title="How different a colour may be and still be filled">
+				<Hideable id="graphics.option.tolerance" label="Tolerance"><label class="field" title="How different a colour may be and still be filled">
 					Tolerance
 					<input type="range" min="0" max="255" value={s.tolerance} oninput={(e) => paint.update({ tolerance: +e.currentTarget.value })} />
 					<span class="value">{s.tolerance}</span>
-				</label>
-				<label class="check" title="Off: fill every pixel of that colour"><input type="checkbox" checked={s.contiguous} onchange={(e) => paint.update({ contiguous: e.currentTarget.checked })} /> Connected only</label>
+				</label></Hideable>
+				<Hideable id="graphics.option.connected" label="Connected Only"><label class="check" title="Off: fill every pixel of that colour"><input type="checkbox" checked={s.contiguous} onchange={(e) => paint.update({ contiguous: e.currentTarget.checked })} /> Connected only</label></Hideable>
 			{/if}
 			{#if s.tool === 'text'}
-				<select class="select" value={s.font} onchange={(e) => paint.update({ font: e.currentTarget.value })} aria-label="Font">
+				<Hideable id="graphics.option.font" label="Font"><select class="select" value={s.font} onchange={(e) => paint.update({ font: e.currentTarget.value })} aria-label="Font">
 					{#each FONTS as font (font)}<option value={font} style:font-family={font}>{font}</option>{/each}
-				</select>
-				<input class="num" type="number" min="4" max="512" value={s.fontSize} aria-label="Font size" onchange={(e) => paint.update({ fontSize: Math.max(4, +e.currentTarget.value) })} />
-				<IconButton icon={Bold} size={14} label="Bold" active={s.bold} onclick={() => paint.update({ bold: !s.bold })} />
-				<IconButton icon={Italic} size={14} label="Italic" active={s.italic} onclick={() => paint.update({ italic: !s.italic })} />
-				<span class="note">Click to place, Ctrl+Enter or click elsewhere to finish</span>
+				</select></Hideable>
+				<Hideable id="graphics.option.fontSize" label="Font Size"><input class="num" type="number" min="4" max="512" value={s.fontSize} aria-label="Font size" onchange={(e) => paint.update({ fontSize: Math.max(4, +e.currentTarget.value) })} /></Hideable>
+				<Hideable id="graphics.option.bold" label="Bold"><IconButton icon={Bold} size={14} label="Bold" active={s.bold} onclick={() => paint.update({ bold: !s.bold })} /></Hideable>
+				<Hideable id="graphics.option.italic" label="Italic"><IconButton icon={Italic} size={14} label="Italic" active={s.italic} onclick={() => paint.update({ italic: !s.italic })} /></Hideable>
+				<Hideable id="graphics.option.textHint" label="Text Tips"><span class="note">Click to place, Ctrl+Enter or click elsewhere to finish</span></Hideable>
 			{/if}
 			{#if smoothable}
-				<label class="check" title="Off: hard edges, for pixel art"><input type="checkbox" checked={s.antialias} onchange={(e) => paint.update({ antialias: e.currentTarget.checked })} /> Smooth edges</label>
+				<Hideable id="graphics.option.smooth" label="Smooth Edges"><label class="check" title="Off: hard edges, for pixel art"><input type="checkbox" checked={s.antialias} onchange={(e) => paint.update({ antialias: e.currentTarget.checked })} /> Smooth edges</label></Hideable>
 			{/if}
 			{#if s.tool === 'picker'}
-				<span class="note">Left click picks the primary colour, right click the secondary</span>
+				<Hideable id="graphics.option.pickerHint" label="Colour Picker Tips"><span class="note">Left click picks the primary colour, right click the secondary</span></Hideable>
 			{/if}
 			{#if s.tool === 'crop' && model.cropRect}
 				{@const r = model.cropRect}
-				<label class="field">X <input class="num" type="number" min="0" max={model.width - 1} value={r.x} onchange={(e) => setCrop({ x: +e.currentTarget.value })} /></label>
+				<Hideable id="graphics.option.cropNumbers" label="Crop Position and Size"><label class="field">X <input class="num" type="number" min="0" max={model.width - 1} value={r.x} onchange={(e) => setCrop({ x: +e.currentTarget.value })} /></label>
 				<label class="field">Y <input class="num" type="number" min="0" max={model.height - 1} value={r.y} onchange={(e) => setCrop({ y: +e.currentTarget.value })} /></label>
 				<label class="field">W <input class="num" type="number" min="1" max={model.width} value={r.w} onchange={(e) => setCrop({ w: +e.currentTarget.value })} /></label>
-				<label class="field">H <input class="num" type="number" min="1" max={model.height} value={r.h} onchange={(e) => setCrop({ h: +e.currentTarget.value })} /></label>
-				<label class="field">
+				<label class="field">H <input class="num" type="number" min="1" max={model.height} value={r.h} onchange={(e) => setCrop({ h: +e.currentTarget.value })} /></label></Hideable>
+				<Hideable id="graphics.option.cropAspect" label="Crop Aspect"><label class="field">
 					Aspect
 					<select class="select" value={aspectKey} onchange={(e) => setAspect(e.currentTarget.value)}>
 						{#each ASPECTS as a (a.id)}<option value={a.id}>{a.label}</option>{/each}
 					</select>
-				</label>
-				<button type="button" class="text-button primary" title="Crop to the frame (Enter, or double-click inside it)" onclick={onapplycrop}>Crop</button>
-				<button type="button" class="text-button" title="Reset the frame to the whole image (Esc)" onclick={() => (model.cropRect = { x: 0, y: 0, w: model.width, h: model.height })}>Reset</button>
-				<span class="note">Drag the edges, or drag a new frame. Shift keeps the shape.</span>
+				</label></Hideable>
+				<Hideable id="graphics.option.cropApply" label="Crop Button"><button type="button" class="text-button primary" title="Crop to the frame (Enter, or double-click inside it)" onclick={onapplycrop}>Crop</button></Hideable>
+				<Hideable id="graphics.option.cropReset" label="Reset Crop Button"><button type="button" class="text-button" title="Reset the frame to the whole image (Esc)" onclick={() => (model.cropRect = { x: 0, y: 0, w: model.width, h: model.height })}>Reset</button></Hideable>
+				<Hideable id="graphics.option.cropHint" label="Crop Tips"><span class="note">Drag the edges, or drag a new frame. Shift keeps the shape.</span></Hideable>
 			{/if}
 			{#if s.tool === 'select'}
-				<IconButton icon={Crop} size={15} label="Crop to Selection" disabled={!model.selection} onclick={() => act(() => model.selection && model.crop(model.selection))} />
-				<IconButton icon={Copy} size={15} label="Copy (Ctrl+C)" onclick={oncopy} />
-				<IconButton icon={Scissors} size={15} label="Cut (Ctrl+X)" disabled={!model.selection} onclick={oncut} />
-				<IconButton icon={ClipboardPaste} size={15} label="Paste (Ctrl+V)" onclick={onpaste} />
-				<IconButton icon={Trash} size={15} label="Delete (Del)" disabled={!model.selection} onclick={() => act(() => (model.floating ? model.deleteFloating() : model.clearSelection()))} />
-				<span class="note">{model.floating ? 'Drag or use arrow keys to move, Enter to place' : 'Drag to select, Ctrl+A for all'}</span>
+				<Hideable id="graphics.option.cropToSelection" label="Crop to Selection"><IconButton icon={Crop} size={15} label="Crop to Selection" disabled={!model.selection} onclick={() => act(() => model.selection && model.crop(model.selection))} /></Hideable>
+				<Hideable id="graphics.option.copy" label="Copy"><IconButton icon={Copy} size={15} label="Copy (Ctrl+C)" onclick={oncopy} /></Hideable>
+				<Hideable id="graphics.option.cut" label="Cut"><IconButton icon={Scissors} size={15} label="Cut (Ctrl+X)" disabled={!model.selection} onclick={oncut} /></Hideable>
+				<Hideable id="graphics.option.paste" label="Paste"><IconButton icon={ClipboardPaste} size={15} label="Paste (Ctrl+V)" onclick={onpaste} /></Hideable>
+				<Hideable id="graphics.option.delete" label="Delete"><IconButton icon={Trash} size={15} label="Delete (Del)" disabled={!model.selection} onclick={() => act(() => (model.floating ? model.deleteFloating() : model.clearSelection()))} /></Hideable>
+				<Hideable id="graphics.option.selectHint" label="Selection Tips"><span class="note">{model.floating ? 'Drag or use arrow keys to move, Enter to place' : 'Drag to select, Ctrl+A for all'}</span></Hideable>
 			{/if}
 		{/if}
 	</div>
 
 	<div class="actions">
-		<IconButton icon={Undo} size={15} label="Undo (Ctrl+Z)" disabled={!model.canUndo} onclick={() => act(() => model.undo())} />
-		<IconButton icon={Redo} size={15} label="Redo (Ctrl+Y)" disabled={!model.canRedo} onclick={() => act(() => model.redo())} />
-		<div class="anchor">
+		<Hideable id="graphics.option.undo" label="Undo"><IconButton icon={Undo} size={15} label="Undo (Ctrl+Z)" disabled={!model.canUndo} onclick={() => act(() => model.undo())} /></Hideable>
+		<Hideable id="graphics.option.redo" label="Redo"><IconButton icon={Redo} size={15} label="Redo (Ctrl+Y)" disabled={!model.canRedo} onclick={() => act(() => model.redo())} /></Hideable>
+		<Hideable id="graphics.option.history" label="History"><div class="anchor">
 			<IconButton icon={History} size={15} label="History" active={open === 'history'} disabled={!model.steps.length} onclick={() => (open = open === 'history' ? undefined : 'history')} />
 			{#if open === 'history'}
 				<div class="popover list" use:closeOnOutside>
@@ -231,15 +234,15 @@
 					{/each}
 				</div>
 			{/if}
-		</div>
+		</div></Hideable>
 		<span class="sep"></span>
 		{#if model.editable}
-			<IconButton icon={Scaling} size={15} label="Resize (in the Properties panel)" onclick={() => app.workbench.showPanel('graphics.properties')} />
-			<IconButton icon={RotateCcw} size={15} label="Rotate Left" onclick={() => act(() => model.rotate(-1))} />
-			<IconButton icon={RotateCw} size={15} label="Rotate Right" onclick={() => act(() => model.rotate(1))} />
-			<IconButton icon={FlipHorizontal} size={15} label="Flip Horizontally" onclick={() => act(() => model.flip('horizontal'))} />
-			<IconButton icon={FlipVertical} size={15} label="Flip Vertically" onclick={() => act(() => model.flip('vertical'))} />
-			<div class="anchor">
+			<Hideable id="graphics.option.resize" label="Resize"><IconButton icon={Scaling} size={15} label="Resize (in the Properties panel)" onclick={() => app.workbench.showPanel('graphics.properties')} /></Hideable>
+			<Hideable id="graphics.option.rotateLeft" label="Rotate Left"><IconButton icon={RotateCcw} size={15} label="Rotate Left" onclick={() => act(() => model.rotate(-1))} /></Hideable>
+			<Hideable id="graphics.option.rotateRight" label="Rotate Right"><IconButton icon={RotateCw} size={15} label="Rotate Right" onclick={() => act(() => model.rotate(1))} /></Hideable>
+			<Hideable id="graphics.option.flipHorizontal" label="Flip Horizontally"><IconButton icon={FlipHorizontal} size={15} label="Flip Horizontally" onclick={() => act(() => model.flip('horizontal'))} /></Hideable>
+			<Hideable id="graphics.option.flipVertical" label="Flip Vertically"><IconButton icon={FlipVertical} size={15} label="Flip Vertically" onclick={() => act(() => model.flip('vertical'))} /></Hideable>
+			<Hideable id="graphics.option.effects" label="Effects"><div class="anchor">
 				<IconButton icon={Sparkles} size={15} label={model.selection ? 'Effects (on the selection)' : 'Effects'} active={open === 'effects'} onclick={() => (open = open === 'effects' ? undefined : 'effects')} />
 				{#if open === 'effects'}
 					<div class="popover list" use:closeOnOutside>
@@ -256,25 +259,26 @@
 						{/each}
 					</div>
 				{/if}
-			</div>
+			</div></Hideable>
 			<span class="sep"></span>
-			<IconButton
+			<Hideable id="graphics.option.transparent" label="Transparent Canvas"><IconButton
 				icon={ImageOff}
 				size={15}
 				label={model.transparent ? 'Transparent Canvas: on (click for white)' : 'Transparent Canvas: off (click for transparent)'}
 				active={model.transparent}
 				onclick={() => act(() => model.setTransparent(!model.transparent))}
-			/>
+			/></Hideable>
 		{/if}
-		<IconButton icon={Grid} size={15} label="Pixel Grid (shown from 600%)" active={s.showGrid} onclick={() => act(() => paint.update({ showGrid: !s.showGrid }))} />
-		<IconButton icon={GitCompare} size={15} label="Compare with Another Image…" onclick={() => app.run('graphics.compareWith', model.path)} />
+		<Hideable id="graphics.option.grid" label="Pixel Grid"><IconButton icon={Grid} size={15} label="Pixel Grid (shown from 600%)" active={s.showGrid} onclick={() => act(() => paint.update({ showGrid: !s.showGrid }))} /></Hideable>
+		<Hideable id="graphics.option.compare" label="Compare"><IconButton icon={GitCompare} size={15} label="Compare with Another Image…" onclick={() => app.run('graphics.compareWith', model.path)} /></Hideable>
 		<span class="sep"></span>
-		<IconButton icon={ZoomOut} size={15} label="Zoom Out (-)" onclick={() => onzoom(-1)} />
+		<Hideable id="graphics.option.zoom" label="Zoom"><IconButton icon={ZoomOut} size={15} label="Zoom Out (-)" onclick={() => onzoom(-1)} />
 		<button type="button" class="zoom" title="Actual size (1)" onclick={onactual}>{Math.round(zoom * 100)}%</button>
 		<IconButton icon={ZoomIn} size={15} label="Zoom In (+)" onclick={() => onzoom(1)} />
-		<IconButton icon={Maximize} size={15} label="Fit to Window (0)" active={fitted} onclick={onfit} />
+		<IconButton icon={Maximize} size={15} label="Fit to Window (0)" active={fitted} onclick={onfit} /></Hideable>
 	</div>
 </div>
+</HideableGroup>
 
 <style>
 	/* Two rows: the image actions, then the tool's options on one line, so the

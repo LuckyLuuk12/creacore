@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Hideable from '#lib/shell/customize/Hideable.svelte';
+	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
 	import ImagePlus from '@lucide/svelte/icons/image-plus';
 	import FilePlus from '@lucide/svelte/icons/file-plus-2';
 	import { getApp } from '#lib/app/app-context.ts';
@@ -38,22 +40,30 @@
 {/snippet}
 
 <div class="watermark" class:lists={hasLists}>
-	<div class="hero">
-		{@render start(starts[0])}
-		<div class="intro">
-			<div class="brand">
-				<img src="/favicon.png" alt="" width="56" height="56" />
-				<div class="logo" aria-hidden="true">CreaCore</div>
+	<HideableGroup group="watermark.hero" label="Empty Tab">
+		<div class="hero">
+			<Hideable id="watermark.newImage" label="NEW IMG">
+				{@render start(starts[0])}
+			</Hideable>
+			<div class="intro">
+				<div class="brand">
+					<img src="/favicon.png" alt="" width="56" height="56" />
+					<div class="logo" aria-hidden="true">CreaCore</div>
+				</div>
+				<Hideable id="watermark.shortcuts" label="Shortcuts">
+					<dl>
+						{#each hints.filter((h) => app.commands.isAvailable(h.command)) as hint (hint.command)}
+							<dt>{hint.label}</dt>
+							<dd><kbd>{app.keybindings.labelFor(hint.command) ?? 'unbound'}</kbd></dd>
+						{/each}
+					</dl>
+				</Hideable>
 			</div>
-			<dl>
-				{#each hints.filter((h) => app.commands.isAvailable(h.command)) as hint (hint.command)}
-					<dt>{hint.label}</dt>
-					<dd><kbd>{app.keybindings.labelFor(hint.command) ?? 'unbound'}</kbd></dd>
-				{/each}
-			</dl>
+			<Hideable id="watermark.newText" label="NEW TXT">
+				{@render start(starts[1])}
+			</Hideable>
 		</div>
-		{@render start(starts[1])}
-	</div>
+	</HideableGroup>
 
 	{#if hasLists}
 		<div class="columns">

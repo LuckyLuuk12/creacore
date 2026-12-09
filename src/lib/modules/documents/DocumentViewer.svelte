@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Hideable from '#lib/shell/customize/Hideable.svelte';
+	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
 	import { onDestroy, untrack } from 'svelte';
 	import type { PDFPageProxy, RenderTask } from 'pdfjs-dist';
 	import ChevronUp from '@lucide/svelte/icons/chevron-up';
@@ -224,28 +226,52 @@
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions: the page area scrolls and zooms with the keyboard -->
 <div class="viewer" onkeydown={onKey} tabindex="0" role="document" aria-label={editor.document.title}>
-	<div class="toolbar">
-		<IconButton icon={ChevronUp} label="Previous Page" disabled={current <= 1} onclick={() => goTo(current - 1)} />
-		<IconButton icon={ChevronDown} label="Next Page" disabled={current >= model.pages} onclick={() => goTo(current + 1)} />
-		<input
-			class="page"
-			aria-label="Page"
-			bind:value={pageInput}
-			onkeydown={(e) => e.key === 'Enter' && goTo(Number(pageInput) || current)}
-			onblur={() => (pageInput = String(current))}
-		/>
-		<span class="muted">/ {model.pages || '…'}</span>
-		<span class="sep"></span>
-		<IconButton icon={ZoomOut} label="Zoom Out" shortcut="Ctrl+-" onclick={() => step(-1)} />
-		<span class="zoom">{Math.round(scale * 100)}%</span>
-		<IconButton icon={ZoomIn} label="Zoom In" shortcut="Ctrl+=" onclick={() => step(1)} />
-		<IconButton icon={MoveHorizontal} label="Fit Width" shortcut="Ctrl+0" active={fit === 'width'} onclick={() => (fit = 'width')} />
-		<IconButton icon={Maximize} label="Fit Page" active={fit === 'page'} onclick={() => (fit = 'page')} />
-		<span class="spacer"></span>
-		{#if model.title}<span class="muted title" title={model.title}>{model.title}</span>{/if}
-		<IconButton icon={RefreshCw} label="Reload" onclick={() => model.reload()} />
-		<IconButton icon={ExternalLink} label="Open in Default App" onclick={openExternally} />
-	</div>
+	<HideableGroup group="documents.toolbar" label="Document Toolbar">
+		<div class="toolbar">
+			<Hideable id="documents.previousPage" label="Previous Page">
+				<IconButton icon={ChevronUp} label="Previous Page" disabled={current <= 1} onclick={() => goTo(current - 1)} />
+			</Hideable>
+			<Hideable id="documents.nextPage" label="Next Page">
+				<IconButton icon={ChevronDown} label="Next Page" disabled={current >= model.pages} onclick={() => goTo(current + 1)} />
+			</Hideable>
+			<Hideable id="documents.page" label="Page Number">
+				<input
+					class="page"
+					aria-label="Page"
+					bind:value={pageInput}
+					onkeydown={(e) => e.key === 'Enter' && goTo(Number(pageInput) || current)}
+					onblur={() => (pageInput = String(current))}
+				/>
+			</Hideable>
+			<span class="muted">/ {model.pages || '…'}</span>
+			<span class="sep"></span>
+			<Hideable id="documents.zoomOut" label="Zoom Out">
+				<IconButton icon={ZoomOut} label="Zoom Out" shortcut="Ctrl+-" onclick={() => step(-1)} />
+			</Hideable>
+			<Hideable id="documents.zoomLevel" label="Zoom Level">
+				<span class="zoom">{Math.round(scale * 100)}%</span>
+			</Hideable>
+			<Hideable id="documents.zoomIn" label="Zoom In">
+				<IconButton icon={ZoomIn} label="Zoom In" shortcut="Ctrl+=" onclick={() => step(1)} />
+			</Hideable>
+			<Hideable id="documents.fitWidth" label="Fit Width">
+				<IconButton icon={MoveHorizontal} label="Fit Width" shortcut="Ctrl+0" active={fit === 'width'} onclick={() => (fit = 'width')} />
+			</Hideable>
+			<Hideable id="documents.fitPage" label="Fit Page">
+				<IconButton icon={Maximize} label="Fit Page" active={fit === 'page'} onclick={() => (fit = 'page')} />
+			</Hideable>
+			<span class="spacer"></span>
+			<Hideable id="documents.title" label="Document Title">
+				{#if model.title}<span class="muted title" title={model.title}>{model.title}</span>{/if}
+			</Hideable>
+			<Hideable id="documents.reload" label="Reload">
+				<IconButton icon={RefreshCw} label="Reload" onclick={() => model.reload()} />
+			</Hideable>
+			<Hideable id="documents.openExternally" label="Open in Default App">
+				<IconButton icon={ExternalLink} label="Open in Default App" onclick={openExternally} />
+			</Hideable>
+		</div>
+	</HideableGroup>
 
 	{#if model.error}
 		<EmptyState title={model.converted ? 'Cannot show this Office file' : 'Cannot open this PDF'}>

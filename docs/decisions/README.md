@@ -33,3 +33,4 @@ old one.
 | [0025](0025-discord-rich-presence.md) | Discord Rich Presence through the local Discord app, with privacy settings | Accepted |
 | [0026](0026-release-workflow.md) | Releases from main or master with versions computed from tags | Accepted |
 | [0028](0028-dropped-and-pasted-files.md) | Files dropped or pasted from the file manager open, copy into folders or compare images | Accepted |
+| [0029](0029-video-editor.md) | Video editor with a live preview, exported through FFmpeg | Accepted |

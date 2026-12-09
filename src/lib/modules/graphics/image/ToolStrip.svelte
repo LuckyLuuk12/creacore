@@ -16,6 +16,8 @@
 	import ArrowLeftRight from '@lucide/svelte/icons/arrow-left-right';
 	import { paintState, type ToolId } from '../paint-state.svelte';
 	import { cssColor } from './raster';
+	import Hideable from '#lib/shell/customize/Hideable.svelte';
+	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
 
 	let { tool, onselect }: { tool: ToolId; onselect: (tool: ToolId) => void } = $props();
 	const paint = $derived(paintState.current!);
@@ -41,23 +43,31 @@
 	const opaque = (hex: string) => hex.slice(0, 7);
 </script>
 
+<HideableGroup group="graphics.tools" label="Tools">
 <div class="strip" role="toolbar" aria-label="Tools" aria-orientation="vertical">
 	{#each TOOLS as t (t.id)}
 		{@const Icon = t.icon}
-		<button type="button" class="tool" class:active={tool === t.id} aria-pressed={tool === t.id} title={t.key ? `${t.label} (${t.key})` : t.label} onclick={() => onselect(t.id)}>
-			<Icon size={17} aria-hidden="true" />
-		</button>
+		<Hideable id="graphics.tool.{t.id}" label={t.label}>
+			<button type="button" class="tool" class:active={tool === t.id} aria-pressed={tool === t.id} title={t.key ? `${t.label} (${t.key})` : t.label} onclick={() => onselect(t.id)}>
+				<Icon size={17} aria-hidden="true" />
+			</button>
+		</Hideable>
 	{/each}
+	<Hideable id="graphics.tool.colors" label="Colours">
 	<div class="colors" title="Primary colour (left click) and secondary colour (right click)">
 		<button type="button" class="swatch secondary" style:--c={cssColor(paint.settings.secondary)} aria-label="Secondary colour" onclick={() => secondaryInput?.click()}></button>
 		<button type="button" class="swatch primary" style:--c={cssColor(paint.settings.primary)} aria-label="Primary colour" onclick={() => primaryInput?.click()}></button>
 		<input bind:this={primaryInput} type="color" value={opaque(paint.settings.primary)} oninput={(e) => paint.update({ primary: e.currentTarget.value })} />
 		<input bind:this={secondaryInput} type="color" value={opaque(paint.settings.secondary)} oninput={(e) => paint.update({ secondary: e.currentTarget.value })} />
 	</div>
-	<button type="button" class="tool small" title="Swap Colours (X)" onclick={() => paint.swapColors()}>
-		<ArrowLeftRight size={13} aria-hidden="true" />
-	</button>
+	</Hideable>
+	<Hideable id="graphics.tool.swapColors" label="Swap Colours">
+		<button type="button" class="tool small" title="Swap Colours (X)" onclick={() => paint.swapColors()}>
+			<ArrowLeftRight size={13} aria-hidden="true" />
+		</button>
+	</Hideable>
 </div>
+</HideableGroup>
 
 <style>
 	.strip {

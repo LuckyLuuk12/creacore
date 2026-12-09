@@ -1,0 +1,389 @@
+<script lang="ts">
+	import { getApp } from '#lib/app/app-context.ts';
+	import IconButton from '#lib/components/ui/IconButton.svelte';
+	import Hideable from '#lib/shell/customize/Hideable.svelte';
+	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
+	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
+	import MousePointer from '@lucide/svelte/icons/mouse-pointer-2';
+	import Scissors from '@lucide/svelte/icons/scissors';
+	import SplitIcon from '@lucide/svelte/icons/square-split-horizontal';
+	import Trash from '@lucide/svelte/icons/trash-2';
+	import Unlink from '@lucide/svelte/icons/unlink';
+	import Gauge from '@lucide/svelte/icons/gauge';
+	import Volume from '@lucide/svelte/icons/volume-2';
+	import Magnet from '@lucide/svelte/icons/magnet';
+	import Undo from '@lucide/svelte/icons/undo-2';
+	import Redo from '@lucide/svelte/icons/redo-2';
+	import ZoomIn from '@lucide/svelte/icons/zoom-in';
+	import ZoomOut from '@lucide/svelte/icons/zoom-out';
+	import Fit from '@lucide/svelte/icons/maximize-2';
+	import FilePlus from '@lucide/svelte/icons/file-plus';
+	import FileOutput from '@lucide/svelte/icons/file-output';
+	import Play from '@lucide/svelte/icons/play';
+	import Pause from '@lucide/svelte/icons/pause';
+	import SkipBack from '@lucide/svelte/icons/skip-back';
+	import SkipForward from '@lucide/svelte/icons/skip-forward';
+	import StepBack from '@lucide/svelte/icons/step-back';
+	import StepForward from '@lucide/svelte/icons/step-forward';
+	import X from '@lucide/svelte/icons/x';
+	import Preview from './Preview.svelte';
+	import Timeline from './Timeline.svelte';
+	import {
+		deleteSelection,
+		exportEdit,
+		importMedia,
+		speedSelection,
+		splitAtPlayhead,
+		stepFrames,
+		unlinkSelection,
+		volumeSelection,
+		zoomToFit
+	} from './actions';
+	import { EXPORT_FORMATS } from './media';
+	import { formatTime, SPEEDS, withLinked } from './timeline';
+	import type { VideoModel } from './video-model.svelte';
+
+	/**
+	 * The video editor: a preview with play controls above a timeline. With
+	 * no edits it is simply a player for the file it opened.
+	 */
+	let { editor }: EditorProps = $props();
+	const app = getApp();
+	const model = $derived(editor.document.model as VideoModel);
+
+	let root = $state<HTMLDivElement>();
+	let timelineHeight = $state(250);
+	let format = $state<string>('mp4');
+
+	$effect(() => {
+		model.focusTimeline = () => root?.focus({ preventScroll: true });
+	});
+
+	const selectedClips = $derived(model.project.clips.filter((c) => withLinked(model.project, model.selection).has(c.id)));
+	const speed = $derived(selectedClips.every((c) => c.speed === selectedClips[0]?.speed) ? selectedClips[0]?.speed : undefined);
+	const soundClips = $derived(selectedClips.filter((c) => model.project.tracks.find((t) => t.id === c.trackId)?.kind === 'audio'));
+	const volume = $derived(soundClips[0]?.volume);
+
+	function onkeydown(event: KeyboardEvent) {
+		const target = event.target as HTMLElement;
+		if (target.closest('input, select, textarea, [contenteditable]')) return;
+		if (event.ctrlKey || event.metaKey || event.altKey) return;
+		const keys: Record<string, () => void> = {
+			' ': () => (model.playing = !model.playing),
+			k: () => (model.playing = !model.playing),
+			s: () => splitAtPlayhead(model),
+			c: () => (model.tool = 'cut'),
+			v: () => (model.tool = 'select'),
+			Delete: () => deleteSelection(model),
+			Backspace: () => deleteSelection(model),
+			ArrowLeft: () => stepFrames(model, event.shiftKey ? -model.project.fps : -1),
+			ArrowRight: () => stepFrames(model, event.shiftKey ? model.project.fps : 1),
+			Home: () => (model.time = 0),
+			End: () => (model.time = model.length),
+			'+': () => (model.scale = Math.min(800, model.scale * 1.25)),
+			'=': () => (model.scale = Math.min(800, model.scale * 1.25)),
+			'-': () => (model.scale = Math.max(2, model.scale / 1.25)),
+			Escape: () => {
+				model.selection = [];
+				model.tool = 'select';
+			}
+		};
+		const action = keys[event.key.length === 1 ? event.key.toLowerCase() : event.key];
+		if (!action) return;
+		event.preventDefault();
+		action();
+	}
+
+	function resize(event: PointerEvent) {
+		const handle = event.currentTarget as HTMLElement;
+		handle.setPointerCapture(event.pointerId);
+		const y = event.clientY;
+		const start = timelineHeight;
+		const box = root!.getBoundingClientRect();
+		const onmove = (e: PointerEvent) => (timelineHeight = Math.min(box.height - 140, Math.max(90, start - (e.clientY - y))));
+		const onup = () => {
+			handle.removeEventListener('pointermove', onmove);
+			handle.removeEventListener('pointerup', onup);
+		};
+		handle.addEventListener('pointermove', onmove);
+		handle.addEventListener('pointerup', onup);
+	}
+</script>
+
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+<div class="video-editor" bind:this={root} tabindex="0" {onkeydown} role="application" aria-label="Video editor">
+	<HideableGroup group="video.toolbar" label="Video Toolbar">
+		<div class="toolbar">
+			<Hideable id="video.tool.select" label="Select Tool">
+				<IconButton icon={MousePointer} size={15} label="Select and Move" shortcut="V" active={model.tool === 'select'} onclick={() => (model.tool = 'select')} />
+			</Hideable>
+			<Hideable id="video.tool.cut" label="Cut Tool">
+				<IconButton icon={Scissors} size={15} label="Cut Tool: click a clip to cut it there" shortcut="C" active={model.tool === 'cut'} onclick={() => (model.tool = 'cut')} />
+			</Hideable>
+			<span class="sep"></span>
+			<Hideable id="video.split" label="Cut at Playhead">
+				<IconButton icon={SplitIcon} size={15} label="Cut at Playhead" shortcut="S" onclick={() => splitAtPlayhead(model)} />
+			</Hideable>
+			<Hideable id="video.delete" label="Delete">
+				<IconButton icon={Trash} size={15} label="Delete Clips" shortcut="Delete" disabled={!model.selection.length} onclick={() => deleteSelection(model)} />
+			</Hideable>
+			<Hideable id="video.unlink" label="Unlink">
+				<IconButton
+					icon={Unlink}
+					size={15}
+					label="Unlink Picture and Sound"
+					disabled={!selectedClips.some((c) => c.link)}
+					onclick={() => unlinkSelection(model)}
+				/>
+			</Hideable>
+			<span class="sep"></span>
+			<Hideable id="video.speed" label="Speed">
+				<label class="field" title="Speed of the selected clips">
+					<Gauge size={14} />
+					<select
+						disabled={!model.selection.length}
+						value={speed === undefined ? '' : String(speed)}
+						onchange={(e) => speedSelection(model, Number(e.currentTarget.value))}
+					>
+						{#if speed === undefined}<option value="">Speed</option>{/if}
+						{#each SPEEDS as s (s)}<option value={String(s)}>{s}×</option>{/each}
+						{#if speed !== undefined && !SPEEDS.includes(speed)}<option value={String(speed)}>{speed}×</option>{/if}
+					</select>
+				</label>
+			</Hideable>
+			<Hideable id="video.volume" label="Volume">
+				<label class="field" title="Volume of the selected sound clips (drag the yellow line on a clip for the same)">
+					<Volume size={14} />
+					<input
+						type="range"
+						min="0"
+						max="200"
+						step="1"
+						disabled={volume === undefined}
+						value={Math.round((volume ?? 1) * 100)}
+						onchange={(e) => volumeSelection(model, Number(e.currentTarget.value) / 100)}
+					/>
+					<span class="value">{volume === undefined ? '' : `${Math.round(volume * 100)}%`}</span>
+				</label>
+			</Hideable>
+			<span class="sep"></span>
+			<Hideable id="video.snap" label="Snapping">
+				<IconButton icon={Magnet} size={15} label="Snap to Clips and Playhead" active={model.snapping} onclick={() => (model.snapping = !model.snapping)} />
+			</Hideable>
+			<Hideable id="video.undo" label="Undo">
+				<IconButton icon={Undo} size={15} label={model.undoLabel ? `Undo ${model.undoLabel}` : 'Undo'} shortcut="Ctrl+Z" disabled={!model.canUndo} onclick={() => model.undo()} />
+			</Hideable>
+			<Hideable id="video.redo" label="Redo">
+				<IconButton icon={Redo} size={15} label={model.redoLabel ? `Redo ${model.redoLabel}` : 'Redo'} shortcut="Ctrl+Y" disabled={!model.canRedo} onclick={() => model.redo()} />
+			</Hideable>
+			<span class="sep"></span>
+			<Hideable id="video.zoom" label="Zoom">
+				<IconButton icon={ZoomOut} size={15} label="Zoom Out" shortcut="-" onclick={() => (model.scale = Math.max(2, model.scale / 1.25))} />
+				<IconButton icon={ZoomIn} size={15} label="Zoom In" shortcut="+" onclick={() => (model.scale = Math.min(800, model.scale * 1.25))} />
+				<IconButton icon={Fit} size={15} label="Fit Timeline" onclick={() => zoomToFit(model)} />
+			</Hideable>
+			<span class="grow"></span>
+			<Hideable id="video.addMedia" label="Add Media">
+				<IconButton icon={FilePlus} size={15} label="Add Media at Playhead" onclick={() => importMedia(app, model, true)} />
+			</Hideable>
+			<Hideable id="video.export" label="Export">
+				{#if model.exporting}
+					<span class="progress" title={`Exporting ${model.exporting.target}`}>
+						<span class="bar"><span style:width="{model.exporting.progress * 100}%"></span></span>
+						{Math.round(model.exporting.progress * 100)}%
+						<IconButton icon={X} size={13} label="Cancel Export" onclick={() => model.exporting?.cancel()} />
+					</span>
+				{:else}
+					<span class="export">
+						<select bind:value={format} title="Export format">
+							{#each EXPORT_FORMATS as f (f.ext)}<option value={f.ext}>{f.ext.toUpperCase()}</option>{/each}
+						</select>
+						<button type="button" class="primary" title="Render the timeline to a new file with FFmpeg" onclick={() => exportEdit(app, model, format)}>
+							<FileOutput size={14} /> Export
+						</button>
+					</span>
+				{/if}
+			</Hideable>
+		</div>
+	</HideableGroup>
+
+	<div class="preview">
+		{#if model.error}
+			<p class="error">{model.error}</p>
+		{:else}
+			<Preview {model} visible={editor.visible} />
+		{/if}
+	</div>
+
+	<HideableGroup group="video.transport" label="Playback Controls">
+		<div class="transport">
+			<Hideable id="video.transport.start" label="Go to Start">
+				<IconButton icon={SkipBack} size={15} label="Go to Start" shortcut="Home" onclick={() => (model.time = 0)} />
+			</Hideable>
+			<Hideable id="video.transport.frameBack" label="Previous Frame">
+				<IconButton icon={StepBack} size={15} label="Previous Frame" shortcut="Left" onclick={() => stepFrames(model, -1)} />
+			</Hideable>
+			<IconButton icon={model.playing ? Pause : Play} size={17} label={model.playing ? 'Pause' : 'Play'} shortcut="Space" onclick={() => (model.playing = !model.playing)} />
+			<Hideable id="video.transport.frameForward" label="Next Frame">
+				<IconButton icon={StepForward} size={15} label="Next Frame" shortcut="Right" onclick={() => stepFrames(model, 1)} />
+			</Hideable>
+			<Hideable id="video.transport.end" label="Go to End">
+				<IconButton icon={SkipForward} size={15} label="Go to End" shortcut="End" onclick={() => (model.time = model.length)} />
+			</Hideable>
+			<Hideable id="video.transport.time" label="Time">
+				<span class="time"><b>{formatTime(model.time, model.project.fps)}</b> / {formatTime(model.length, model.project.fps)}</span>
+			</Hideable>
+		</div>
+	</HideableGroup>
+
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="divider" onpointerdown={resize} title="Drag to resize the timeline"></div>
+	<div class="timeline" style:height="{timelineHeight}px">
+		<Timeline {model} />
+	</div>
+</div>
+
+<style>
+	.video-editor {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		min-height: 0;
+		background: var(--cc-bg-editor);
+		outline: none;
+	}
+
+	.toolbar,
+	.transport {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		min-height: 34px;
+		padding: 0 var(--cc-space-2);
+		font-size: var(--cc-font-size-xs);
+		color: var(--cc-fg-muted);
+		flex-wrap: wrap;
+	}
+
+	.toolbar {
+		border-bottom: var(--cc-border-width) solid var(--cc-border);
+	}
+
+	.transport {
+		justify-content: center;
+		border-top: var(--cc-border-width) solid var(--cc-border);
+	}
+
+	.sep {
+		width: 1px;
+		height: 18px;
+		margin: 0 4px;
+		background: var(--cc-border);
+	}
+
+	.grow {
+		flex: 1;
+	}
+
+	.field {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+	}
+
+	.field select,
+	.export select {
+		height: 24px;
+		background: var(--cc-bg-input);
+		color: var(--cc-fg);
+		border: var(--cc-border-width) solid var(--cc-border);
+		border-radius: var(--cc-radius-sm);
+		font: inherit;
+	}
+
+	.field input[type='range'] {
+		width: 90px;
+		accent-color: var(--cc-accent);
+	}
+
+	.value {
+		min-width: 3.2em;
+	}
+
+	.export {
+		display: inline-flex;
+		gap: 4px;
+	}
+
+	.primary {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		height: 24px;
+		padding: 0 10px;
+		border: none;
+		border-radius: var(--cc-radius-sm);
+		background: var(--cc-accent);
+		color: var(--cc-fg-on-accent);
+		font: inherit;
+		cursor: pointer;
+	}
+
+	.progress {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.bar {
+		width: 120px;
+		height: 6px;
+		border-radius: 3px;
+		background: var(--cc-bg-input);
+		overflow: hidden;
+	}
+
+	.bar span {
+		display: block;
+		height: 100%;
+		background: var(--cc-accent);
+	}
+
+	.preview {
+		flex: 1;
+		min-height: 80px;
+	}
+
+	.error {
+		margin: 0;
+		padding: var(--cc-space-3);
+		color: var(--cc-fg-muted);
+	}
+
+	.time {
+		margin-left: 8px;
+		font-variant-numeric: tabular-nums;
+		color: var(--cc-fg-muted);
+	}
+
+	.time b {
+		color: var(--cc-fg);
+		font-weight: 500;
+	}
+
+	.divider {
+		height: 5px;
+		margin-top: -2px;
+		cursor: ns-resize;
+		border-top: var(--cc-border-width) solid var(--cc-border);
+	}
+
+	.divider:hover {
+		background: color-mix(in srgb, var(--cc-accent) 40%, transparent);
+	}
+
+	.timeline {
+		flex: none;
+		min-height: 0;
+	}
+</style>

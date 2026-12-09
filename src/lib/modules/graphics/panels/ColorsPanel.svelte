@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Hideable from '#lib/shell/customize/Hideable.svelte';
+	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import Heart from '@lucide/svelte/icons/heart';
 	import Plus from '@lucide/svelte/icons/plus';
@@ -109,105 +111,119 @@
 </script>
 
 {#if paint && s}
-	<div class="panel">
-		<div class="current">
-			<div class="pair">
-				<button
-					type="button"
-					class="big"
-					class:target={target === 'primary'}
-					title="Primary colour (left click). Click to edit it."
-					aria-pressed={target === 'primary'}
-					style:--c={cssColor(s.primary)}
-					onclick={() => (target = 'primary')}
-				></button>
-				<button type="button" class="swap" title="Swap (X)" onclick={() => paint.swapColors()}><ArrowLeftRight size={12} /></button>
-				<button
-					type="button"
-					class="big secondary"
-					class:target={target === 'secondary'}
-					title="Secondary colour (right click). Click to edit it."
-					aria-pressed={target === 'secondary'}
-					style:--c={cssColor(s.secondary)}
-					onclick={() => (target = 'secondary')}
-				></button>
-			</div>
-			<div class="fields">
-				<div class="hex-row">
-					<input class="hex" aria-label={`${target === 'primary' ? 'Primary' : 'Secondary'} colour (hex)`} bind:value={hexInput} onchange={() => setHex(hexInput)} spellcheck="false" />
-					<button type="button" class="tool" class:on={s.tool === 'picker'} title="Pick a colour from the image (I)" aria-label="Pick from image" onclick={pickFromImage}><Pipette size={14} /></button>
-					{#if screenPicker}
-						<button type="button" class="tool" title="Pick a colour anywhere on the screen" aria-label="Pick from screen" onclick={pickFromScreen}><Monitor size={14} /></button>
-					{/if}
+	<HideableGroup group="colors.panel" label="Colours Panel">
+		<div class="panel">
+			<div class="current">
+				<div class="pair">
+					<button
+						type="button"
+						class="big"
+						class:target={target === 'primary'}
+						title="Primary colour (left click). Click to edit it."
+						aria-pressed={target === 'primary'}
+						style:--c={cssColor(s.primary)}
+						onclick={() => (target = 'primary')}
+					></button>
+					<Hideable id="colors.swap" label="Swap Colours">
+						<button type="button" class="swap" title="Swap (X)" onclick={() => paint.swapColors()}><ArrowLeftRight size={12} /></button>
+					</Hideable>
+					<button
+						type="button"
+						class="big secondary"
+						class:target={target === 'secondary'}
+						title="Secondary colour (right click). Click to edit it."
+						aria-pressed={target === 'secondary'}
+						style:--c={cssColor(s.secondary)}
+						onclick={() => (target = 'secondary')}
+					></button>
 				</div>
-				<div class="row-actions">
-					<button type="button" title="Add this colour to favourites" onclick={() => paint.addTo('favorites', current)}><Heart size={13} /> Favourite</button>
-					<button type="button" title="Add this colour to custom colours" onclick={() => paint.addTo('custom', current)}><Plus size={13} /> Custom</button>
-				</div>
-			</div>
-		</div>
-		<div class="picker-wrap">
-			<ColorPicker value={current} onchange={setTarget} />
-		</div>
-
-		{#each sections as section (section.id)}
-			{@const collapsed = s.collapsed.includes(section.id)}
-			<section>
-				<button type="button" class="header" aria-expanded={!collapsed} onclick={() => paint.toggleSection(section.id)}>
-					<span class="chevron" class:open={!collapsed}><ChevronRight size={13} /></span>
-					{section.title}
-				</button>
-				{#if !collapsed}
-					{#if section.id === 'image' && model}
-						<div class="palette-bar">
-							<div class="sizes" role="radiogroup" aria-label="Number of colours">
-								{#each PALETTE_SIZES as n (n)}
-									<button type="button" role="radio" aria-checked={paletteSize === n} class:on={paletteSize === n} onclick={() => paint.update({ paletteSize: n })}>{n}</button>
-								{/each}
-							</div>
-							<button type="button" class="text-button" disabled={!found.length} title="Add these colours to Custom colours" onclick={addPaletteToCustom}>
-								<Plus size={12} aria-hidden="true" /> Custom
-							</button>
-						</div>
-						{#if found.length}
-							<div class="strip" aria-hidden="true">
-								{#each found as c (c.hex)}
-									<span style:--c={cssColor(c.hex)} style:flex-grow={Math.max(c.share, 0.004)}></span>
-								{/each}
-							</div>
+				<div class="fields">
+					<div class="hex-row">
+						<input class="hex" aria-label={`${target === 'primary' ? 'Primary' : 'Secondary'} colour (hex)`} bind:value={hexInput} onchange={() => setHex(hexInput)} spellcheck="false" />
+						<Hideable id="colors.pickImage" label="Pick from Image">
+							<button type="button" class="tool" class:on={s.tool === 'picker'} title="Pick a colour from the image (I)" aria-label="Pick from image" onclick={pickFromImage}><Pipette size={14} /></button>
+						</Hideable>
+						{#if screenPicker}
+							<Hideable id="colors.pickScreen" label="Pick from Screen">
+								<button type="button" class="tool" title="Pick a colour anywhere on the screen" aria-label="Pick from screen" onclick={pickFromScreen}><Monitor size={14} /></button>
+							</Hideable>
 						{/if}
-						{#if paletteNote}<p class="note">{paletteNote}</p>{/if}
-					{/if}
-					{#if section.colors.length}
-						<div class="swatches">
-							{#each section.colors as color, i (`${color}-${i}`)}
-								<button
-									type="button"
-									class="swatch"
-									class:selected={color === s.primary}
-									style:--c={cssColor(color)}
-									title={`${color}${section.id === 'image' && shares.has(color) ? `, ${percent(shares.get(color)!)} of the image` : ''}${section.removable ? ' (middle click to remove)' : ''}`}
-									aria-label={color}
-									onmousedown={(e) => {
-										if (e.button === 1 && section.removable) {
-											e.preventDefault();
-											paint.removeFrom(section.removable, color);
-										}
-									}}
-									onclick={(e) => pick(color, e)}
-									oncontextmenu={(e) => pick(color, e)}
-								></button>
-							{/each}
+					</div>
+					<Hideable id="colors.addButtons" label="Favourite and Custom Buttons">
+						<div class="row-actions">
+							<button type="button" title="Add this colour to favourites" onclick={() => paint.addTo('favorites', current)}><Heart size={13} /> Favourite</button>
+							<button type="button" title="Add this colour to custom colours" onclick={() => paint.addTo('custom', current)}><Plus size={13} /> Custom</button>
 						</div>
-					{:else}
-						<p class="empty">
-							{section.id === 'image' ? (model ? 'No colours yet.' : 'Open an image.') : section.id === 'favorites' ? 'Use Favourite to keep the primary colour here.' : 'Use Custom to add the primary colour.'}
-						</p>
-					{/if}
-				{/if}
-			</section>
-		{/each}
-	</div>
+					</Hideable>
+				</div>
+			</div>
+			<Hideable id="colors.picker" label="Colour Picker">
+				<div class="picker-wrap">
+					<ColorPicker value={current} onchange={setTarget} />
+				</div>
+			</Hideable>
+
+			{#each sections as section (section.id)}
+				{@const collapsed = s.collapsed.includes(section.id)}
+				<Hideable id="colors.section.{section.id}" label={section.title}>
+					<section>
+						<button type="button" class="header" aria-expanded={!collapsed} onclick={() => paint.toggleSection(section.id)}>
+							<span class="chevron" class:open={!collapsed}><ChevronRight size={13} /></span>
+							{section.title}
+						</button>
+						{#if !collapsed}
+							{#if section.id === 'image' && model}
+								<div class="palette-bar">
+									<div class="sizes" role="radiogroup" aria-label="Number of colours">
+										{#each PALETTE_SIZES as n (n)}
+											<button type="button" role="radio" aria-checked={paletteSize === n} class:on={paletteSize === n} onclick={() => paint.update({ paletteSize: n })}>{n}</button>
+										{/each}
+									</div>
+									<button type="button" class="text-button" disabled={!found.length} title="Add these colours to Custom colours" onclick={addPaletteToCustom}>
+										<Plus size={12} aria-hidden="true" /> Custom
+									</button>
+								</div>
+								{#if found.length}
+									<div class="strip" aria-hidden="true">
+										{#each found as c (c.hex)}
+											<span style:--c={cssColor(c.hex)} style:flex-grow={Math.max(c.share, 0.004)}></span>
+										{/each}
+									</div>
+								{/if}
+								{#if paletteNote}<p class="note">{paletteNote}</p>{/if}
+							{/if}
+							{#if section.colors.length}
+								<div class="swatches" data-no-hide-menu>
+									{#each section.colors as color, i (`${color}-${i}`)}
+										<button
+											type="button"
+											class="swatch"
+											class:selected={color === s.primary}
+											style:--c={cssColor(color)}
+											title={`${color}${section.id === 'image' && shares.has(color) ? `, ${percent(shares.get(color)!)} of the image` : ''}${section.removable ? ' (middle click to remove)' : ''}`}
+											aria-label={color}
+											onmousedown={(e) => {
+												if (e.button === 1 && section.removable) {
+													e.preventDefault();
+													paint.removeFrom(section.removable, color);
+												}
+											}}
+											onclick={(e) => pick(color, e)}
+											oncontextmenu={(e) => pick(color, e)}
+										></button>
+									{/each}
+								</div>
+							{:else}
+								<p class="empty">
+									{section.id === 'image' ? (model ? 'No colours yet.' : 'Open an image.') : section.id === 'favorites' ? 'Use Favourite to keep the primary colour here.' : 'Use Custom to add the primary colour.'}
+								</p>
+							{/if}
+						{/if}
+					</section>
+				</Hideable>
+			{/each}
+		</div>
+	</HideableGroup>
 {/if}
 
 <style>

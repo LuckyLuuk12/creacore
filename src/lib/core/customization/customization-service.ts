@@ -64,6 +64,12 @@ export class CustomizationService implements Disposable {
 	#labels = new Map<string, string>();
 	/** Items registered as hidden by default. */
 	#hiddenByDefault = new Set<string>();
+	/**
+	 * Hideable buttons and controls of containers without zones (an editor's
+	 * tool strip, a panel's toolbar), by group: label and how many copies are
+	 * mounted. Groups remember every id seen, so Reset covers unmounted ones.
+	 */
+	#hideables = new Map<string, Map<string, { label: string; count: number }>>();
 
 	readonly onDidChange = this.#onDidChange.event;
 
@@ -158,8 +164,10 @@ export class CustomizationService implements Disposable {
 		return ids;
 	}
 
-	isHidden(itemId: string): boolean {
+	/** `hiddenByDefault` answers correctly before the item is registered. */
+	isHidden(itemId: string, hiddenByDefault = false): boolean {
 		this.#tracker.track();
+		if (hiddenByDefault && !this.#store.value.shown.includes(itemId)) return true;
 		return this.#hiddenIds().has(itemId);
 	}
 
@@ -172,6 +180,51 @@ export class CustomizationService implements Disposable {
 				if (!hidden) data.shown.push(itemId);
 			} else if (hidden) data.hidden.push(itemId);
 		});
+	}
+
+	/**
+	 * Registers a hideable control of `group` while it is mounted. Its
+	 * hidden state is stored like any other item's.
+	 */
+	registerHideable(group: string, item: { id: string; label: string; hiddenByDefault?: boolean }): Disposable {
+		let items = this.#hideables.get(group);
+		if (!items) this.#hideables.set(group, (items = new Map()));
+		const entry = items.get(item.id) ?? { label: item.label, count: 0 };
+		entry.label = item.label;
+		entry.count++;
+		items.set(item.id, entry);
+		if (item.hiddenByDefault) this.#hiddenByDefault.add(item.id);
+		this.#labels.set(item.id, item.label);
+		this.#tracker.notify();
+		return toDisposable(() => {
+			entry.count = Math.max(0, entry.count - 1);
+			this.#tracker.notify();
+		});
+	}
+
+	/** Mounted hideable controls of a group, in registration order. */
+	hideablesOf(group: string): { id: string; label: string; hidden: boolean }[] {
+		this.#tracker.track();
+		const hidden = this.#hiddenIds();
+		return [...(this.#hideables.get(group) ?? new Map<string, { label: string; count: number }>())]
+			.filter(([, e]) => e.count > 0)
+			.map(([id, e]) => ({ id, label: e.label, hidden: hidden.has(id) }));
+	}
+
+	/** Shows every control of a hideable group again (hidden-by-default ones stay hidden). */
+	resetHideables(group: string): void {
+		const ids = new Set(this.#hideables.get(group)?.keys() ?? []);
+		this.#update((data) => {
+			data.hidden = data.hidden.filter((id) => !ids.has(id));
+			data.shown = data.shown.filter((id) => !ids.has(id));
+		});
+	}
+
+	hideablesCustomized(group: string): boolean {
+		this.#tracker.track();
+		const ids = this.#hideables.get(group);
+		const { hidden, shown } = this.#store.value;
+		return !!ids && [...hidden, ...shown].some((id) => ids.has(id));
 	}
 
 	/**

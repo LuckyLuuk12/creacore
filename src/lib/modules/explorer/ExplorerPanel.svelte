@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Hideable from '#lib/shell/customize/Hideable.svelte';
+	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
 	import { ContextMenu } from 'bits-ui';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import FilePlus from '@lucide/svelte/icons/file-plus';
@@ -314,15 +316,25 @@
 			{/if}
 		</div>
 	{:else}
-		<header class="header" title={model.root}>
-			<span class="root-name">{app.project.name}</span>
-			<div class="actions">
-				<IconButton icon={FilePlus} size={14} label="New File" onclick={() => model.startCreate('newFile')} />
-				<IconButton icon={FolderPlus} size={14} label="New Folder" onclick={() => model.startCreate('newFolder')} />
-				<IconButton icon={RefreshCw} size={14} label="Refresh" onclick={() => model.reload()} />
-				<IconButton icon={ListCollapse} size={14} label="Collapse All" onclick={() => model.collapseAll()} />
-			</div>
-		</header>
+		<HideableGroup group="explorer.header" label="Explorer Header">
+			<header class="header" title={model.root}>
+				<span class="root-name">{app.project.name}</span>
+				<div class="actions">
+					<Hideable id="explorer.newFile" label="New File">
+						<IconButton icon={FilePlus} size={14} label="New File" onclick={() => model.startCreate('newFile')} />
+					</Hideable>
+					<Hideable id="explorer.newFolder" label="New Folder">
+						<IconButton icon={FolderPlus} size={14} label="New Folder" onclick={() => model.startCreate('newFolder')} />
+					</Hideable>
+					<Hideable id="explorer.refresh" label="Refresh">
+						<IconButton icon={RefreshCw} size={14} label="Refresh" onclick={() => model.reload()} />
+					</Hideable>
+					<Hideable id="explorer.collapseAll" label="Collapse All">
+						<IconButton icon={ListCollapse} size={14} label="Collapse All" onclick={() => model.collapseAll()} />
+					</Hideable>
+				</div>
+			</header>
+		</HideableGroup>
 		{#if model.error}
 			<p class="message error">{model.error}</p>
 		{/if}

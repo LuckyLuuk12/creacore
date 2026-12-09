@@ -55,6 +55,31 @@ button, Theme Editor and Settings visible. Source Control, Open Editors,
 Terminal, Command Palette, Toggle Bottom Panel and Plugins are hidden by
 default; their panels and commands work as before.
 
+## Hideable buttons in editors and panels
+
+Button rows inside editors and panels (the image editor's tool strip and
+options bar, the compare toolbar, the PDF toolbar, the explorer, source
+control and terminal buttons, the Colours panel and the empty tab) are not
+zones: their buttons depend on the editor's state, so they stay in their
+components' markup. Each row is wrapped in `HideableGroup` and each button
+or control in `Hideable` (`shell/customize/`). A Hideable registers itself
+with the customization service while mounted (`registerHideable`, counted
+per id, so two open editors share one entry) and renders nothing when
+hidden. Right-clicking the row offers Hide "X", a checklist of the row's
+controls and Reset; the state is stored with the other hidden items, so it
+applies to every editor of that kind and survives restarts.
+
+- Text fields, selects and areas marked `data-no-hide-menu` (the colour
+  swatches, which use right-click to pick the secondary colour) keep their
+  own right-click.
+- Keyboard shortcuts of hidden buttons keep working; hiding is about space,
+  not about turning features off.
+- Rows show only the controls mounted at the time (the options bar shows
+  the current tool's options), but Reset also restores controls seen
+  earlier.
+- New button rows should use the same two components, so the principle
+  holds everywhere.
+
 ## Collapsible panel groups
 
 Dockview's built-in collapsing only applies to its special edge groups,

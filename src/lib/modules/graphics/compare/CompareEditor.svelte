@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Hideable from '#lib/shell/customize/Hideable.svelte';
+	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
 	import { onMount, untrack } from 'svelte';
 	import Columns from '@lucide/svelte/icons/columns-2';
 	import Blend from '@lucide/svelte/icons/blend';
@@ -267,30 +269,50 @@
 </script>
 
 <div class="compare">
-	<div class="toolbar">
-		<div class="group" role="radiogroup" aria-label="View">
-			{#each MODES as m (m.id)}
-				<IconButton icon={m.icon} size={15} label={m.label} active={mode === m.id} onclick={() => (mode = m.id)} />
-			{/each}
+	<HideableGroup group="compare.toolbar" label="Compare Toolbar">
+		<div class="toolbar">
+			<Hideable id="compare.views" label="Views">
+				<div class="group" role="radiogroup" aria-label="View">
+					{#each MODES as m (m.id)}
+						<IconButton icon={m.icon} size={15} label={m.label} active={mode === m.id} onclick={() => (mode = m.id)} />
+					{/each}
+				</div>
+			</Hideable>
+			{#if mode !== 'diff'}
+				<Hideable id="compare.marks" label="Mark Changed Pixels">
+					<IconButton icon={Highlighter} size={15} label="Mark Changed Pixels" active={marks} onclick={() => (marks = !marks)} />
+				</Hideable>
+			{/if}
+			{#if mode === 'fade'}
+				<label class="field">B <input type="range" min="0" max="100" value={Math.round(fade * 100)} oninput={(e) => (fade = +e.currentTarget.value / 100)} /></label>
+			{/if}
+			<Hideable id="compare.tolerance" label="Tolerance">
+				<label class="field" title="How much a colour channel may differ before a pixel counts as changed">
+					Tolerance <input type="range" min="0" max="64" value={model.threshold} oninput={(e) => model.setThreshold(+e.currentTarget.value)} />
+					<span class="value">{model.threshold}</span>
+				</label>
+			</Hideable>
+			<Hideable id="compare.swap" label="Swap Sides">
+				<IconButton icon={ArrowLeftRight} size={15} label="Swap Sides" onclick={() => model.swap()} />
+			</Hideable>
+			<Hideable id="compare.grid" label="Pixel Grid">
+				<IconButton icon={Grid} size={15} label="Pixel Grid" active={showGrid} onclick={() => paintState.current?.update({ showGrid: !showGrid })} />
+			</Hideable>
+			<span class="spacer"></span>
+			<Hideable id="compare.zoomOut" label="Zoom Out">
+				<IconButton icon={ZoomOut} size={15} label="Zoom Out" onclick={() => setZoom(zoom / 1.5)} />
+			</Hideable>
+			<Hideable id="compare.zoomLevel" label="Zoom Level">
+				<button type="button" class="zoom" onclick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
+			</Hideable>
+			<Hideable id="compare.zoomIn" label="Zoom In">
+				<IconButton icon={ZoomIn} size={15} label="Zoom In" onclick={() => setZoom(zoom * 1.5)} />
+			</Hideable>
+			<Hideable id="compare.fit" label="Fit">
+				<IconButton icon={Maximize} size={15} label="Fit" active={fitted} onclick={fit} />
+			</Hideable>
 		</div>
-		{#if mode !== 'diff'}
-			<IconButton icon={Highlighter} size={15} label="Mark Changed Pixels" active={marks} onclick={() => (marks = !marks)} />
-		{/if}
-		{#if mode === 'fade'}
-			<label class="field">B <input type="range" min="0" max="100" value={Math.round(fade * 100)} oninput={(e) => (fade = +e.currentTarget.value / 100)} /></label>
-		{/if}
-		<label class="field" title="How much a colour channel may differ before a pixel counts as changed">
-			Tolerance <input type="range" min="0" max="64" value={model.threshold} oninput={(e) => model.setThreshold(+e.currentTarget.value)} />
-			<span class="value">{model.threshold}</span>
-		</label>
-		<IconButton icon={ArrowLeftRight} size={15} label="Swap Sides" onclick={() => model.swap()} />
-		<IconButton icon={Grid} size={15} label="Pixel Grid" active={showGrid} onclick={() => paintState.current?.update({ showGrid: !showGrid })} />
-		<span class="spacer"></span>
-		<IconButton icon={ZoomOut} size={15} label="Zoom Out" onclick={() => setZoom(zoom / 1.5)} />
-		<button type="button" class="zoom" onclick={() => setZoom(1)}>{Math.round(zoom * 100)}%</button>
-		<IconButton icon={ZoomIn} size={15} label="Zoom In" onclick={() => setZoom(zoom * 1.5)} />
-		<IconButton icon={Maximize} size={15} label="Fit" active={fitted} onclick={fit} />
-	</div>
+	</HideableGroup>
 	<div class="labels" class:side={mode === 'side'}>
 		<span title={model.left.detail}>A: {model.left.label}{model.a ? ` (${model.a.width} × ${model.a.height})` : ''}</span>
 		<span title={model.right.detail}>B: {model.right.label}{model.b ? ` (${model.b.width} × ${model.b.height})` : ''}</span>

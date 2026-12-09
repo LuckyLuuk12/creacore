@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Hideable from '#lib/shell/customize/Hideable.svelte';
+	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
 	import '@xterm/xterm/css/xterm.css';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash from '@lucide/svelte/icons/trash-2';
@@ -41,17 +43,25 @@
 	{:else}
 		<div class="viewport" bind:this={viewport}></div>
 		<aside class="sessions" aria-label="Terminals">
-			<div class="actions">
-				<IconButton icon={Plus} size={14} label="New terminal" shortcut={app.keybindings.labelFor('terminal.new')} onclick={() => void service.create()} />
-				<IconButton
-					icon={FolderInput}
-					size={14}
-					label="Open in folder of active file"
-					disabled={!app.editorArea.activeDocument?.resource}
-					onclick={() => app.run('terminal.openActiveFileFolder')}
-				/>
-				<IconButton icon={Trash} size={14} label="Kill terminal" disabled={!active} onclick={() => void service.kill()} />
-			</div>
+			<HideableGroup group="terminal.actions" label="Terminal Buttons">
+				<div class="actions">
+					<Hideable id="terminal.new" label="New Terminal">
+						<IconButton icon={Plus} size={14} label="New terminal" shortcut={app.keybindings.labelFor('terminal.new')} onclick={() => void service.create()} />
+					</Hideable>
+					<Hideable id="terminal.openInFolder" label="Open in Folder of Active File">
+						<IconButton
+							icon={FolderInput}
+							size={14}
+							label="Open in folder of active file"
+							disabled={!app.editorArea.activeDocument?.resource}
+							onclick={() => app.run('terminal.openActiveFileFolder')}
+						/>
+					</Hideable>
+					<Hideable id="terminal.kill" label="Kill Terminal">
+						<IconButton icon={Trash} size={14} label="Kill terminal" disabled={!active} onclick={() => void service.kill()} />
+					</Hideable>
+				</div>
+			</HideableGroup>
 			<ul>
 				{#each service.sessions as session (session.id)}
 					<li>

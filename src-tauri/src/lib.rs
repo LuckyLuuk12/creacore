@@ -15,6 +15,8 @@ pub mod terminal;
 pub mod project;
 pub mod git;
 pub mod convert;
+pub mod media;
+pub mod video;
 pub mod accounts;
 pub mod discord;
 pub mod external_files;
@@ -72,6 +74,12 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
+        .manage(media::MediaServer::default())
+        // Video and audio for the video editor, streamed with byte ranges (see media.rs).
+        .register_asynchronous_uri_scheme_protocol("media", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            std::thread::spawn(move || responder.respond(app.state::<media::MediaServer>().respond(&request)));
+        })
         .setup(|app| {
             let store = storage::StateStore::new(commands::app::state_dir(app.handle()));
             log::info!("application state directory: {}", store.root().display());
@@ -81,6 +89,7 @@ pub fn run() {
             app.manage(discord::DiscordPresence::default());
             app.manage(external_files::DropBridge::default());
             app.manage(std::sync::Arc::new(convert::Converter::default()));
+            app.manage(video::Exports::default());
 
             // The updater needs a signing public key and an endpoint in
             // `plugins.updater` (see docs/decisions/0008). Builds without
@@ -155,6 +164,10 @@ pub fn run() {
             commands::convert::convert_targets,
             commands::convert::convert_file,
             commands::convert::convert_install,
+            commands::video::media_allow,
+            commands::video::video_probe,
+            commands::video::video_export,
+            commands::video::video_export_cancel,
             commands::discord::discord_update,
             commands::discord::discord_disconnect,
             commands::discord::discord_built_in_id,

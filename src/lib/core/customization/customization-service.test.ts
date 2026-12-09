@@ -90,4 +90,31 @@ describe('CustomizationService', () => {
 		service.reset('bar');
 		expect(visible()).toEqual(['x']);
 	});
+
+	it('hides controls of a hideable group and resets them', () => {
+		const service = new CustomizationService(new MemoryStateStorage());
+		const fill = service.registerHideable('tools', { id: 'tool.fill', label: 'Fill' });
+		// A second editor mounts the same control; the list shows it once.
+		const fillAgain = service.registerHideable('tools', { id: 'tool.fill', label: 'Fill' });
+		service.registerHideable('tools', { id: 'tool.text', label: 'Text' });
+		service.registerHideable('tools', { id: 'tool.pan', label: 'Pan', hiddenByDefault: true });
+		expect(service.isHidden('tool.other', true)).toBe(true);
+		service.setHidden('tool.fill', true);
+		expect(service.hideablesOf('tools')).toEqual([
+			{ id: 'tool.fill', label: 'Fill', hidden: true },
+			{ id: 'tool.text', label: 'Text', hidden: false },
+			{ id: 'tool.pan', label: 'Pan', hidden: true }
+		]);
+		expect(service.hideablesCustomized('tools')).toBe(true);
+		fill.dispose();
+		expect(service.hideablesOf('tools').map((i) => i.id)).toContain('tool.fill');
+		fillAgain.dispose();
+		// Unmounted controls leave the list but keep their state, and Reset still covers them.
+		expect(service.hideablesOf('tools').map((i) => i.id)).toEqual(['tool.text', 'tool.pan']);
+		expect(service.isHidden('tool.fill')).toBe(true);
+		service.resetHideables('tools');
+		expect(service.isHidden('tool.fill')).toBe(false);
+		expect(service.isHidden('tool.pan')).toBe(true);
+		expect(service.hideablesCustomized('tools')).toBe(false);
+	});
 });

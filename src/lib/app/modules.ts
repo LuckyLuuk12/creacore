@@ -13,6 +13,7 @@ import { welcomeModule } from '#lib/modules/welcome/index.ts';
 import { textFilesModule } from '#lib/modules/text-files/index.ts';
 import { scratchModule } from '#lib/modules/scratch/index.ts';
 import { graphicsModule } from '#lib/modules/graphics/index.ts';
+import { videoModule } from '#lib/modules/video/index.ts';
 import { documentsModule } from '#lib/modules/documents/index.ts';
 import { discordModule } from '#lib/modules/discord/index.ts';
 import { externalFilesModule } from '#lib/modules/external-files/index.ts';
@@ -38,6 +39,7 @@ export const builtinModules: ModuleDefinition[] = [
 	textFilesModule,
 	scratchModule,
 	graphicsModule,
+	videoModule,
 	documentsModule,
 	discordModule,
 	externalFilesModule

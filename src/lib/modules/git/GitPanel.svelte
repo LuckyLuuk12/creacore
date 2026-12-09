@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Hideable from '#lib/shell/customize/Hideable.svelte';
+	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import ArrowDownToLine from '@lucide/svelte/icons/arrow-down-to-line';
@@ -71,21 +73,33 @@
 			<button type="button" class="primary" disabled={!!model.busy} onclick={() => model?.remote('init')}>Initialize Repository</button>
 		</div>
 	{:else}
-		<header class="header">
-			<button type="button" class="branch" title="Switch branch" onclick={() => app.run('git.checkout')}>
-				<GitBranch size={14} aria-hidden="true" />
-				<span>{model.branch ?? 'no branch'}</span>
-				{#if status && (status.ahead || status.behind)}
-					<span class="sync">{status.behind}&#8595; {status.ahead}&#8593;</span>
-				{/if}
-			</button>
-			<div class="actions">
-				<IconButton icon={RefreshCw} size={14} label="Refresh" class={model.busy ? 'spin' : ''} onclick={() => model?.refresh()} />
-				<IconButton icon={ArrowDownToLine} size={14} label="Pull" disabled={!!model.busy} onclick={() => model?.remote('pull')} />
-				<IconButton icon={ArrowUpFromLine} size={14} label={!model.remotes.length ? 'Publish Repository' : status?.upstream ? 'Push' : 'Publish Branch'} disabled={!!model.busy} onclick={() => app.run('git.push')} />
-				<IconButton icon={Repeat} size={14} label="Sync (pull, then push)" disabled={!!model.busy} onclick={() => model?.sync()} />
-			</div>
-		</header>
+		<HideableGroup group="git.header" label="Source Control Header">
+			<header class="header">
+				<Hideable id="git.branch" label="Branch">
+					<button type="button" class="branch" title="Switch branch" onclick={() => app.run('git.checkout')}>
+						<GitBranch size={14} aria-hidden="true" />
+						<span>{model.branch ?? 'no branch'}</span>
+						{#if status && (status.ahead || status.behind)}
+							<span class="sync">{status.behind}&#8595; {status.ahead}&#8593;</span>
+						{/if}
+					</button>
+				</Hideable>
+				<div class="actions">
+					<Hideable id="git.refresh" label="Refresh">
+						<IconButton icon={RefreshCw} size={14} label="Refresh" class={model.busy ? 'spin' : ''} onclick={() => model?.refresh()} />
+					</Hideable>
+					<Hideable id="git.pull" label="Pull">
+						<IconButton icon={ArrowDownToLine} size={14} label="Pull" disabled={!!model.busy} onclick={() => model?.remote('pull')} />
+					</Hideable>
+					<Hideable id="git.push" label="Push">
+						<IconButton icon={ArrowUpFromLine} size={14} label={!model.remotes.length ? 'Publish Repository' : status?.upstream ? 'Push' : 'Publish Branch'} disabled={!!model.busy} onclick={() => app.run('git.push')} />
+					</Hideable>
+					<Hideable id="git.sync" label="Sync">
+						<IconButton icon={Repeat} size={14} label="Sync (pull, then push)" disabled={!!model.busy} onclick={() => model?.sync()} />
+					</Hideable>
+				</div>
+			</header>
+		</HideableGroup>
 		<div class="commit">
 			<textarea
 				rows="3"
