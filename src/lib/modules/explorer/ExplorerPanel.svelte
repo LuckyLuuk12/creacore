@@ -16,6 +16,9 @@
 	import type { DisplayRow } from './explorer-model.svelte';
 	import type { Row } from './tree';
 	import FileIcon from '#lib/components/ui/FileIcon.svelte';
+	import { thumbnailKind } from '#lib/app/thumbnails.ts';
+	import HoverPreview, { type Hovered } from './HoverPreview.svelte';
+	import RowThumbnail from './RowThumbnail.svelte';
 	import { explorerModel, EXPLORER_CONTEXT_MENU, refreshSystemClipboard, setExplorerContext } from './index';
 
 	let { panel: _panel }: PanelProps = $props();
@@ -37,6 +40,41 @@
 	const last = $derived(Math.min(rows.length, Math.ceil((scrollTop + viewportHeight) / ROW_HEIGHT) + OVERSCAN));
 	const visibleRows = $derived(rows.slice(first, last).map((row, i) => ({ row, index: first + i })));
 	const activePath = $derived(app.editorArea.activeDocument?.resource);
+	const thumbnails = $derived(app.settings.get('explorer.thumbnails') !== false);
+	const hoverPreviews = $derived(app.settings.get('explorer.hoverPreview') !== false);
+
+	// ---- previews of pictures and videos ------------------------------------------
+
+	/** The file a row shows (the first of a group, as its icon does). */
+	function fileOf(row: Row): { path: string; name: string; size?: number; modified?: number } | undefined {
+		if (row.kind === 'group') {
+			const first = row.members![0]!;
+			return { path: first.path, name: first.name, size: first.size, modified: first.modified };
+		}
+		if (row.kind !== 'file') return undefined;
+		return { path: row.path, name: row.name, size: row.entry?.size, modified: row.entry?.modified };
+	}
+
+	let hovered = $state<Hovered>();
+	let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function hoverStart(event: PointerEvent, row: Row) {
+		clearTimeout(hoverTimer);
+		hovered = undefined;
+		const file = hoverPreviews ? fileOf(row) : undefined;
+		const kind = file && thumbnailKind(file.path);
+		if (!file || !kind || event.pointerType === 'touch') return;
+		const target = event.currentTarget as HTMLElement;
+		hoverTimer = setTimeout(() => {
+			if (!target.isConnected) return;
+			hovered = { path: file.path, kind, label: app.project.relative(file.path), size: file.size, version: file.modified, rect: target.getBoundingClientRect() };
+		}, 450);
+	}
+
+	function hoverEnd() {
+		clearTimeout(hoverTimer);
+		hovered = undefined;
+	}
 
 	// Expanded folders that are not loaded yet are loaded when they show up.
 	$effect(() => {
@@ -243,6 +281,7 @@
 
 {#snippet treeRow(row: Row)}
 	{@const decoration = row.kind === 'group' ? undefined : app.fileDecorations.get(row.path, row.kind === 'folder')}
+	{@const file = thumbnails ? fileOf(row) : undefined}
 	<!-- Keyboard input is handled by the tree (arrow keys, Enter), not per row. -->
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div
@@ -261,11 +300,14 @@
 		aria-expanded={row.kind === 'file' ? undefined : !!row.expanded}
 		aria-selected={model?.selection.has(row.id) ?? false}
 		tabindex="-1"
-		title={rowTitle(row)}
+		title={hoverPreviews && fileOf(row) && thumbnailKind(fileOf(row)!.path) ? undefined : rowTitle(row)}
 		draggable="true"
+		onpointerenter={(e) => hoverStart(e, row)}
+		onpointerleave={hoverEnd}
+		onpointerdown={hoverEnd}
 		onclick={(e) => onRowClick(e, row)}
 		ondblclick={() => row.kind === 'file' && app.run('file.openPath', row.path)}
-		ondragstart={(e) => onDragStart(e, row)}
+		ondragstart={(e) => (hoverEnd(), onDragStart(e, row))}
 		ondragover={(e) => onDragOver(e, row)}
 		ondragleave={() => (dropTarget = undefined)}
 		ondrop={(e) => onDrop(e, row)}
@@ -275,7 +317,11 @@
 			{#if row.kind !== 'file' && !(row.kind === 'folder' && row.empty)}<ChevronRight size={14} aria-hidden="true" />{/if}
 		</span>
 		<span class={['icon', row.kind]}>
-			<FileIcon name={row.kind === 'group' ? row.members![0]!.name : row.name} folder={row.kind === 'folder' && !row.entry?.archive} expanded={row.expanded} size={16} />
+			{#if file && thumbnailKind(file.path)}
+				<RowThumbnail path={file.path} name={file.name} version={file.modified} />
+			{:else}
+				<FileIcon name={row.kind === 'group' ? row.members![0]!.name : row.name} folder={row.kind === 'folder' && !row.entry?.archive} expanded={row.expanded} size={16} />
+			{/if}
 		</span>
 		<span class="name" style:color={decoration?.color} class:strike={decoration?.strikethrough}>
 			{#if row.segments}
@@ -345,7 +391,7 @@
 					class:drop-root={dropTarget === model.root}
 					bind:this={scroller}
 					bind:clientHeight={viewportHeight}
-					onscroll={(e) => (scrollTop = e.currentTarget.scrollTop)}
+					onscroll={(e) => ((scrollTop = e.currentTarget.scrollTop), hoverEnd())}
 					role="tree"
 					aria-label="Files of {app.project.name}"
 					aria-multiselectable="true"
@@ -392,6 +438,8 @@
 		</ContextMenu.Root>
 	{/if}
 </div>
+
+{#if hovered}<HoverPreview {hovered} />{/if}
 
 <style>
 	.explorer {

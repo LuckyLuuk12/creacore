@@ -61,3 +61,8 @@ export function languageOf(path: string | undefined): { id: string; label: strin
 	const ext = extname(path);
 	return LANGUAGES.find((l) => l.names?.includes(name)) ?? LANGUAGES.find((l) => l.extensions.includes(ext));
 }
+
+/** Extensions of every language the code editor colours. */
+export function codeExtensions(): string[] {
+	return LANGUAGES.flatMap((l) => l.extensions);
+}

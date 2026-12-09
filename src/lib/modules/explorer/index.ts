@@ -19,6 +19,8 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'explorer.fileGrouping': Grouping;
 		'explorer.indent': number;
 		'explorer.indentGuides': 'always' | 'none';
+		'explorer.thumbnails': boolean;
+		'explorer.hoverPreview': boolean;
 		'explorer.sortOrder': SortOrder;
 		'explorer.sortBy': SortBy;
 		'explorer.showHidden': boolean;
@@ -137,6 +139,22 @@ export const explorerModule: ModuleDefinition = {
 						{ value: 'extension', label: 'Same name, different extension (index.css, index.js)' },
 						{ value: 'prefix', label: 'Same name before the first dot (App.svelte, App.test.ts)' }
 					]
+				},
+				{
+					key: 'explorer.thumbnails',
+					title: 'Picture and Video Thumbnails',
+					description: 'Show a small preview instead of the icon of pictures and videos. Videos need FFmpeg for formats the app cannot play.',
+					category: 'Explorer',
+					type: 'boolean',
+					default: true
+				},
+				{
+					key: 'explorer.hoverPreview',
+					title: 'Preview on Hover',
+					description: 'Show a larger preview of a picture or video (playing, without sound) when the pointer rests on it.',
+					category: 'Explorer',
+					type: 'boolean',
+					default: true
 				},
 				{ key: 'explorer.indent', title: 'Indentation', description: 'Indentation per level, in pixels.', category: 'Explorer', type: 'number', default: 12, min: 4, max: 40, step: 1 },
 				{

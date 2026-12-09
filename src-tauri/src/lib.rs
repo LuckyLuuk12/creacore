@@ -17,12 +17,14 @@ pub mod git;
 pub mod convert;
 pub mod media;
 pub mod preview;
+pub mod file_types;
+pub mod thumbnails;
 pub mod video;
 pub mod accounts;
 pub mod discord;
 pub mod external_files;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 /// State shared with command handlers.
 pub struct AppState {
@@ -43,13 +45,26 @@ pub fn run() {
         ])
         .build();
 
+    // The uninstaller runs `creacore.exe --unregister-file-types`.
+    if std::env::args().any(|a| a == "--unregister-file-types") {
+        let _ = file_types::unregister();
+        return;
+    }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let launch = file_types::paths_from_args(std::env::args().skip(1), &cwd);
+
     let mut builder = tauri::Builder::default();
 
     // Must be registered first: a second launch focuses the running instance
     // instead of opening another window on the same state files.
     #[cfg(desktop)]
     {
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            // Files opened from Explorer while CreaCore runs go to the running window.
+            let paths = file_types::paths_from_args(args.into_iter().skip(1), std::path::Path::new(&cwd));
+            if !paths.is_empty() {
+                let _ = app.emit_to("main", commands::file_types::OPEN_PATHS_EVENT, paths);
+            }
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
                 let _ = window.show();
@@ -77,6 +92,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(media::MediaServer::default())
         .manage(preview::PreviewServer::default())
+        .manage(commands::file_types::LaunchPaths(std::sync::Mutex::new(launch)))
         // Live previews of HTML files (see preview.rs).
         .register_asynchronous_uri_scheme_protocol("preview", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
@@ -177,6 +193,11 @@ pub fn run() {
             commands::video::video_export_cancel,
             commands::preview::html_preview_set,
             commands::preview::html_preview_close,
+            commands::file_types::launch_paths,
+            commands::thumbnails::thumbnail,
+            commands::file_types::file_types_register,
+            commands::file_types::file_types_unregister,
+            commands::file_types::file_types_open_settings,
             commands::discord::discord_update,
             commands::discord::discord_disconnect,
             commands::discord::discord_built_in_id,

@@ -35,3 +35,5 @@ old one.
 | [0028](0028-dropped-and-pasted-files.md) | Files dropped or pasted from the file manager open, copy into folders or compare images | Accepted |
 | [0029](0029-video-editor.md) | Video editor with a live preview, exported through FFmpeg | Accepted |
 | [0030](0030-markdown-and-html-preview.md) | Markdown notes like Obsidian, with Meta Bind, and live HTML previews | Accepted |
+| [0031](0031-windows-file-types.md) | Opening files from Explorer, and registering for file types on Windows | Accepted |
+| [0032](0032-explorer-thumbnails.md) | Thumbnails and hover previews in the explorer | Accepted |

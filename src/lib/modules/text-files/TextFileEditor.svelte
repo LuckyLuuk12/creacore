@@ -122,6 +122,15 @@
 	let restoreTried = false;
 	/** Whether the editor has shown the loaded file (changes after that are undoable). */
 	let seenLoaded = false;
+	/**
+	 * Line break of the file. CodeMirror holds lines with LF only, so the
+	 * text goes back to the model with the file's own breaks; otherwise a
+	 * Windows (CRLF) file would count as changed on opening and be saved
+	 * with other line breaks.
+	 */
+	let eol = '\n';
+	const lineBreakOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
+	const withEol = (state: EditorState) => state.doc.sliceString(0, state.doc.length, eol);
 
 	const HISTORY_KIND = 'text';
 	const MAX_HISTORY_BYTES = 16 * 1024 * 1024;
@@ -163,7 +172,7 @@
 				EditorView.updateListener.of((update) => {
 					latest = update.state;
 					if (update.docChanged) {
-						const text = update.state.doc.toString();
+						const text = withEol(update.state);
 						if (text !== model.text) {
 							model.text = text;
 							editor.document.dirty = true;
@@ -207,6 +216,7 @@
 	}
 
 	onMount(() => {
+		eol = lineBreakOf(model.text);
 		const state = EditorState.create({ doc: model.text, extensions: extensions(model.text) });
 		latest = state;
 		view = new EditorView({ state, parent: host! });
@@ -263,14 +273,17 @@
 
 	// Text changed elsewhere (another view of the document, a reload): replace only what differs.
 	$effect(() => {
-		const text = model.text;
+		let text = model.text;
 		const loaded = model.loaded;
 		const locked = !loaded || model.readOnly;
 		if (!view) return;
 		const loadedText = seenLoaded;
 		if (loaded) seenLoaded = true;
 		view.dispatch({ effects: compartments.readOnly.reconfigure(EditorState.readOnly.of(locked)) });
+		if (!loadedText) eol = lineBreakOf(text);
 		const current = view.state.doc.toString();
+		// Compared as CodeMirror holds it: only real changes are applied.
+		text = text.replace(/\r\n?/g, '\n');
 		if (current === text) return;
 		let start = 0;
 		while (start < current.length && start < text.length && current[start] === text[start]) start++;

@@ -15,6 +15,7 @@ import { scratchModule } from '#lib/modules/scratch/index.ts';
 import { graphicsModule } from '#lib/modules/graphics/index.ts';
 import { videoModule } from '#lib/modules/video/index.ts';
 import { markdownModule } from '#lib/modules/markdown/index.ts';
+import { fileTypesModule } from '#lib/modules/file-types/index.ts';
 import { documentsModule } from '#lib/modules/documents/index.ts';
 import { discordModule } from '#lib/modules/discord/index.ts';
 import { externalFilesModule } from '#lib/modules/external-files/index.ts';
@@ -42,6 +43,7 @@ export const builtinModules: ModuleDefinition[] = [
 	graphicsModule,
 	videoModule,
 	markdownModule,
+	fileTypesModule,
 	documentsModule,
 	discordModule,
 	externalFilesModule

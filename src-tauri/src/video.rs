@@ -79,7 +79,7 @@ pub fn probe(ffmpeg: &Path, path: &Path) -> AppResult<MediaInfo> {
     Ok(info)
 }
 
-fn hide_window(command: &mut Command) {
+pub(crate) fn hide_window(command: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
