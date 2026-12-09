@@ -152,13 +152,25 @@ jobs:
           releaseId: ${{ needs.prepare.outputs.release_id }}
           tauriScript: bun run tauri
           args: ${{ matrix.args }}
-          includeUpdaterJson: true
+          # Written once by the publish job: builds replacing it in turn raced.
+          includeUpdaterJson: false
 
   publish:
     name: Publish release
     needs: [prepare, build]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Updater manifest (latest.json)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: bun scripts/release.ts updater-json
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/${{ needs.prepare.outputs.release_id }}" -F draft=false -f make_latest=true

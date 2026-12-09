@@ -9,12 +9,18 @@
  *                                          on the updater for this build
  *   bun scripts/release.ts set <version>   raise the base version by hand
  *                                          (same as apply, without the updater)
+ *   bun scripts/release.ts updater-json    write latest.json for the draft release
+ *                                          RELEASE_ID (tag TAG, version VERSION)
+ *                                          from its .sig assets and upload it
  *
  * See docs/decisions/0026-release-workflow.md.
  */
-import { execSync } from 'node:child_process';
-import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync, execSync } from 'node:child_process';
+import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { updaterManifest } from './release/updater.ts';
 import { formatVersion, msiProblem, nextVersion, parseVersion } from './release/version.ts';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -75,8 +81,35 @@ function apply(text: string | undefined, withUpdater: boolean) {
 	console.log(`release: version ${value}`);
 }
 
+/** Runs the GitHub CLI (authenticated by GH_TOKEN) and returns its output. */
+function gh(args: string[]): string {
+	return execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+}
+
+function updaterJson() {
+	const env = (name: string) => process.env[name]?.trim() || fail(`${name} is not set`);
+	const [repository, releaseId, tag, version] = [env('GITHUB_REPOSITORY'), env('RELEASE_ID'), env('TAG'), env('VERSION')];
+	const assets = JSON.parse(gh(['api', `repos/${repository}/releases/${releaseId}/assets?per_page=100`, '--jq', '[.[] | {id, name}]'])) as { id: number; name: string }[];
+	const signatures: Record<string, string> = {};
+	for (const asset of assets.filter((a) => a.name.endsWith('.sig'))) {
+		signatures[asset.name] = gh(['api', '-H', 'Accept: application/octet-stream', `repos/${repository}/releases/assets/${asset.id}`]);
+	}
+	if (!Object.keys(signatures).length) {
+		console.log('release: no signed bundles, so no latest.json (updater off)');
+		return;
+	}
+	// Download links of the published release; a draft's own links stop working once it is published.
+	const manifest = updaterManifest(version, `https://github.com/${repository}/releases/download/${tag}`, signatures);
+	const file = join(mkdtempSync(join(tmpdir(), 'creacore-')), 'latest.json');
+	writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+	for (const old of assets.filter((a) => a.name === 'latest.json')) gh(['api', '-X', 'DELETE', `repos/${repository}/releases/assets/${old.id}`]);
+	gh(['api', '-X', 'POST', '-H', 'Content-Type: application/json', '--input', file, `https://uploads.github.com/repos/${repository}/releases/${releaseId}/assets?name=latest.json`]);
+	console.log(`release: latest.json for ${Object.keys(manifest.platforms).join(', ')}`);
+}
+
 const [command, argument] = process.argv.slice(2);
 if (command === 'next') next();
 else if (command === 'apply') apply(argument, true);
 else if (command === 'set') apply(argument, false);
-else fail('usage: bun scripts/release.ts next | apply <version> | set <version>');
+else if (command === 'updater-json') updaterJson();
+else fail('usage: bun scripts/release.ts next | apply <version> | set <version> | updater-json');

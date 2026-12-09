@@ -24,9 +24,12 @@ with major and minor at most 255 and patch at most 65535.
 - In-app updates: with the repository variable `TAURI_UPDATER_PUBKEY` and
   the secret `TAURI_SIGNING_PRIVATE_KEY` (and `..._PASSWORD`), `apply`
   turns on `createUpdaterArtifacts` and points the updater at
-  `releases/latest/download/latest.json` of the repository, and
-  `tauri-action` uploads `latest.json`. Without them releases build
-  without the updater (ADR 0008).
+  `releases/latest/download/latest.json` of the repository. The builds
+  upload their signed bundles; the publish job then writes `latest.json`
+  once from their `.sig` files (`bun scripts/release.ts updater-json`).
+  Letting every build update it raced: two builds replacing the same
+  release asset failed with "Not Found" or dropped a platform. Without
+  the keys releases build without the updater (ADR 0008).
 - `CREACORE_DISCORD_CLIENT_ID` (repository variable) is built in for
   Rich Presence (ADR 0025).
 - Tool versions live in package.json only: `packageManager` and `volta`
