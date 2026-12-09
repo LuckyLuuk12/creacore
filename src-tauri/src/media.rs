@@ -70,6 +70,20 @@ pub fn mime_of(path: &Path) -> &'static str {
         "webp" => "image/webp",
         "bmp" => "image/bmp",
         "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "avif" => "image/avif",
+        "pdf" => "application/pdf",
+        "html" | "htm" => "text/html; charset=utf-8",
+        "css" => "text/css; charset=utf-8",
+        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "json" | "map" => "application/json",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        "xml" => "application/xml",
+        "wasm" => "application/wasm",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
         _ => "application/octet-stream",
     }
 }
@@ -92,7 +106,7 @@ pub fn parse_range(header: &str, total: u64) -> Option<(u64, u64)> {
     (start <= end && start < total).then_some((start, end))
 }
 
-fn serve(path: &Path, range: Option<&str>) -> std::io::Result<Response<Vec<u8>>> {
+pub(crate) fn serve(path: &Path, range: Option<&str>) -> std::io::Result<Response<Vec<u8>>> {
     let mut file = std::fs::File::open(path)?;
     let total = file.metadata()?.len();
     // Without a range the first chunk is sent as a partial response: players ask for the rest.

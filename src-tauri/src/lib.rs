@@ -16,6 +16,7 @@ pub mod project;
 pub mod git;
 pub mod convert;
 pub mod media;
+pub mod preview;
 pub mod video;
 pub mod accounts;
 pub mod discord;
@@ -75,6 +76,12 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_process::init())
         .manage(media::MediaServer::default())
+        .manage(preview::PreviewServer::default())
+        // Live previews of HTML files (see preview.rs).
+        .register_asynchronous_uri_scheme_protocol("preview", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            std::thread::spawn(move || responder.respond(app.state::<preview::PreviewServer>().respond(&request)));
+        })
         // Video and audio for the video editor, streamed with byte ranges (see media.rs).
         .register_asynchronous_uri_scheme_protocol("media", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
@@ -168,6 +175,8 @@ pub fn run() {
             commands::video::video_probe,
             commands::video::video_export,
             commands::video::video_export_cancel,
+            commands::preview::html_preview_set,
+            commands::preview::html_preview_close,
             commands::discord::discord_update,
             commands::discord::discord_disconnect,
             commands::discord::discord_built_in_id,

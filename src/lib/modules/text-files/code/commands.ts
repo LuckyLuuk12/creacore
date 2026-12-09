@@ -111,10 +111,10 @@ async function waitForView(app: Application, path: string) {
 }
 
 /** Commands for the code editor: go to line, go to symbol, go to definition, word wrap. */
-export function registerEditorCommands(ctx: ModuleContext, typeId: string): Disposable {
+export function registerEditorCommands(ctx: ModuleContext, typeIds: string[]): Disposable {
 	const { app } = ctx;
 	const store = new DisposableStore();
-	const when = `activeEditorType == '${typeId}'`;
+	const when = `(${typeIds.map((id) => `activeEditorType == '${id}'`).join(' || ')})`;
 	store.add(app.settings.register(editorSettings));
 
 	const commands = [

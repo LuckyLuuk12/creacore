@@ -7,6 +7,7 @@ pub mod accounts;
 pub mod app;
 pub mod images;
 pub mod convert;
+pub mod preview;
 pub mod video;
 pub mod discord;
 pub mod external_files;

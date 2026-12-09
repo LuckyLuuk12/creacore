@@ -34,3 +34,4 @@ old one.
 | [0026](0026-release-workflow.md) | Releases from main or master with versions computed from tags | Accepted |
 | [0028](0028-dropped-and-pasted-files.md) | Files dropped or pasted from the file manager open, copy into folders or compare images | Accepted |
 | [0029](0029-video-editor.md) | Video editor with a live preview, exported through FFmpeg | Accepted |
+| [0030](0030-markdown-and-html-preview.md) | Markdown notes like Obsidian, with Meta Bind, and live HTML previews | Accepted |

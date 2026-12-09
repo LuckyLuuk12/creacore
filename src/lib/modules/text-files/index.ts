@@ -22,6 +22,12 @@ import { TextFileModel } from './model.svelte';
 import { registerEditorCommands } from './code/commands';
 
 export const TEXT_FILE_TYPE = 'text.file';
+/**
+ * Editors that embed this module's code editor (the Markdown and HTML
+ * editors' Source view): the code commands (go to line, find, ...) work in
+ * them too.
+ */
+export const CODE_EDITOR_TYPES = [TEXT_FILE_TYPE, 'markdown.editor', 'markdown.html'];
 
 const FILTERS = [
 	{ name: 'Text', extensions: ['txt', 'md', 'json', 'yaml', 'yml', 'toml', 'csv', 'log', 'ts', 'js', 'css', 'html', 'rs', 'py'] },
@@ -50,28 +56,7 @@ export const textFilesModule: ModuleDefinition = {
 				supportsDuplicate: true,
 				component: () => import('./TextFileEditor.svelte'),
 				files: { extensions: ['*'], priority: 'fallback', open: (path) => textDocument(app, path) },
-				session: {
-					save: (document) => ({
-						path: document.resource,
-						title: document.title,
-						dirty: document.dirty,
-						// Unsaved text is kept so nothing is lost; clean files are re-read.
-						text: document.dirty || !document.resource ? (document.model as TextFileModel).text : undefined
-					}),
-					restore: (state) => {
-						const s = state as { path?: unknown; title?: unknown; dirty?: unknown; text?: unknown };
-						const path = typeof s?.path === 'string' ? s.path : undefined;
-						if (!path && typeof s?.text !== 'string') return undefined;
-						const model = new TextFileModel(typeof s.text === 'string' ? s.text : '', typeof s.text === 'string');
-						if (path && typeof s.text !== 'string') {
-							readTextFileAt(path)
-								.then((text) => (model.text = text))
-								.catch((error) => app.reportError(error, `Could not read "${path}"`))
-								.finally(() => (model.loaded = true));
-						}
-						return fileDocument(app, path, model, typeof s.title === 'string' ? s.title : undefined, s.dirty === true);
-					}
-				}
+				session: textSession(app, TEXT_FILE_TYPE)
 			})
 		);
 
@@ -108,7 +93,7 @@ export const textFilesModule: ModuleDefinition = {
 			}
 		];
 		for (const c of commands) subs.add(app.commands.register({ ...c, category: 'File', owner: ctx.id }));
-		subs.add(registerEditorCommands(ctx, TEXT_FILE_TYPE));
+		subs.add(registerEditorCommands(ctx, CODE_EDITOR_TYPES));
 		subs.add(
 			app.menus.registerItems([
 				{ menu: 'file', command: 'file.newTextFile', group: '1_new', order: 0 },
@@ -126,14 +111,44 @@ function documentFor(app: Application, viewId: unknown): EditorDocument | undefi
 	return typeof viewId === 'string' ? app.editorArea.documentOfView(viewId) : app.editorArea.activeDocument;
 }
 
-function fileDocument(app: Application, path: string | undefined, model: TextFileModel, title?: string, dirty = false): DocumentInit {
-	// A renamed document keeps its original key, so look it up by its current path.
-	const existing = path ? app.documents.all().find((d) => d.resource && samePath(d.resource, path)) : undefined;
+/**
+ * Session state of a text document: unsaved text is kept so nothing is
+ * lost; clean files are re-read. Shared with editors that embed the code
+ * editor.
+ */
+export function textSession(app: Application, typeId: string) {
 	return {
-		typeId: TEXT_FILE_TYPE,
+		save: (document: EditorDocument) => ({
+			path: document.resource,
+			title: document.title,
+			dirty: document.dirty,
+			text: document.dirty || !document.resource ? (document.model as TextFileModel).text : undefined
+		}),
+		restore: (state: unknown) => {
+			const s = state as { path?: unknown; title?: unknown; dirty?: unknown; text?: unknown };
+			const path = typeof s?.path === 'string' ? s.path : undefined;
+			if (!path && typeof s?.text !== 'string') return undefined;
+			const model = new TextFileModel(typeof s.text === 'string' ? s.text : '', typeof s.text === 'string');
+			if (path && typeof s.text !== 'string') {
+				readTextFileAt(path)
+					.then((text) => (model.text = text))
+					.catch((error) => app.reportError(error, `Could not read "${path}"`))
+					.finally(() => (model.loaded = true));
+			}
+			return fileDocument(app, path, model, typeof s.title === 'string' ? s.title : undefined, s.dirty === true, typeId);
+		}
+	};
+}
+
+export function fileDocument(app: Application, path: string | undefined, model: TextFileModel, title?: string, dirty = false, typeId = TEXT_FILE_TYPE): DocumentInit {
+	// A renamed document keeps its original key, so look it up by its current path.
+	const existing = path ? app.documents.all().find((d) => d.typeId === typeId && d.resource && samePath(d.resource, path)) : undefined;
+	const prefix = typeId === TEXT_FILE_TYPE ? 'file' : typeId;
+	return {
+		typeId,
 		title: title ?? (path ? basename(path) : 'Untitled'),
 		resource: path,
-		singletonKey: existing?.singletonKey ?? (path ? `file:${path}` : undefined),
+		singletonKey: existing?.singletonKey ?? (path ? `${prefix}:${path}` : undefined),
 		model,
 		dirty,
 		save: async (document) => {
@@ -170,7 +185,7 @@ async function openFile(app: Application): Promise<void> {
 }
 
 /** Reads a file into a text document; tells the user when it is not text. */
-async function textDocument(app: Application, path: string): Promise<DocumentInit | undefined> {
+export async function textDocument(app: Application, path: string, typeId = TEXT_FILE_TYPE): Promise<DocumentInit | undefined> {
 	let text: string;
 	try {
 		text = await readTextFileAt(path);
@@ -178,7 +193,7 @@ async function textDocument(app: Application, path: string): Promise<DocumentIni
 		app.notifications.warn(`Cannot open "${basename(path)}" as text`, `${nativeErrorMessage(error)}. It may be a binary file; "Open With…" lists other editors.`);
 		return undefined;
 	}
-	return fileDocument(app, path, new TextFileModel(text, true, isInsideArchive(app, path)));
+	return fileDocument(app, path, new TextFileModel(text, true, isInsideArchive(app, path)), undefined, false, typeId);
 }
 
 /** Saves a document's text under a new path. Returns false when cancelled. */
@@ -196,7 +211,7 @@ async function saveAs(app: Application, document: EditorDocument | undefined): P
 	const path = await pickSavePath({ title: 'Save As', defaultPath: document.resource ?? `${document.title}.txt`, filters: FILTERS });
 	if (!path) return false;
 	await writeTextFileAt(path, text);
-	if (document.typeId === TEXT_FILE_TYPE) {
+	if (CODE_EDITOR_TYPES.includes(document.typeId)) {
 		document.resource = path;
 		document.title = basename(path);
 		document.dirty = false;
