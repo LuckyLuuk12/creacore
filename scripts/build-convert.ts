@@ -9,12 +9,16 @@
  *   bun scripts/build-convert.ts --force    build again
  *   bun scripts/build-convert.ts --optional warn instead of failing (dev server)
  *
- * The checkout lives in .cache/p2r3-convert. The first build downloads
- * about 600 npm packages and the prebuilt tools (ffmpeg, pandoc and others).
+ * The checkout lives in ~/.cache/creacore/p2r3-convert (or
+ * $CREACORE_CONVERT_CACHE), outside this project: inside it, p2r3/convert's
+ * Vite build would also read CreaCore's tsconfig.json, which needs
+ * `svelte-kit sync` first. The first build downloads about 600 npm
+ * packages and the prebuilt tools (ffmpeg, pandoc and others).
  */
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 /** The p2r3/convert commit to build. Raise it to update. */
@@ -22,7 +26,7 @@ export const COMMIT = 'a88d379a82cca0d967f556c3b58d1dd2cf7e37bc';
 const REPO = 'https://github.com/p2r3/convert';
 
 const root = resolve(import.meta.dir, '..');
-const work = join(root, '.cache', 'p2r3-convert');
+const work = process.env.CREACORE_CONVERT_CACHE ?? join(homedir(), '.cache', 'creacore', 'p2r3-convert');
 const out = join(root, 'src-tauri', 'resources', 'convert');
 const bridge = join(root, 'src', 'lib', 'modules', 'converter', 'p2r3', 'bridge.js');
 const stampFile = join(out, '.creacore-build');

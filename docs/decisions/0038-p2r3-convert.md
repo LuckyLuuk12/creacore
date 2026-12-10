@@ -10,7 +10,9 @@ GPL license is no concern.
 
 **Decision.**
 - `scripts/build-convert.ts` checks out p2r3/convert at a pinned commit in
-  `.cache/p2r3-convert`, builds it with its own tooling (its prebuilt tools,
+  `~/.cache/creacore/p2r3-convert` (outside the project, or its Vite build
+  also reads CreaCore's `tsconfig.json`, which needs `svelte-kit sync`
+  first), builds it with its own tooling (its prebuilt tools,
   without the optional clang, as its desktop build does), generates its
   format cache with puppeteer and a local Chrome or Edge, and copies the
   result to `src-tauri/resources/convert` (git ignored). It adds one file,

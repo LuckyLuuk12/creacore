@@ -10,7 +10,6 @@ build/
 !.env.example
 /src-tauri/resources/vscode-node-host.cjs
 
-# p2r3/convert checkout and build (scripts/build-convert.ts)
-/.cache/
+# p2r3/convert build (scripts/build-convert.ts)
 /src-tauri/resources/convert/*
 !/src-tauri/resources/convert/.gitkeep
