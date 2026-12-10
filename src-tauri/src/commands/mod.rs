@@ -9,6 +9,7 @@ pub mod images;
 pub mod convert;
 pub mod extensions;
 pub mod file_types;
+pub mod node;
 pub mod preview;
 pub mod thumbnails;
 pub mod video;

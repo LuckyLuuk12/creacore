@@ -11,6 +11,7 @@
 	import type { ExtensionDetailsModel } from './index';
 	import ExtensionIcon from './ExtensionIcon.svelte';
 	import { compatibility, SUPPORTED_CONTRIBUTIONS } from './manifest';
+	import { nodeAvailable } from './host/node.svelte';
 	import * as registry from './registry';
 	import type { ExtensionManifest, RegistryDetails } from './registry';
 	import { extensionHost } from './state.svelte';
@@ -60,7 +61,7 @@
 	});
 
 	const manifest = $derived(installed?.manifest ?? remoteManifest);
-	const compat = $derived(manifest ? compatibility(manifest) : undefined);
+	const compat = $derived(manifest ? compatibility(manifest, nodeAvailable()) : undefined);
 	const status = $derived(installed && service ? service.statusOf(installed.id) : undefined);
 	const enabled = $derived(installed && service ? service.isEnabled(installed.id) : false);
 	const updatable = $derived(!!(installed && info && info.version !== installed.manifest.version));

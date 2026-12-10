@@ -22,6 +22,7 @@
 	import { languageOf } from './code/languages';
 	import { codeTheme } from './code/theme';
 	import { registerCodeView } from './code/views';
+	import { languageFeatures } from './code/intelligence.svelte';
 	import type { TextFileModel } from './model.svelte';
 
 	/** Code and text editor (CodeMirror 6): highlighting, folding, search, multiple cursors. */
@@ -183,6 +184,7 @@
 					}
 					if (update.docChanged || update.selectionSet) updateCursor(update.state);
 				}),
+				languageFeatures(() => editor.document.resource),
 				EditorView.contentAttributes.of({ 'aria-label': editor.document.title })
 		];
 	}

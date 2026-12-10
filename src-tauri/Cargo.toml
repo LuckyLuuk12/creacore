@@ -41,6 +41,8 @@ base64 = "0.22"
 ureq = { version = "3", features = ["json"] }
 discord-rich-presence = "1.1"
 zip = { version = "4.2.0", default-features = false, features = ["deflate"] }
+# Checks the Node.js download for VS Code extensions against nodejs.org's checksums.
+sha2 = "0.11"
 # File lists on the system clipboard (copy and paste files with the file manager).
 arboard = { version = "3.6", default-features = false }
 

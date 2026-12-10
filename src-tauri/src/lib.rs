@@ -20,6 +20,7 @@ pub mod preview;
 pub mod file_types;
 pub mod thumbnails;
 pub mod extensions;
+pub mod node;
 pub mod video;
 pub mod accounts;
 pub mod discord;
@@ -114,6 +115,7 @@ pub fn run() {
             app.manage(external_files::DropBridge::default());
             app.manage(std::sync::Arc::new(convert::Converter::default()));
             app.manage(video::Exports::default());
+            app.manage(node::NodeHosts::default());
 
             // The updater needs a signing public key and an endpoint in
             // `plugins.updater` (see docs/decisions/0008). Builds without
@@ -132,6 +134,7 @@ pub fn run() {
             if let tauri::WindowEvent::Destroyed = event {
                 window.state::<project::ProjectWatcher>().stop(window.label());
                 window.state::<external_files::DropBridge>().forget(window.label());
+                window.state::<node::NodeHosts>().stop_window(window.label());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -204,6 +207,12 @@ pub fn run() {
             commands::extensions::extensions_list,
             commands::extensions::extensions_uninstall,
             commands::extensions::extensions_read,
+            commands::node::node_find,
+            commands::node::node_check,
+            commands::node::node_install_lts,
+            commands::node::node_host_start,
+            commands::node::node_host_send,
+            commands::node::node_host_stop,
             commands::file_types::file_types_register,
             commands::file_types::file_types_unregister,
             commands::file_types::file_types_open_settings,
@@ -225,6 +234,9 @@ pub fn run() {
                 }
                 if let Some(presence) = handle.try_state::<discord::DiscordPresence>() {
                     presence.disconnect();
+                }
+                if let Some(hosts) = handle.try_state::<node::NodeHosts>() {
+                    hosts.stop_all();
                 }
             }
         }),

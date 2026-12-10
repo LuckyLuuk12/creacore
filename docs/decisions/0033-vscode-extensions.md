@@ -30,34 +30,85 @@ an extension that uses something missing must not break the app.
   palette, single-chord keyboard shortcuts, and setting defaults
   (values live in the `vscode.settings` setting, by full key, as in VS
   Code's settings.json). `package.nls.json` translations are applied.
-- **Code**: only an extension's web build (`browser` entry) runs, in a
-  dedicated Web Worker (`host/worker.ts`). Its files are read ahead and
-  run as CommonJS modules with a `require` that gives each extension its
-  own `vscode` module. Implemented: commands, messages, quick picks,
-  input boxes, output channels (to the log), status bar items, the active
-  editor (text, selections, `edit` through the open CodeMirror editor as
-  one undo step), configuration, `workspace.fs`, mementos, clipboard and
-  opening web links. Everything else is a stand-in that can be called,
+- **Code** runs in one of two extension hosts that share one
+  implementation of the `vscode` API (`host/api.ts`, with the API's
+  classes and enums in `host/types.ts`):
+  - **Node.js host** (desktop app): an extension's `main` build runs in a
+    Node.js process (`host/node-host.ts`, bundled into
+    `src-tauri/resources/vscode-node-host.cjs` by `bun run
+    build:node-host` and embedded in the app). It uses Node's own
+    `require`, so bundled language clients and the language servers they
+    start work as in VS Code. Messages are JSON lines on stdin and stdout
+    (prefixed, so stray output becomes log lines); child processes get no
+    console window on Windows. One host per window, stopped with it.
+  - **Web host**: an extension's `browser` build in a Web Worker
+    (`host/worker.ts`), its files read ahead and run as CommonJS modules.
+    Used in the browser preview and for extensions without a `main`.
+  Everything posted between app and host is plain data (a Svelte state
+  proxy cannot be cloned).
+- **Node.js** (`node.rs`): CreaCore looks for installations on PATH, in
+  Program Files, nvm, nvm-windows, Volta, fnm, Scoop, Homebrew, asdf and
+  mise, and its own data folder, and runs `node --version` on each. The
+  setting `vscode.nodePath` picks one; empty means the newest one at
+  version 18 or later. When none is found, installing or starting a
+  Node.js extension asks the user to choose one, download the current
+  LTS release (from nodejs.org, checked against its SHA-256 sums,
+  unpacked into `node/<version>` in the app data folder) or browse for a
+  node executable. The command "Extensions: Choose Node.js…" asks again.
+  The picker states that such extensions get full access to the user's
+  files.
+- **Mirrored editor state**: open text documents are sent to the hosts
+  and kept in sync with incremental changes (sent shortly after typing,
+  and always before a request, so answers fit the text), as are the
+  active editor and its selections, saves, closes, folder changes and
+  settings. VS Code language ids come from the file (`languages.ts`) and
+  the languages extensions contribute.
+- **Language features**: the code editor has a provider registry
+  (`text-files/code/intelligence.svelte.ts`) any module can feed; the
+  extension service registers one per host. Go to Definition (F12 and
+  Ctrl+click) asks providers first and falls back to the editor's own
+  heuristics. Added: Find All References (Shift+F12), Go to
+  Implementations (Ctrl+F12), Type Definition, Declaration, Go to Symbol
+  in Workspace (Ctrl+T), Rename Symbol (F2, also in files that are not
+  open), Format Document (Shift+Alt+F), hover tooltips, completion (with
+  snippets and extra edits such as imports), signature help, and Go to
+  Symbol from providers. Diagnostics show as underlines, in a Problems
+  list (Ctrl+Shift+M) and a status bar count. Editor decorations
+  (`createTextEditorDecorationType`) are drawn, so indentation and
+  highlight extensions work.
+- Also implemented: commands, messages, quick picks, input boxes, open
+  and save dialogs, output channels (to the log), status bar items and
+  progress, `workspace.applyEdit` and `TextEditor.edit` (one undo step in
+  an open editor), configuration (also read as properties),
+  `workspace.fs`, `findFiles`, file watchers, tab groups, mementos,
+  storage folders, clipboard, opening web links, and the `vscode.execute*`
+  provider commands. Everything else is a stand-in that can be called,
   constructed and read without error, returns a disposable, and is
   recorded; the details tab lists what an extension used that is missing.
   Activation: `*`, `onStartupFinished`, `workspaceContains:`,
-  `onLanguage:` and running one of its commands. A failing extension is
-  marked failed; the app and other extensions carry on.
-- Extensions that need Node.js (`main` only) are not run; their themes
-  still work, and their commands explain why they do nothing.
+  `onLanguage:` (also implied by the languages it contributes) and
+  running one of its commands. A failing extension is marked failed; the
+  app and other extensions carry on.
 
 **Consequences.**
-- Themes and many small web extensions work now; the supported API grows
-  by filling in stand-ins, guided by what users' extensions report.
-- The worker cannot reach Tauri IPC, so extension code cannot read app
-  state, files outside what the API offers, or account tokens. It can use
-  `fetch` like any web extension. Turning an extension off or removing it
-  restarts the worker, since code cannot be unloaded from one.
+- Themes, web extensions and language extensions built on
+  `vscode-languageclient` work: tested with that client and a language
+  server, giving definitions, references, hover, completion, symbols,
+  rename and diagnostics. The supported API grows by filling in
+  stand-ins, guided by what users' extensions report.
+- Node.js extensions run with the user's rights, like in VS Code: they
+  can read any file and start programs. The web host stays sandboxed: a
+  worker cannot reach Tauri IPC or account tokens. Neither host gets
+  tokens. Turning an extension off or removing it restarts its host,
+  since code cannot be unloaded.
 - Tauri sets its content security policy only on HTML files, so the
   worker script gets none and `new Function` works there. Not yet checked
   in a packaged build; if a webview applies the page's policy to the
   worker, loading reports that as the extension's error.
-- Not yet: grammars, snippets, views and tree views, webviews, language
-  features (completion, hover), multi-chord shortcuts, a Node.js host for
-  `main`-only extensions, updates beyond the per-extension Update button,
-  and the full selection model for editors other than the active one.
+- `cargo build` alone embeds a stub host script; `bun run dev` and
+  `bun run build` (and so `tauri dev` and `tauri build`) build the real
+  one first.
+- Not yet: grammars, snippet contributions, views and tree views,
+  webviews, code actions and quick fixes, code lenses, inlay hints,
+  semantic tokens, multi-chord shortcuts, binary `workspace.fs` writes,
+  and editors other than the active one.

@@ -8,7 +8,7 @@ import Diamond from '@lucide/svelte/icons/diamond';
 import Package from '@lucide/svelte/icons/package';
 import type { Component } from 'svelte';
 import type { Application } from '#lib/app/application.svelte.ts';
-import { statPath } from '#lib/app/native-project.ts';
+import { readText, statPath, writeText } from '#lib/app/native-project.ts';
 import type { ModuleContext } from '#lib/app/module.ts';
 import type { AnySettingDefinition } from '#lib/core/settings/settings-service.ts';
 import { dirname, join, samePath } from '#lib/core/paths/paths.ts';
@@ -16,6 +16,8 @@ import type { Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { DisposableStore } from '#lib/core/lifecycle/disposable.ts';
 import { documentSymbols, importPathAt, revealLine, reveal, wordAt, type SymbolKind } from './navigation';
 import { activeCodeView, codeView } from './views';
+import { askAll, diagnostics, offsetOf, positionOf, providersFor, rangeOffsets, type CodeEdit, type CodeLocation, type CodeSymbol } from './intelligence.svelte';
+import type { EditorView } from '@codemirror/view';
 
 declare module '#lib/core/settings/settings-service.ts' {
 	interface SettingValues {
@@ -110,6 +112,143 @@ async function waitForView(app: Application, path: string) {
 	return undefined;
 }
 
+/** Opens a file at a place (zero-based line and character). */
+export async function openLocation(app: Application, location: CodeLocation): Promise<void> {
+	let view = activeCodeView(app);
+	const current = app.editorArea.activeDocument?.resource;
+	if (!view || !current || !samePath(current, location.path)) {
+		await app.run('file.openPath', location.path);
+		view = await waitForView(app, location.path);
+	}
+	if (!view) return;
+	const { from, to } = rangeOffsets(view.state.doc, location.range);
+	reveal(view, from, to);
+}
+
+const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
+function relative(app: Application, path: string): string {
+	const root = app.project.root;
+	if (root && path.replace(/\\/g, '/').toLowerCase().startsWith(`${root.replace(/\\/g, '/').toLowerCase().replace(/\/$/, '')}/`)) return path.slice(root.replace(/[\\/]$/, '').length + 1);
+	return path;
+}
+
+/** Text of one line of a file, from its open editor or the disk. */
+async function lineTexts(app: Application, locations: CodeLocation[]): Promise<Map<CodeLocation, string>> {
+	const out = new Map<CodeLocation, string>();
+	const byFile = new Map<string, CodeLocation[]>();
+	for (const l of locations) byFile.set(l.path, [...(byFile.get(l.path) ?? []), l]);
+	await Promise.all(
+		[...byFile].slice(0, 60).map(async ([path, list]) => {
+			const open = app.documents.all().find((d) => d.resource && samePath(d.resource, path));
+			let text = (open?.model as { text?: unknown } | undefined)?.text;
+			if (typeof text !== 'string') text = await readText(path).catch(() => undefined);
+			if (typeof text !== 'string') return;
+			const lines = text.split(/\r?\n/);
+			for (const l of list) out.set(l, (lines[l.range[0]] ?? '').trim().slice(0, 160));
+		})
+	);
+	return out;
+}
+
+/** One location opens directly; several are offered in a list. */
+export async function showLocations(app: Application, locations: CodeLocation[], title: string, empty: string): Promise<void> {
+	if (!locations.length) {
+		app.notifications.info(empty);
+		return;
+	}
+	if (locations.length === 1) {
+		await openLocation(app, locations[0]!);
+		return;
+	}
+	const texts = await lineTexts(app, locations);
+	const picked = await app.quickInput.show({
+		placeholder: `${title} (${locations.length})`,
+		matchOnDescription: true,
+		keepOrder: true,
+		items: firstOfGroup(
+			locations.map((l, i) => ({
+				id: String(i),
+				label: texts.get(l) || `${baseName(l.path)}:${l.range[0] + 1}`,
+				description: `${relative(app, l.path)}:${l.range[0] + 1}`,
+				group: relative(app, l.path)
+			}))
+		)
+	});
+	if (picked) await openLocation(app, locations[Number(picked.id)]!);
+}
+
+/** Applies edits to open editors (one undo step each) and to files that are not open. */
+export async function applyCodeEdits(app: Application, edits: CodeEdit[], fallbackPath?: string): Promise<boolean> {
+	const byFile = new Map<string, CodeEdit[]>();
+	for (const e of edits) {
+		const path = e.path || fallbackPath;
+		if (!path) continue;
+		byFile.set(path, [...(byFile.get(path) ?? []), e]);
+	}
+	for (const [path, list] of byFile) {
+		const view = viewOfPath(app, path);
+		if (view) {
+			const changes = list.map((e) => ({ ...rangeOffsets(view.state.doc, e.range), insert: e.newText }));
+			view.dispatch({ changes, userEvent: 'input' });
+			continue;
+		}
+		// Open without an editor view (a tab in the background): the model changes, the disk on saving.
+		const open = app.documents.all().find((d) => d.resource && samePath(d.resource, path) && typeof (d.model as { text?: unknown }).text === 'string');
+		const text = open ? (open.model as { text: string }).text : await readText(path).catch(() => undefined);
+		if (typeof text !== 'string') return false;
+		const eol = text.includes('\r\n') ? '\r\n' : '\n';
+		const lines = text.split(/\r?\n/);
+		const starts: number[] = [];
+		let at = 0;
+		for (const line of lines) {
+			starts.push(at);
+			at += line.length + 1;
+		}
+		const lf = lines.join('\n');
+		const offset = (line: number, ch: number) => (line >= lines.length ? lf.length : starts[line]! + Math.min(ch, lines[line]!.length));
+		const sorted = list.map((e) => ({ from: offset(e.range[0], e.range[1]), to: offset(e.range[2], e.range[3]), text: e.newText })).sort((a, b) => b.from - a.from);
+		let out = lf;
+		for (const e of sorted) out = out.slice(0, e.from) + e.text.replace(/\r\n/g, '\n') + out.slice(e.to);
+		const result = eol === '\n' ? out : out.replace(/\n/g, eol);
+		if (open) {
+			(open.model as { text: string }).text = result;
+			open.dirty = true;
+			app.documents.notifyContentChanged(open);
+		} else await writeText(path, result);
+	}
+	return true;
+}
+
+function viewOfPath(app: Application, path: string): EditorView | undefined {
+	for (const viewId of app.editorArea.viewIds) {
+		const doc = app.editorArea.documentOfView(viewId);
+		if (doc?.resource && samePath(doc.resource, path)) {
+			const view = codeView(viewId);
+			if (view) return view;
+		}
+	}
+	return undefined;
+}
+
+/** The editor and file a command acts on. */
+function targetOf(app: Application, viewId?: unknown, position?: unknown) {
+	const id = typeof viewId === 'string' ? viewId : (app.editorArea.activeViewId ?? '');
+	const view = typeof viewId === 'string' ? codeView(viewId) : activeCodeView(app);
+	const path = app.editorArea.documentOfView(id)?.resource;
+	if (!view) return undefined;
+	const pos = typeof position === 'number' ? position : view.state.selection.main.head;
+	return { view, path, pos, position: positionOf(view.state.doc, pos) };
+}
+
+/** Group headers only on the first item of each group (the list shows them above that item). */
+function firstOfGroup<T extends { group?: string }>(items: T[]): T[] {
+	return items.map((item, i) => (i > 0 && items[i - 1]!.group === item.group ? { ...item, group: undefined } : item));
+}
+
+const SYMBOL_KIND_NAMES = ['file', 'module', 'namespace', 'package', 'class', 'method', 'property', 'field', 'constructor', 'enum', 'interface', 'function', 'variable', 'constant', 'string', 'number', 'boolean', 'array', 'object', 'key', 'null', 'enum member', 'struct', 'event', 'operator', 'type parameter'];
+const symbolIcon = (kind: number): Component => ([4, 22].includes(kind) ? Box : [5, 8, 11].includes(kind) ? Braces : [10, 25].includes(kind) ? Type : [6, 7, 19, 21].includes(kind) ? Diamond : [1, 2, 3].includes(kind) ? Package : Variable);
+
 /** Commands for the code editor: go to line, go to symbol, go to definition, word wrap. */
 export function registerEditorCommands(ctx: ModuleContext, typeIds: string[]): Disposable {
 	const { app } = ctx;
@@ -150,6 +289,25 @@ export function registerEditorCommands(ctx: ModuleContext, typeIds: string[]): D
 			handler: async () => {
 				const view = activeCodeView(app);
 				if (!view) return;
+				const path = app.editorArea.activeDocument?.resource;
+				const provided = path ? (await askAll(path, (p) => p.symbols?.(path))).find((list) => list.length) : undefined;
+				if (provided) {
+					const original = view.state.selection;
+					const picked = await app.quickInput.show({
+						placeholder: 'Go to a symbol…',
+						keepOrder: true,
+						matchOnDescription: true,
+						items: provided.map((s, i) => ({ id: String(i), label: `${'  '.repeat(s.depth)}${s.name}`, description: [SYMBOL_KIND_NAMES[s.kind], s.detail].filter(Boolean).join('  '), hint: String(s.selectionRange[0] + 1), icon: symbolIcon(s.kind) }))
+					});
+					if (picked) {
+						const { from, to } = rangeOffsets(view.state.doc, provided[Number(picked.id)]!.selectionRange);
+						reveal(view, from, to);
+					} else {
+						view.dispatch({ selection: original });
+						view.focus();
+					}
+					return;
+				}
 				const symbols = documentSymbols(view.state, 1000);
 				if (!symbols.length) {
 					app.notifications.info('No symbols found in this file');
@@ -181,10 +339,18 @@ export function registerEditorCommands(ctx: ModuleContext, typeIds: string[]): D
 			keybinding: 'F12',
 			when,
 			handler: async (viewId?: unknown, position?: unknown) => {
-				const view = typeof viewId === 'string' ? codeView(viewId) : activeCodeView(app);
-				if (!view) return;
-				const pos = typeof position === 'number' ? position : view.state.selection.main.head;
+				const t = targetOf(app, viewId, position);
+				if (!t) return;
+				const { view, pos } = t;
 				const document = app.editorArea.documentOfView(typeof viewId === 'string' ? viewId : (app.editorArea.activeViewId ?? ''));
+				// Language extensions know best; the heuristics below are the fallback.
+				if (t.path && providersFor(t.path).some((p) => p.definition)) {
+					const found = (await askAll(t.path, (p) => p.definition?.(t.path!, t.position, 'definition'))).flat();
+					if (found.length) {
+						await showLocations(app, found, 'Definitions', '');
+						return;
+					}
+				}
 				// An import path or relative link opens that file.
 				const spec = importPathAt(view.state, pos);
 				if (spec && document?.resource) {
@@ -217,6 +383,156 @@ export function registerEditorCommands(ctx: ModuleContext, typeIds: string[]): D
 				app.notifications.info(`No definition of "${word.text}" found`, 'Definitions are found in this file and in files it imports with a relative path.');
 			}
 		},
+		...(['implementation', 'typeDefinition', 'declaration'] as const).map((kind) => ({
+			id: `editor.goTo${kind.charAt(0).toUpperCase()}${kind.slice(1)}`,
+			title: { implementation: 'Go to Implementations', typeDefinition: 'Go to Type Definition', declaration: 'Go to Declaration' }[kind],
+			keybinding: kind === 'implementation' ? 'Mod+F12' : undefined,
+			when,
+			handler: async (viewId?: unknown, position?: unknown) => {
+				const t = targetOf(app, viewId, position);
+				if (!t?.path) return;
+				const found = (await askAll(t.path, (p) => p.definition?.(t.path!, t.position, kind))).flat();
+				const name = { implementation: 'implementations', typeDefinition: 'type definition', declaration: 'declaration' }[kind];
+				await showLocations(app, found, name.charAt(0).toUpperCase() + name.slice(1), providersFor(t.path).length ? `No ${name} found` : `No language extension provides ${name}s for this file`);
+			}
+		})),
+		{
+			id: 'editor.findReferences',
+			title: 'Find All References',
+			keybinding: 'Shift+F12',
+			when,
+			handler: async (viewId?: unknown, position?: unknown) => {
+				const t = targetOf(app, viewId, position);
+				if (!t?.path) return;
+				if (!providersFor(t.path).some((p) => p.references)) {
+					app.notifications.info('No language extension finds references in this file', 'Install a language extension for it from the Extensions panel.');
+					return;
+				}
+				const found = (await askAll(t.path, (p) => p.references?.(t.path!, t.position))).flat();
+				await showLocations(app, found, 'References', 'No references found');
+			}
+		},
+		{
+			id: 'editor.goToWorkspaceSymbol',
+			title: 'Go to Symbol in Workspace…',
+			keybinding: 'Mod+T',
+			handler: async () => {
+				let results: CodeSymbol[] = [];
+				let request = 0;
+				const path = app.editorArea.activeDocument?.resource ?? app.project.root ?? '';
+				const search = async (query: string) => {
+					const mine = ++request;
+					const found = (await askAll(path, (p) => p.workspaceSymbols?.(query))).flat();
+					if (mine === request) {
+						results = found;
+						app.quickInput.setValue(app.quickInput.value);
+					}
+				};
+				let last = '';
+				const picked = await app.quickInput.show({
+					placeholder: 'Type to find a symbol in the workspace',
+					keepOrder: true,
+					items: (value) => {
+						if (value !== last) {
+							last = value;
+							if (value.trim()) void search(value.trim());
+						}
+						return {
+							items: results.filter((s) => s.path).map((s, i) => ({ id: String(i), label: s.name, description: [s.container, relative(app, s.path!)].filter(Boolean).join('  '), icon: symbolIcon(s.kind) })),
+							query: '',
+							emptyMessage: value.trim() ? 'Searching…' : 'Type a symbol name'
+						};
+					}
+				});
+				const s = picked ? results[Number(picked.id)] : undefined;
+				if (s?.path) await openLocation(app, { path: s.path, range: s.selectionRange });
+			}
+		},
+		{
+			id: 'editor.renameSymbol',
+			title: 'Rename Symbol',
+			keybinding: 'F2',
+			when,
+			handler: async () => {
+				const t = targetOf(app);
+				if (!t?.path) return;
+				const providers = providersFor(t.path).filter((p) => p.rename);
+				if (!providers.length) {
+					app.notifications.info('No language extension can rename in this file');
+					return;
+				}
+				const prepared = (await askAll(t.path, (p) => p.prepareRename?.(t.path!, t.position)))[0];
+				if (prepared && 'error' in prepared) {
+					app.notifications.info(prepared.error);
+					return;
+				}
+				const word = wordAt(t.view.state, t.pos);
+				const current = prepared?.placeholder ?? (prepared?.range ? t.view.state.sliceDoc(rangeOffsets(t.view.state.doc, prepared.range).from, rangeOffsets(t.view.state.doc, prepared.range).to) : word?.text);
+				const name = await app.dialogs.prompt({ title: 'Rename Symbol', message: current ? `New name for "${current}"` : undefined, value: current ?? '' });
+				if (!name || name === current) return;
+				for (const p of providers) {
+					const result = await p.rename!(t.path, t.position, name).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }));
+					if (!result) continue;
+					if ('error' in result) {
+						app.notifications.error(`Rename failed: ${result.error}`);
+						return;
+					}
+					await applyCodeEdits(app, result.edits, t.path);
+					const files = new Set(result.edits.map((e) => e.path || t.path)).size;
+					if (files > 1) app.notifications.info(`Renamed in ${files} files`, 'Files that were not open were saved with the change.');
+					return;
+				}
+				app.notifications.info('Nothing to rename here');
+			}
+		},
+		{
+			id: 'editor.formatDocument',
+			title: 'Format Document',
+			keybinding: 'Shift+Alt+F',
+			when,
+			handler: async () => {
+				const t = targetOf(app);
+				if (!t?.path) return;
+				const options = { tabSize: app.settings.get('editor.tabSize'), insertSpaces: app.settings.get('editor.insertSpaces') };
+				const edits = (await askAll(t.path, (p) => p.format?.(t.path!, options)))[0];
+				if (!edits) {
+					app.notifications.info('No formatter for this file', 'Install a formatter extension from the Extensions panel.');
+					return;
+				}
+				await applyCodeEdits(app, edits, t.path);
+			}
+		},
+		{
+			id: 'editor.showProblems',
+			title: 'Show Problems',
+			keybinding: 'Mod+Shift+M',
+			handler: async () => {
+				const all = diagnostics
+					.all()
+					.flatMap(({ path, items }) => items.map((d) => ({ path, d })))
+					.sort((a, b) => a.path.localeCompare(b.path) || a.d.severity - b.d.severity || a.d.range[0] - b.d.range[0]);
+				if (!all.length) {
+					app.notifications.info('No problems found');
+					return;
+				}
+				const SEVERITY = ['Error', 'Warning', 'Info', 'Hint'];
+				const picked = await app.quickInput.show({
+					placeholder: `Problems (${all.length})`,
+					keepOrder: true,
+					matchOnDescription: true,
+					items: firstOfGroup(all.slice(0, 2000).map(({ path, d }, i) => ({
+						id: String(i),
+						label: d.message.split('\n')[0]!,
+						description: `${SEVERITY[d.severity] ?? ''}  ${relative(app, path)}:${d.range[0] + 1}${d.source ? `  ${d.source}` : ''}`,
+						group: relative(app, path)
+					})))
+				});
+				if (picked) {
+					const { path, d } = all[Number(picked.id)]!;
+					await openLocation(app, { path, range: d.range });
+				}
+			}
+		},
 		{
 			id: 'editor.toggleWordWrap',
 			title: 'Toggle Word Wrap',
@@ -225,10 +541,32 @@ export function registerEditorCommands(ctx: ModuleContext, typeIds: string[]): D
 		}
 	];
 	for (const c of commands) store.add(app.commands.register({ ...c, category: 'Editor', owner: ctx.id }));
+	// Problems that language extensions report; hidden while there are none.
+	store.add(
+		app.statusBar.register({
+			id: 'editor.problems',
+			name: 'Problems',
+			alignment: 'left',
+			priority: 40,
+			text: () => {
+				void diagnostics.version;
+				const { errors, warnings } = diagnostics.counts();
+				if (!errors && !warnings) return '';
+				return [errors && `${errors} error${errors === 1 ? '' : 's'}`, warnings && `${warnings} warning${warnings === 1 ? '' : 's'}`].filter(Boolean).join(', ');
+			},
+			tooltip: () => 'Show Problems',
+			command: 'editor.showProblems'
+		})
+	);
 	store.add(
 		app.menus.registerItems([
 			{ menu: 'editor/tab/context', command: 'editor.goToSymbol', group: '6_code', order: 1, when },
-			{ menu: 'editor/tab/context', command: 'editor.goToLine', group: '6_code', order: 2, when }
+			{ menu: 'editor/tab/context', command: 'editor.goToLine', group: '6_code', order: 2, when },
+			{ menu: 'editor/context', command: 'editor.goToDefinition', group: '1_navigation', order: 1, when },
+			{ menu: 'editor/context', command: 'editor.findReferences', group: '1_navigation', order: 2, when },
+			{ menu: 'editor/context', command: 'editor.goToImplementation', group: '1_navigation', order: 3, when },
+			{ menu: 'editor/context', command: 'editor.renameSymbol', group: '2_change', order: 1, when },
+			{ menu: 'editor/context', command: 'editor.formatDocument', group: '2_change', order: 2, when }
 		])
 	);
 	return store;

@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { compatibility, keybinding, localize, parseJsonc } from './manifest';
 import { normalize } from './registry';
 import { resolveTheme, schemeOf, themeTokens } from './themes';
+import { matchGlob } from './glob';
+import { languageIdOf } from './languages';
+import { plainSnippet } from './host/api';
+import { textChange } from './host/text-change';
+import { Range, Uri } from './host/types';
+import { toCodeMirrorSnippet } from '#lib/modules/text-files/code/intelligence.svelte.ts';
 
 describe('VS Code extensions', () => {
 	it('tells what can run', () => {
@@ -38,5 +44,45 @@ describe('VS Code extensions', () => {
 		expect(tokens['--cc-syntax-string']).toBe('#ffff00');
 		expect(schemeOf('vs')).toBe('light');
 		expect(schemeOf('hc-black')).toBe('dark');
+	});
+});
+
+describe('VS Code extension host', () => {
+	it('runs Node.js extensions only where Node.js is', () => {
+		const base = { publisher: 'p', name: 'n', version: '1.0.0' };
+		expect(compatibility({ ...base, main: './a.js', contributes: { commands: [] } }, true)).toMatchObject({ support: 'full', code: 'node' });
+		expect(compatibility({ ...base, main: './a.js', browser: './w.js' }, false)).toMatchObject({ code: 'web', support: 'full' });
+		expect(compatibility({ ...base, main: './a.js', browser: './w.js' }, true).code).toBe('node');
+	});
+
+	it('matches globs as VS Code does', () => {
+		expect(matchGlob('**/*.ts', 'C:\\p\\src\\a.ts')).toBe(true);
+		expect(matchGlob('*.{js,ts}', '/x/y/b.js')).toBe(true);
+		expect(matchGlob('src/**/*.rs', 'C:/p/src/a/b.rs', 'C:/p')).toBe(true);
+		expect(matchGlob('src/**/*.rs', 'C:/p/lib/b.rs', 'C:/p')).toBe(false);
+		expect(matchGlob('**/package.json', 'node_modules/x/package.json')).toBe(true);
+		expect(matchGlob('**/Cargo.toml', 'crates/a/Cargo.toml')).toBe(true);
+	});
+
+	it('writes file URIs as language servers expect', () => {
+		const uri = Uri.file('C:\\Projects\\a b.ts');
+		expect(uri.toString()).toBe('file:///c%3A/Projects/a%20b.ts');
+		expect(Uri.parse(uri.toString()).fsPath).toBe('C:\\Projects\\a b.ts');
+		expect(Uri.joinPath(Uri.file('/home/me/x'), '..', 'y.ts').path).toBe('/home/me/y.ts');
+		expect(new Range(2, 4, 1, 0).start.line).toBe(1);
+	});
+
+	it('sends edits as the smallest change', () => {
+		expect(textChange('hello world', 'hello brave world')).toEqual({ from: 6, to: 6, insert: 'brave ' });
+		expect(textChange('aaa', 'aa')).toEqual({ from: 2, to: 3, insert: '' });
+		expect(textChange('same', 'same')).toBeUndefined();
+	});
+
+	it('maps language ids and snippets', () => {
+		expect(languageIdOf('C:/a/App.tsx')).toBe('typescriptreact');
+		expect(languageIdOf('/a/run.sh')).toBe('shellscript');
+		expect(languageIdOf('/a/x.foo', [{ id: 'foo', extensions: ['.foo'] }])).toBe('foo');
+		expect(plainSnippet('for (${1:i} = 0; $1 < ${2:n}; $0)')).toBe('for (i = 0;  < n; )');
+		expect(toCodeMirrorSnippet('fn ${1:name}(${2}) {$0}')).toBe('fn ${name}(${}) {${}}');
 	});
 });

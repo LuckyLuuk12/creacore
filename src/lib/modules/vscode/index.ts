@@ -10,6 +10,8 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'vscode.settings': Record<string, unknown>;
 		/** Installed extensions the user turned off, by id. */
 		'vscode.disabledExtensions': string[];
+		/** The node executable for Node.js extensions; empty: the newest found. */
+		'vscode.nodePath': string;
 	}
 }
 
@@ -32,7 +34,7 @@ export interface ExtensionDetailsModel {
 export const vscodeModule: ModuleDefinition = {
 	id: 'vscode-extensions',
 	name: 'VS Code Extensions',
-	description: 'Install VS Code extensions from Open VSX: themes, commands and the web versions of extensions run in CreaCore. Experimental.',
+	description: 'Install VS Code extensions from Open VSX: themes, commands, and language extensions for go to definition, references, hover and completion (with Node.js in the desktop app). Experimental.',
 	category: 'Tools',
 	enabledByDefault: false,
 	activation: 'startup',
@@ -41,7 +43,8 @@ export const vscodeModule: ModuleDefinition = {
 		subs.add(
 			app.settings.register([
 				{ key: 'vscode.settings', title: 'Extension Settings', description: 'Values for the settings VS Code extensions declare, by their full key, as in VS Code\'s settings.json.', category, type: 'json', default: {} },
-				{ key: 'vscode.disabledExtensions', title: 'Turned Off Extensions', description: 'Installed extensions that are off, by id.', category, type: 'json', default: [] }
+				{ key: 'vscode.disabledExtensions', title: 'Turned Off Extensions', description: 'Installed extensions that are off, by id.', category, type: 'json', default: [] },
+				{ key: 'vscode.nodePath', title: 'Node.js for Extensions', description: 'The node executable that runs extensions which need Node.js (most language extensions). Empty: the newest Node.js found on this computer. Such extensions get full access to your files.', category, type: 'string', default: '' }
 			])
 		);
 		subs.add(
@@ -95,7 +98,8 @@ export const vscodeModule: ModuleDefinition = {
 					app.notifications.success(`Installed ${installed.manifest.displayName ?? installed.manifest.name}`);
 				}
 			},
-			{ id: 'vscode.restartExtensionHost', title: 'Reload Extensions', handler: () => extensionHost.current?.restart() }
+			{ id: 'vscode.restartExtensionHost', title: 'Reload Extensions', handler: () => extensionHost.current?.restart() },
+			{ id: 'vscode.chooseNode', title: 'Choose Node.js…', handler: () => extensionHost.current?.chooseNode() }
 		];
 		for (const command of commands) subs.add(app.commands.register({ ...command, category: 'Extensions', owner: id }));
 	},

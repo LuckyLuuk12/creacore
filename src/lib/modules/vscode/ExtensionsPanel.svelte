@@ -12,6 +12,7 @@
 	import { openExtensionDetails } from './index';
 	import ExtensionIcon from './ExtensionIcon.svelte';
 	import { compatibility } from './manifest';
+	import { nodeAvailable } from './host/node.svelte';
 	import * as registry from './registry';
 	import type { RegistryExtension, SortBy } from './registry';
 	import { extensionHost } from './state.svelte';
@@ -103,7 +104,7 @@
 				<div class="section">Installed</div>
 				{#each installedMatches as ext (ext.id)}
 					{@const m = ext.manifest}
-					{@const compat = compatibility(m)}
+					{@const compat = compatibility(m, nodeAvailable())}
 					{@const status = service.statusOf(ext.id)}
 					{@const enabled = service.isEnabled(ext.id)}
 					<div class="row" class:off={!enabled}>

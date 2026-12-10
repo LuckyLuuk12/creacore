@@ -13,7 +13,8 @@ export const SUPPORTED_CONTRIBUTIONS: Record<string, string> = {
 	commands: 'Commands in the command palette',
 	keybindings: 'Keyboard shortcuts',
 	configuration: 'Settings (read by the extension, edited as JSON)',
-	menus: 'Menus (only as commands in the palette)'
+	menus: 'Menus (only as commands in the palette)',
+	languages: 'Languages (file types for its language features)'
 };
 
 export type Support = 'full' | 'partial' | 'none';
@@ -27,8 +28,9 @@ export interface Compatibility {
 	summary: string;
 }
 
-export function compatibility(manifest: ExtensionManifest): Compatibility {
-	const code = manifest.browser ? 'web' : manifest.main ? 'node' : 'none';
+/** What CreaCore can use of an extension; `node`: whether Node.js extensions can run (the desktop app). */
+export function compatibility(manifest: ExtensionManifest, node = false): Compatibility {
+	const code = manifest.main && (node || !manifest.browser) ? 'node' : manifest.browser ? 'web' : 'none';
 	const supported: string[] = [];
 	const unsupported: string[] = [];
 	for (const key of Object.keys(manifest.contributes ?? {})) {
@@ -36,14 +38,19 @@ export function compatibility(manifest: ExtensionManifest): Compatibility {
 		else unsupported.push(key);
 	}
 	let support: Support;
-	if (code === 'node') support = supported.includes('themes') ? 'partial' : 'none';
-	else if (unsupported.length) support = supported.length || code === 'web' ? 'partial' : 'none';
-	else support = supported.length || code === 'web' ? 'full' : 'none';
+	const runs = code === 'web' || (code === 'node' && node);
+	if (code === 'node' && !node) support = supported.includes('themes') ? 'partial' : 'none';
+	else if (unsupported.length) support = supported.length || runs ? 'partial' : 'none';
+	else support = supported.length || runs ? 'full' : 'none';
 	const summary =
-		code === 'node'
+		code === 'node' && node
+			? support === 'full'
+				? 'Runs in CreaCore with Node.js.'
+				: 'Runs with Node.js; some of what it adds is not supported yet.'
+			: code === 'node'
 			? supported.includes('themes')
-				? 'Its themes work; its code needs Node.js, which CreaCore does not run yet.'
-				: 'Needs Node.js, which CreaCore does not run yet. It has no web version.'
+				? 'Its themes work; its code needs Node.js, which extensions get in the desktop app.'
+				: 'Needs Node.js, which extensions get in the desktop app. It has no web version.'
 			: support === 'full'
 				? code === 'web'
 					? 'Runs in CreaCore (its web version).'
