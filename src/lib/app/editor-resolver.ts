@@ -42,16 +42,33 @@ export function editorsFor(app: Application, path: string): EditorChoice[] {
 	const ext = extname(path);
 	const associated = associatedEditor(app.settings.get('workbench.editorAssociations') ?? {}, path);
 	const rank = { default: 1, option: 2, fallback: 3 };
+	const sharedOnly = (c: EditorChoice) => (c.editor.files!.extensions.includes(ext) || c.editor.files!.extensions.includes('*') ? 0 : 10);
 	return app.editors
 		.all()
-		.filter((e) => e.files && (e.files.extensions.includes('*') || e.files.extensions.includes(ext)))
+		.filter((e) => e.files && (e.files.extensions.includes('*') || e.files.extensions.includes(ext) || !!e.files.shared?.extensions.includes(ext)))
 		.map((editor) => {
 			const files = editor.files!;
 			const specific = files.extensions.includes(ext);
 			const priority = files.priority ?? 'default';
 			return { editor, associated: editor.typeId === associated, priority: priority === 'default' && !specific ? 'option' : priority };
 		})
-		.sort((a, b) => Number(b.associated) - Number(a.associated) || rank[a.priority] - rank[b.priority]);
+		// An editor that only shares the extension comes last: its turn is when it recognises the content (see `recognised`).
+		.sort((a, b) => Number(b.associated) - Number(a.associated) || rank[a.priority] + sharedOnly(a) - (rank[b.priority] + sharedOnly(b)));
+}
+
+/** An editor that recognises the content of a file whose extension several kinds of file share. */
+async function recognised(choices: EditorChoice[], path: string): Promise<EditorChoice | undefined> {
+	const ext = extname(path);
+	for (const choice of choices) {
+		const shared = choice.editor.files?.shared;
+		if (!shared?.extensions.includes(ext)) continue;
+		try {
+			if (await shared.matches(path)) return choice;
+		} catch {
+			// Unreadable: let the other editors try.
+		}
+	}
+	return undefined;
 }
 
 /**
@@ -66,7 +83,7 @@ export async function openFile(app: Application, path: string, typeId?: string):
 		return true;
 	}
 	const choices = editorsFor(app, path);
-	const choice = typeId ? choices.find((c) => c.editor.typeId === typeId) : choices.find((c) => c.associated || c.priority !== 'option') ?? choices[0];
+	const choice = typeId ? choices.find((c) => c.editor.typeId === typeId) : (choices.find((c) => c.associated) ?? (await recognised(choices, path)) ?? choices.find((c) => c.priority !== 'option') ?? choices[0]);
 	if (!choice) {
 		app.notifications.warn(`No editor can open "${basename(path)}"`);
 		return false;

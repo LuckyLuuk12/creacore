@@ -2,7 +2,7 @@ import type { Application } from '#lib/app/application.svelte.ts';
 import { openExternalUrl } from '#lib/app/native.ts';
 import { nativeErrorMessage } from '#lib/app/native-project.ts';
 import { PersistedDocument } from '#lib/core/persistence/persisted-document.ts';
-import { keysOf, missing, type PlaylistItem } from './arrange';
+import { keysOf, missing, shuffle as shuffleOrder, type PlaylistItem } from './arrange';
 import { artistGenres, audioFeatures, listItems, listPlaylists, SpotifyError, spotifyBackend, type Playlist, type SpotifyAccount } from './api';
 import { reorder, ReorderCancelled, type ReorderProgress } from './reorder';
 
@@ -109,7 +109,7 @@ export class SpotifyService {
 		if (!clientId) {
 			const choice = await this.app.dialogs.confirm({
 				title: 'Connect CreaCore to Spotify',
-				message: `Spotify needs a client ID for CreaCore. Create an app at developer.spotify.com/dashboard (choose the Web API), add this redirect URI to it:\n\n${info.redirectUri}\n\nthen paste its client ID in the next step. In development mode, add the Spotify accounts that will sign in under "User Management".`,
+				message: `Spotify needs a client ID for CreaCore. Create an app at developer.spotify.com/dashboard (choose the Web API), add this redirect URI to it:\n\n${info.redirectUri}\n\nthen paste its client ID in the next step. A new Spotify app is on the Personal tier: it works for you (with Spotify Premium) and up to five other accounts you add under "User Management".`,
 				buttons: [
 					{ id: 'open', label: 'Open the Dashboard', kind: 'primary' },
 					{ id: 'have', label: 'I Have a Client ID', kind: 'secondary' },
@@ -138,7 +138,7 @@ export class SpotifyService {
 			});
 			this.accounts = [...this.accounts.filter((a) => a.id !== account.id), account];
 			this.#saveAccounts();
-			this.app.notifications.success(`Signed in to Spotify as ${account.name}`, account.product === 'premium' ? undefined : 'Playing from CreaCore needs Spotify Premium; everything else works.');
+			this.app.notifications.success(`Signed in to Spotify as ${account.name}`, account.product && account.product !== 'premium' ? 'Playing from CreaCore needs Spotify Premium; everything else works.' : undefined);
 			void this.refresh();
 			return account;
 		} catch (error) {
@@ -261,9 +261,9 @@ export class SpotifyService {
 
 	// ---- extra facts for sorting ------------------------------------------------------------
 
-	async loadGenres(account: string, items: PlaylistItem[]): Promise<void> {
+	async loadGenres(account: string, items: PlaylistItem[], onProgress?: (done: number, total: number) => void): Promise<void> {
 		const ids = items.flatMap((i) => i.artists.map((a) => a.id)).filter((id): id is string => !!id);
-		await artistGenres(account, ids, this.genres);
+		await artistGenres(account, ids, this.genres, onProgress);
 	}
 
 	/** Loads audio features; false when Spotify does not give them to this app. */
@@ -356,7 +356,14 @@ export class SpotifyService {
 			await this.#journal((entries) => entries.filter((e) => e.playlist !== playlistId));
 			this.#updateSnapshot(playlistId, result.snapshot, result.items.length);
 			if (result.missing.length) this.#reportMissing(playlist, result.missing);
-			else this.app.notifications.success(`${label}: done`, `"${playlist.name}" is in its new order (${result.moves} move${result.moves === 1 ? '' : 's'}).`);
+			else
+				this.app.notifications.notify({
+					severity: 'success',
+					title: `${label}: done`,
+					message: `"${playlist.name}" is in its new order (${result.moves} move${result.moves === 1 ? '' : 's'}). Play it in this order, or undo from Earlier orders in the playlist.`,
+					source: 'Spotify',
+					actions: [{ label: 'Play in Order', primary: true, run: () => void this.play(playlistId) }]
+				});
 			return true;
 		} catch (error) {
 			const stopped = error instanceof ReorderCancelled;
@@ -379,6 +386,27 @@ export class SpotifyService {
 			const { [playlistId]: _done, ...rest } = this.operations;
 			this.operations = rest;
 		}
+	}
+
+	/**
+	 * Shuffles a whole playlist on Spotify, every order equally likely, so it
+	 * can be played in order (Spotify's own shuffle favors some songs on
+	 * large playlists). With `play`, starts playing it afterwards.
+	 */
+	async shuffle(playlistId: string, play = false): Promise<boolean> {
+		const playlist = this.playlist(playlistId);
+		if (!playlist) return false;
+		let keys: string[];
+		try {
+			const { items } = await listItems(playlist.account, playlistId);
+			keys = shuffleOrder(items).map((i) => i.key);
+		} catch (error) {
+			this.app.notifications.error(`Could not read "${playlist.name}"`, nativeErrorMessage(error));
+			return false;
+		}
+		const ok = await this.apply(playlistId, keys, 'Shuffle');
+		if (ok && play) await this.play(playlistId);
+		return ok;
 	}
 
 	cancel(playlistId: string) {

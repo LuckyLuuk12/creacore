@@ -123,8 +123,22 @@ export async function listPlaylists(account: string): Promise<Playlist[]> {
 	return out;
 }
 
+/**
+ * A GET with a `fields` filter, again without it if Spotify rejects the
+ * filter (field names changed in 2026: `tracks` became `items`, `track`
+ * became `item`).
+ */
+async function readFiltered<T>(account: string, path: string, fields: string): Promise<T> {
+	try {
+		return await read<T>(account, `${path}${path.includes('?') ? '&' : '?'}fields=${fields}`);
+	} catch (error) {
+		if (error instanceof SpotifyError && error.status === 400) return read<T>(account, path);
+		throw error;
+	}
+}
+
 export async function getPlaylist(account: string, id: string): Promise<Playlist> {
-	return playlistOf(await read<RawPlaylist>(account, `playlists/${id}?fields=id,name,description,owner(id,display_name),collaborative,public,tracks(total),images,snapshot_id`));
+	return playlistOf(await readFiltered<RawPlaylist>(account, `playlists/${id}`, 'id,name,description,owner(id,display_name),collaborative,public,items(total),tracks(total),images,snapshot_id'));
 }
 
 interface RawItem {
@@ -153,7 +167,7 @@ interface RawTrack {
 }
 
 export function itemOf(raw: RawItem): Omit<PlaylistItem, 'key'> {
-	const t = raw.track ?? raw.item ?? null;
+	const t = raw.item ?? raw.track ?? null;
 	const type: PlaylistItem['type'] = raw.is_local ? 'local' : !t || !t.uri ? 'unavailable' : t.type === 'episode' ? 'episode' : 'track';
 	return {
 		uri: t?.uri ?? null,
@@ -178,25 +192,29 @@ export function itemOf(raw: RawItem): Omit<PlaylistItem, 'key'> {
 	};
 }
 
-const ITEM_FIELDS =
-	'items(added_at,added_by(id),is_local,track(id,uri,name,type,duration_ms,explicit,popularity,disc_number,track_number,artists(id,name),album(id,name,release_date,album_type,images),show(name),release_date,images)),next,total';
+const SONG_FIELDS = '(id,uri,name,type,duration_ms,explicit,popularity,disc_number,track_number,artists(id,name),album(id,name,release_date,album_type,images),show(name),release_date,images)';
+const ITEM_FIELDS = (key: 'item' | 'track') => `items(added_at,added_by(id),is_local,${key}${SONG_FIELDS}),next,total`;
+
+export const UNREADABLE =
+	'Spotify does not let apps read the songs of this playlist. Since 2026 apps can only read playlists the signed-in account owns or collaborates on; to use one you follow, copy it into a playlist of your own in Spotify first.';
 
 /** Every item of a playlist in its current order, with keys, and the snapshot it was read from. */
 export async function listItems(account: string, id: string, onProgress?: (done: number, total: number) => void): Promise<{ items: PlaylistItem[]; snapshot: string }> {
 	const before = await getPlaylist(account, id);
 	const raw: Omit<PlaylistItem, 'key'>[] = [];
-	let segment: 'tracks' | 'items' = 'tracks';
+	// Since February 2026 this is `items` (each entry's song under `item`); older API versions only know `tracks`.
+	let segment: 'items' | 'tracks' = 'items';
 	for (let offset = 0; ; offset += 100) {
 		let page: { items: RawItem[]; next: string | null; total: number };
 		try {
-			page = await read(account, `playlists/${id}/${segment}?limit=100&offset=${offset}&additional_types=track,episode&fields=${ITEM_FIELDS}`);
+			page = await readFiltered(account, `playlists/${id}/${segment}?limit=100&offset=${offset}&additional_types=track,episode`, ITEM_FIELDS(segment === 'items' ? 'item' : 'track'));
 		} catch (error) {
-			// Spotify is renaming a playlist's "tracks" to "items".
-			if (error instanceof SpotifyError && error.status === 404 && segment === 'tracks' && offset === 0) {
-				segment = 'items';
+			if (error instanceof SpotifyError && error.status === 404 && segment === 'items' && offset === 0) {
+				segment = 'tracks';
 				offset -= 100;
 				continue;
 			}
+			if (error instanceof SpotifyError && error.status === 403) throw new SpotifyError(UNREADABLE, 403);
 			throw error;
 		}
 		raw.push(...page.items.map(itemOf));
@@ -206,17 +224,47 @@ export async function listItems(account: string, id: string, onProgress?: (done:
 	return { items: withKeys(raw), snapshot: before.snapshot };
 }
 
-/** Genres of artists, by artist ID (50 per request). */
-export async function artistGenres(account: string, ids: string[], known: Map<string, string[]>): Promise<Map<string, string[]>> {
+/**
+ * Genres of artists, by artist ID. Spotify removed the request for many
+ * artists at once in 2026, so when it is refused each artist is read on its
+ * own (a few at a time).
+ */
+export async function artistGenres(account: string, ids: string[], known: Map<string, string[]>, onProgress?: (done: number, total: number) => void): Promise<Map<string, string[]>> {
 	const wanted = [...new Set(ids)].filter((id) => !known.has(id));
-	for (let i = 0; i < wanted.length; i += 50) {
+	let batch = !batchUnavailable;
+	for (let i = 0; batch && i < wanted.length; i += 50) {
 		const chunk = wanted.slice(i, i + 50);
-		const page = await read<{ artists: ({ id: string; genres?: string[] } | null)[] }>(account, `artists?ids=${chunk.join(',')}`);
-		for (const a of page.artists) if (a) known.set(a.id, a.genres ?? []);
-		for (const id of chunk) if (!known.has(id)) known.set(id, []);
+		try {
+			const page = await read<{ artists: ({ id: string; genres?: string[] } | null)[] }>(account, `artists?ids=${chunk.join(',')}`);
+			for (const a of page.artists) if (a) known.set(a.id, a.genres ?? []);
+			for (const id of chunk) if (!known.has(id)) known.set(id, []);
+			onProgress?.(Math.min(i + 50, wanted.length), wanted.length);
+		} catch (error) {
+			if (!(error instanceof SpotifyError) || ![400, 403, 404, 410].includes(error.status)) throw error;
+			batch = false;
+			batchUnavailable = true;
+		}
 	}
+	const left = wanted.filter((id) => !known.has(id));
+	let next = 0;
+	let done = 0;
+	const worker = async () => {
+		while (next < left.length) {
+			const id = left[next++]!;
+			try {
+				known.set(id, (await read<{ genres?: string[] }>(account, `artists/${id}`)).genres ?? []);
+			} catch (error) {
+				if (!(error instanceof SpotifyError) || error.status === 429) throw error;
+				known.set(id, []);
+			}
+			onProgress?.(++done, left.length);
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(4, left.length) }, worker));
 	return known;
 }
+
+let batchUnavailable = false;
 
 /**
  * Audio features (tempo, energy, ...) by track ID. Spotify no longer gives
@@ -302,12 +350,22 @@ export function createDemoBackend(seed = 7): Backend {
 				const p = find(parts[1]!);
 				return p ? ok(raw(p)) : { status: 404, body: { error: { message: 'Not found' } } };
 			}
-			if (parts[0] === 'playlists' && parts[2] === 'tracks') {
+			// As the Web API since February 2026: `/tracks` and batch artist reads are gone, songs are under `item`,
+			// only playlists the account owns (or collaborates on) can be read, and there is no popularity.
+			const forbidden = { status: 403, body: { error: { status: 403, message: 'Forbidden' } } };
+			if (parts[0] === 'playlists' && parts[2] === 'tracks') return forbidden;
+			if (parts[0] === 'playlists' && parts[2] === 'items') {
 				const p = find(parts[1]!);
 				if (!p) return { status: 404, body: { error: { message: 'Not found' } } };
-				return ok({ items: p.entries.slice(offset, offset + limit), next: offset + limit < p.entries.length ? 'more' : null, total: p.entries.length });
+				if (p.owner.id !== me.id) return forbidden;
+				const page = p.entries.slice(offset, offset + limit).map(({ track, ...rest }) => ({ ...rest, item: { ...track, popularity: undefined } }));
+				return ok({ items: page, next: offset + limit < p.entries.length ? 'more' : null, total: p.entries.length });
 			}
-			if (route === 'artists') return ok({ artists: (params.get('ids') ?? '').split(',').map((id) => DEMO_ARTISTS.find((a) => a.id === id) ?? null) });
+			if (route === 'artists') return forbidden;
+			if (parts[0] === 'artists' && parts.length === 2) {
+				const artist = DEMO_ARTISTS.find((a) => a.id === parts[1]);
+				return artist ? ok(artist) : { status: 404, body: { error: { message: 'Not found' } } };
+			}
 			if (route === 'audio-features') return { status: 403, body: { error: { message: 'Forbidden' } } };
 			return { status: 404, body: { error: { message: 'Not found' } } };
 		},

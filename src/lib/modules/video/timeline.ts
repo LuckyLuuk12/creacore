@@ -66,7 +66,34 @@ export interface Project {
 }
 
 export const PROJECT_EXTENSION = 'ccvideo';
-export const VIDEO_EXTENSIONS = ['mp4', 'm4v', 'webm', 'mov', 'mkv', 'avi', 'ogv', 'wmv', 'flv', 'mpeg', 'mpg', 'ts', '3gp'];
+export const VIDEO_EXTENSIONS = ['mp4', 'm4v', 'webm', 'mov', 'mkv', 'avi', 'ogv', 'wmv', 'flv', 'mpeg', 'mpg', 'm2ts', '3gp'];
+/**
+ * Video extensions that code uses too: `.ts` and `.mts` are TypeScript as
+ * well as MPEG transport streams (`.mts` from camcorders). These open as
+ * video only when the content is a transport stream (`isTransportStream`).
+ */
+export const SHARED_VIDEO_EXTENSIONS = ['ts', 'mts'];
+
+/**
+ * Whether the start of a file is an MPEG transport stream: packets of 188
+ * bytes (192 in M2TS, with a 4-byte time code first) that each begin with
+ * the sync byte 0x47. A few packets in a row are checked, so a text file
+ * that happens to start with "G" is not taken for one.
+ */
+export function isTransportStream(bytes: Uint8Array): boolean {
+	const SYNC = 0x47;
+	for (const [size, offset] of [
+		[188, 0],
+		[192, 4]
+	] as const) {
+		const packets = Math.min(5, Math.floor((bytes.length - offset) / size));
+		if (packets < 2) continue;
+		let ok = true;
+		for (let i = 0; i < packets && ok; i++) ok = bytes[offset + i * size] === SYNC;
+		if (ok) return true;
+	}
+	return false;
+}
 export const AUDIO_EXTENSIONS = ['mp3', 'wav', 'ogg', 'oga', 'opus', 'flac', 'm4a', 'aac', 'wma'];
 export const STILL_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'avif'];
 /** Length of an image placed on the timeline. */
@@ -77,7 +104,7 @@ export const MAX_GAIN = 2;
 
 export function kindOf(path: string): AssetKind | undefined {
 	const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
-	if (VIDEO_EXTENSIONS.includes(ext)) return 'video';
+	if (VIDEO_EXTENSIONS.includes(ext) || SHARED_VIDEO_EXTENSIONS.includes(ext)) return 'video';
 	if (AUDIO_EXTENSIONS.includes(ext)) return 'audio';
 	if (STILL_EXTENSIONS.includes(ext)) return 'image';
 	return undefined;

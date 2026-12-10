@@ -31,13 +31,18 @@
 	let showHistory = $state(false);
 	let interrupted = $state<ReturnType<NonNullable<typeof service>['interrupted']>>(undefined);
 
-	let sortBy = $state<Property>('title');
+	let sortBy = $state<Property | 'random'>('random');
 	let direction = $state<1 | -1>(1);
 	let groupBy = $state<Property | ''>('');
 	let groupOrder = $state<'name' | 'size' | 'random'>('name');
-	let preparing = $state(false);
+	let preparing = $state<string | false>(false);
 
-	const sortable = $derived((Object.keys(PROPERTIES) as Property[]).filter((p) => !(PROPERTIES[p].needs === 'features' && service?.featuresUnavailable)));
+	/** Properties Spotify gives for these songs (it stopped giving popularity and, to newer apps, audio features). */
+	const sortable = $derived(
+		(Object.keys(PROPERTIES) as Property[]).filter(
+			(p) => !(PROPERTIES[p].needs === 'features' && service?.featuresUnavailable) && !(p === 'popularity' && loaded && !items.some((i) => i.popularity !== null))
+		)
+	);
 	const groupable = $derived(sortable.filter((p) => PROPERTIES[p].groups));
 
 	async function load() {
@@ -80,9 +85,9 @@
 	async function prepare(properties: (Property | '' | undefined)[]): Promise<boolean> {
 		if (!service || !playlist) return false;
 		const needs = new Set(properties.flatMap((p) => (p ? [PROPERTIES[p].needs] : [])));
-		preparing = true;
+		preparing = 'Reading song details…';
 		try {
-			if (needs.has('genres')) await service.loadGenres(playlist.account, items);
+			if (needs.has('genres')) await service.loadGenres(playlist.account, items, (done, total) => (preparing = `Reading artists' genres: ${done} of ${total}…`));
 			if (needs.has('features') && !(await service.loadFeatures(playlist.account, items))) {
 				app.notifications.info('Spotify does not give audio features to this app', 'Spotify stopped offering tempo, energy and the like to apps registered since late 2024.');
 				return false;
@@ -104,15 +109,19 @@
 	}
 
 	const grouping = $derived(groupBy ? { groupBy, groupOrder } : {});
-	const shuffle = () => propose({ mode: 'shuffle', ...grouping }, groupBy ? `Shuffle within ${PROPERTIES[groupBy].label.toLowerCase()} groups` : 'Shuffle');
-	const sort = () => propose({ mode: 'sort', by: sortBy, direction, ...grouping }, `Sort by ${PROPERTIES[sortBy].label.toLowerCase()}${direction < 0 ? ', descending' : ''}${groupBy ? `, grouped by ${PROPERTIES[groupBy].label.toLowerCase()}` : ''}`);
+	const groupLabel = $derived(groupBy ? `, grouped by ${PROPERTIES[groupBy].label.toLowerCase()}` : '');
+	const sort = () =>
+		sortBy === 'random'
+			? propose({ mode: 'shuffle', ...grouping }, groupBy ? `Shuffle within ${PROPERTIES[groupBy].label.toLowerCase()} groups` : 'Shuffle')
+			: propose({ mode: 'sort', by: sortBy, direction, ...grouping }, `Sort by ${PROPERTIES[sortBy].label.toLowerCase()}${direction < 0 ? ', descending' : ''}${groupLabel}`);
 	const reverse = () => propose({ mode: 'reverse' }, 'Reverse');
 
-	async function applyProposal() {
+	async function applyProposal(play = false) {
 		if (!service || !proposal) return;
 		const { label, items: next } = proposal;
 		const ok = await service.apply(model.playlist, next.map((i) => i.key), label);
 		if (ok) proposal = undefined;
+		if (ok && play) await service.play(model.playlist);
 	}
 
 	async function restore(order: SavedOrder) {
@@ -174,11 +183,14 @@
 				<div class="sub">
 					{playlist.owner.name} · {items.length || playlist.total} songs{#if totalMs}, {hours(totalMs)}{/if}
 					{#if service.accounts.length > 1} · via {service.accountName(playlist.account)}{/if}
-					{#if !playlist.editable} · <strong>read-only</strong> (only its owner can reorder it){/if}
+					{#if !playlist.editable} · <strong>read-only</strong> (Spotify only lets apps change playlists you own or collaborate on){/if}
 				</div>
 			</div>
 			<div class="head-actions">
-				<Button variant="primary" onclick={() => service?.play(playlist.id)}><Play size={14} /> Play in Order</Button>
+				{#if playlist.editable}
+					<Button variant="primary" onclick={() => app.run('spotify.shufflePlaylist', playlist.id)} disabled={!!operation} title="Put the whole playlist in a truly random order on Spotify, to play it in order"><Shuffle size={14} /> Shuffle Playlist</Button>
+				{/if}
+				<Button onclick={() => service?.play(playlist.id)}><Play size={14} /> Play in Order</Button>
 				<IconButton icon={RotateCcwClock} label="Earlier Orders" active={showHistory} onclick={toggleHistory} />
 				<IconButton icon={RefreshCw} label="Reload from Spotify" onclick={load} disabled={loading} />
 			</div>
@@ -202,20 +214,21 @@
 		{:else if proposal}
 			<div class="banner proposal">
 				<span><strong>{proposal.label}</strong>: a preview, Spotify is not changed yet. {moved} of {items.length} songs change place.</span>
-				<Button variant="primary" onclick={applyProposal} disabled={!playlist.editable}>Apply to Spotify</Button>
+				<Button variant="primary" onclick={() => applyProposal()} disabled={!playlist.editable}>Apply to Spotify</Button>
+				<Button onclick={() => applyProposal(true)} disabled={!playlist.editable}>Apply and Play</Button>
 				<Button onclick={() => (proposal = undefined)}>Discard</Button>
 			</div>
 		{:else if playlist.editable}
 			<div class="tools">
-				<Button onclick={shuffle} disabled={!loaded || preparing}><Shuffle size={14} /> Shuffle</Button>
-				<span class="sep"></span>
-				<label>Sort by
+				<label>Order
 					<select bind:value={sortBy}>
-						{#each sortable as p (p)}<option value={p}>{PROPERTIES[p].label}</option>{/each}
+						<option value="random">Random (shuffle)</option>
+						{#each sortable as p (p)}<option value={p}>by {PROPERTIES[p].label.toLowerCase()}</option>{/each}
 					</select>
 				</label>
-				<IconButton icon={ArrowUpDown} label={direction > 0 ? 'Ascending (click for descending)' : 'Descending (click for ascending)'} active={direction < 0} onclick={() => (direction = direction > 0 ? -1 : 1)} />
-				<Button onclick={sort} disabled={!loaded || preparing}>Sort</Button>
+				{#if sortBy !== 'random'}
+					<IconButton icon={ArrowUpDown} label={direction > 0 ? 'Ascending (click for descending)' : 'Descending (click for ascending)'} active={direction < 0} onclick={() => (direction = direction > 0 ? -1 : 1)} />
+				{/if}
 				<span class="sep"></span>
 				<label>Group by
 					<select bind:value={groupBy}>
@@ -232,9 +245,11 @@
 						</select>
 					</label>
 				{/if}
+				<Button variant="primary" onclick={sort} disabled={!loaded || !!preparing}>{sortBy === 'random' ? 'Shuffle' : 'Sort'}</Button>
 				<span class="sep"></span>
 				<Button onclick={reverse} disabled={!loaded}>Reverse</Button>
-				{#if preparing}<span class="muted">Reading song details…</span>{/if}
+				<span class="muted">Shows a preview first; Spotify changes only when you apply it.</span>
+				{#if preparing}<span class="muted">{preparing}</span>{/if}
 			</div>
 		{/if}
 

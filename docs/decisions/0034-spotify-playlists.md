@@ -14,8 +14,9 @@ crash. CreaCore does not replace the Spotify player.
   native side (`spotify.rs`) listens for five minutes. The user registers
   their own Spotify app and enters its client ID (setting
   `spotify.clientId`); a build can include one with
-  `CREACORE_SPOTIFY_CLIENT_ID`. Spotify apps in development mode only
-  work for up to 25 accounts added to them in the developer dashboard.
+  `CREACORE_SPOTIFY_CLIENT_ID`. A new Spotify app is on the Personal
+  tier: it works for its owner (who needs Premium) and up to five accounts
+  added in the developer dashboard; all users need the Business tier.
 - **Tokens stay native.** Refresh tokens are kept in the operating
   system's credential store (`keyring`); access tokens only in memory.
   The webview asks for data through `spotify_get`, which allows GET
@@ -62,8 +63,20 @@ crash. CreaCore does not replace the Spotify player.
 - **Playing**: "Play in Order" starts the playlist on the user's active
   Spotify device with Spotify's shuffle off (Premium); otherwise the
   playlist opens in Spotify.
-- The browser preview and the tests use an in-memory demo library with the
-  same move behavior.
+- **The Web API as changed in February 2026**: playlist items are read and
+  moved at `playlists/{id}/items` (each entry's song under `item`), with
+  `tracks` as a fallback for older API versions. Apps can only read the
+  songs of playlists the account owns or collaborates on; other playlists
+  are shown read-only with that reason. Artist genres come from single
+  artist requests when the request for many artists at once is refused.
+  Popularity and the account's product are no longer given; the options
+  that need them disappear.
+- Shuffling the whole playlist is the main action (playlist header, panel
+  row, command palette), with "Shuffle and Play", because Spotify's own
+  shuffle is unreliable on large playlists. Shuffle is also an "order" that
+  can run within groups.
+- The browser preview and the tests use an in-memory demo library that
+  behaves like the 2026 API, with the same move behavior.
 
 **Consequences.** Large reorders take one request per move (a full
 shuffle of n songs takes about n moves), so they are slower than a

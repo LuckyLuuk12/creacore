@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
 	activeAt,
+	isTransportStream,
+	kindOf,
 	addAsset,
 	clipEnd,
 	emptyProject,
@@ -123,5 +125,20 @@ describe('timeline', () => {
 		const { project } = withVideo();
 		expect(parseProject(JSON.stringify(project))).toEqual(project);
 		expect(() => parseProject('{"hello":1}')).toThrow();
+	});
+});
+
+describe('isTransportStream', () => {
+	const packets = (size: number, offset: number, count: number) => {
+		const bytes = new Uint8Array(size * count);
+		for (let i = 0; i < count; i++) bytes[i * size + offset] = 0x47;
+		return bytes;
+	};
+	it('recognises MPEG-TS and M2TS, not TypeScript', () => {
+		expect(isTransportStream(packets(188, 0, 5))).toBe(true);
+		expect(isTransportStream(packets(192, 4, 5))).toBe(true);
+		expect(isTransportStream(new TextEncoder().encode('Greeting = "hi";\nexport const x: number = 1;\n'.repeat(40)))).toBe(false);
+		expect(isTransportStream(new Uint8Array(0))).toBe(false);
+		expect(kindOf('clip.ts')).toBe('video');
 	});
 });

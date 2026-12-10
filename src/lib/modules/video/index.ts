@@ -7,7 +7,8 @@ import type { ModuleDefinition } from '#lib/app/module.ts';
 import { pickSavePath } from '#lib/app/native.ts';
 import { basename, dirname, join, samePath, stem } from '#lib/core/paths/paths.ts';
 import type { DocumentInit } from '#lib/workspace/documents/document-service.svelte.ts';
-import { AUDIO_EXTENSIONS, PROJECT_EXTENSION, STILL_EXTENSIONS, VIDEO_EXTENSIONS } from './timeline';
+import { readHead } from '#lib/app/native-project.ts';
+import { AUDIO_EXTENSIONS, isTransportStream, PROJECT_EXTENSION, SHARED_VIDEO_EXTENSIONS, STILL_EXTENSIONS, VIDEO_EXTENSIONS } from './timeline';
 import { VideoModel } from './video-model.svelte';
 
 export const VIDEO_EDITOR = 'video.editor';
@@ -90,7 +91,13 @@ export const videoModule: ModuleDefinition = {
 				icon: Film,
 				owner: ctx.id,
 				component,
-				files: { extensions: [...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS, PROJECT_EXTENSION], priority: 'default', open: async (path) => videoDocument(app, path) },
+				files: {
+					extensions: [...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS, PROJECT_EXTENSION],
+					priority: 'default',
+					open: async (path) => videoDocument(app, path),
+					// `.ts` and `.mts` are TypeScript unless the file is a transport stream.
+					shared: { extensions: SHARED_VIDEO_EXTENSIONS, matches: async (path) => isTransportStream(await readHead(path, 1024)) }
+				},
 				session
 			})
 		);

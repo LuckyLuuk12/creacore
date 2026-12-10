@@ -151,13 +151,21 @@ export const spotifyModule: ModuleDefinition = {
 			const playlist = typeof playlistId === 'string' ? service.playlist(playlistId) : await pickPlaylist('Open a Spotify playlist');
 			if (playlist) app.editorArea.open(playlistDocument({ playlist: playlist.id, name: playlist.name }));
 		});
-		set('spotify.shufflePlaylist', async () => {
-			const playlist = await pickPlaylist('Shuffle which playlist? (fully random, can be undone)', true);
+		set('spotify.shufflePlaylist', async (playlistId?: unknown) => {
+			const playlist = typeof playlistId === 'string' ? service.playlist(playlistId) : await pickPlaylist('Shuffle which playlist? (truly random, can be undone)', true);
 			if (!playlist) return;
-			const { listItems } = await import('./api');
-			const { shuffle } = await import('./arrange');
-			const { items } = await listItems(playlist.account, playlist.id);
-			await service.apply(playlist.id, shuffle(items).map((i) => i.key), 'Shuffle');
+			const choice = await app.dialogs.confirm({
+				title: `Shuffle "${playlist.name}"?`,
+				message: `Puts all ${playlist.total} songs of the playlist in a new random order on Spotify, every order equally likely, so you can play it in order. Songs are only moved: none is removed, and "date added" stays. The order now is saved, so you can go back to it from Earlier orders.`,
+				buttons: [
+					{ id: 'play', label: 'Shuffle and Play', kind: 'primary' },
+					{ id: 'shuffle', label: 'Shuffle', kind: 'secondary' },
+					{ id: 'cancel', label: 'Cancel', kind: 'secondary' }
+				],
+				cancelId: 'cancel'
+			});
+			if (choice === 'cancel') return;
+			await service.shuffle(playlist.id, choice === 'play');
 		});
 		set('spotify.newFolder', async () => {
 			const name = await app.dialogs.prompt({ title: 'New Playlist Folder', message: 'Folders are kept in CreaCore: Spotify does not let apps see or change its own folders.', placeholder: 'Folder name', okLabel: 'Create' });

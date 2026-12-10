@@ -13,7 +13,7 @@ import { isTauri } from '#lib/core/platform/platform.ts';
 export type ThumbnailKind = 'image' | 'video';
 
 const IMAGES = new Set(['png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'bmp', 'ico', 'svg', 'avif', 'tif', 'tiff', 'tga', 'qoi', 'pbm', 'pgm', 'ppm', 'pnm']);
-const VIDEOS = new Set(['mp4', 'm4v', 'webm', 'mov', 'mkv', 'avi', 'ogv', 'wmv', 'flv', 'mpeg', 'mpg', '3gp']);
+const VIDEOS = new Set(['mp4', 'm4v', 'webm', 'mov', 'mkv', 'avi', 'ogv', 'wmv', 'flv', 'mpeg', 'mpg', 'm2ts', '3gp']);
 /** Drawn by the webview directly (vector pictures scale without a thumbnail). */
 const WEBVIEW_ONLY = new Set(['svg', 'avif']);
 const SIZE = 256;

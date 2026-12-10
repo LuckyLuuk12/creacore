@@ -144,6 +144,7 @@ pub fn run() {
             commands::app::open_devtools,
             commands::app::window_open,
             commands::files::file_read_bytes,
+            commands::files::file_read_head,
             commands::history::history_read,
             commands::history::history_write,
             commands::history::history_delete,

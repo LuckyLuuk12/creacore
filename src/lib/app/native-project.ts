@@ -84,6 +84,12 @@ export async function readBytes(path: string): Promise<ArrayBuffer> {
 	return invoke<ArrayBuffer>('file_read_bytes', { path });
 }
 
+/** The first `length` bytes of a file (at most 64 KiB), without reading the rest. */
+export async function readHead(path: string, length: number): Promise<Uint8Array> {
+	if (!isTauri()) return new Uint8Array(await demo.readBytes(path)).slice(0, length);
+	return new Uint8Array(await invoke<ArrayBuffer>('file_read_head', { path, length }));
+}
+
 /**
  * Converts an Office file to PDF with LibreOffice (cached) and returns the
  * PDF's path. Fails with a readable message when LibreOffice is missing.

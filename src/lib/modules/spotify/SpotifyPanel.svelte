@@ -9,6 +9,7 @@
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Play from '@lucide/svelte/icons/play';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import Shuffle from '@lucide/svelte/icons/shuffle';
 	import Trash from '@lucide/svelte/icons/trash';
 	import { getApp } from '#lib/app/app-context.ts';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -85,7 +86,7 @@
 		draggable="true"
 		ondragstart={(e) => e.dataTransfer?.setData('application/x-spotify-playlist', p.id)}
 	>
-		<button class="main" title={`${p.name}\n${p.total} songs, by ${p.owner.name}${p.editable ? '' : '\nRead-only: only its owner can reorder it'}`} onclick={() => open(p)}>
+		<button class="main" title={`${p.name}\n${p.total} songs, by ${p.owner.name}${p.editable ? '' : '\nRead-only: Spotify only lets apps read and reorder playlists you own or collaborate on'}`} onclick={() => open(p)}>
 			{#if p.image}<img class="cover" src={p.image} alt="" loading="lazy" />{:else}<span class="cover blank"><ListMusic size={14} /></span>{/if}
 			<span class="text">
 				<span class="name">{p.name}</span>
@@ -96,7 +97,8 @@
 			{#if !p.editable}<span class="lock" title="Read-only"><Lock size={12} /></span>{/if}
 		</button>
 		<span class="actions">
-			<IconButton icon={Play} label="Play" size={14} onclick={() => service?.play(p.id)} />
+			{#if p.editable}<IconButton icon={Shuffle} label="Shuffle (truly random)…" size={14} onclick={() => app.run('spotify.shufflePlaylist', p.id)} />{/if}
+			<IconButton icon={Play} label="Play in Order" size={14} onclick={() => service?.play(p.id)} />
 			<IconButton icon={Folder} label="Move to Folder…" size={14} onclick={() => moveTo(p)} />
 		</span>
 	</div>

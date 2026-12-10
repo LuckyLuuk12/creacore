@@ -11,6 +11,7 @@ import {
 	setSpeed,
 	setVolume,
 	split,
+	SHARED_VIDEO_EXTENSIONS,
 	STILL_EXTENSIONS,
 	unlink,
 	VIDEO_EXTENSIONS,
@@ -57,7 +58,7 @@ export function stepFrames(model: VideoModel, frames: number): void {
 	model.time = Math.max(0, Math.min(model.length, Math.round(model.time / frame + frames) * frame));
 }
 
-export const MEDIA_FILTERS = [{ name: 'Video, audio and images', extensions: [...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS, ...STILL_EXTENSIONS] }];
+export const MEDIA_FILTERS = [{ name: 'Video, audio and images', extensions: [...VIDEO_EXTENSIONS, ...SHARED_VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS, ...STILL_EXTENSIONS] }];
 
 /** Picks a file and adds it to the media list (and at the playhead when `place`). */
 export async function importMedia(app: Application, model: VideoModel, place: boolean): Promise<void> {

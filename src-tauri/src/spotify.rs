@@ -245,7 +245,11 @@ impl Spotify {
         let status = me.status().as_u16();
         let me: Value = me.body_mut().read_json().unwrap_or(Value::Null);
         if !(200..300).contains(&status) {
-            let hint = if status == 403 { " (in development mode, a Spotify app only works for the users added to it in the developer dashboard)" } else { "" };
+            let hint = if status == 403 {
+                " (a Spotify app on the Personal tier only works for its owner, who needs Premium, and up to five users added under User Management in the developer dashboard)"
+            } else {
+                ""
+            };
             return Err(AppError::Command(format!("Spotify refused to tell who signed in: {}{hint}", error_message(&me).unwrap_or_else(|| status.to_string()))));
         }
         let account = account_of(&me)?;
@@ -342,7 +346,7 @@ impl Spotify {
         }
         let message = error_message(&value).unwrap_or_else(|| format!("Spotify answered {status}"));
         Err(AppError::Command(match status {
-            403 => format!("{message} (not allowed for this account or this Spotify app)"),
+            403 => format!("{message} (Spotify does not allow this for this account or this Spotify app; apps can only change playlists the account owns or collaborates on)"),
             404 => format!("{message} (not found)"),
             _ => message,
         }))
@@ -373,10 +377,10 @@ impl Spotify {
         Ok(result.get("snapshot_id").and_then(Value::as_str).unwrap_or_default().to_string())
     }
 
-    /// Spotify is renaming a playlist's `tracks` to `items`: when one is not found, the other is tried.
+    /// A playlist's `tracks` became `items` in February 2026; older API versions only know `tracks`.
     fn with_items_path(&self, _playlist: &str, run: impl Fn(&str) -> AppResult<Value>) -> AppResult<Value> {
-        match run("tracks") {
-            Err(AppError::Command(m)) if m.ends_with("(not found)") => run("items").map_err(|_| AppError::Command(m)),
+        match run("items") {
+            Err(AppError::Command(m)) if m.ends_with("(not found)") => run("tracks").map_err(|_| AppError::Command(m)),
             other => other,
         }
     }
@@ -411,6 +415,7 @@ pub fn check_read_path(path: &str) -> AppResult<()> {
         ["playlists", p] => id(p),
         ["playlists", p, "tracks" | "items"] => id(p),
         ["artists"] | ["albums"] | ["tracks"] | ["audio-features"] => true,
+        ["artists", a] => id(a),
         ["users", u, "playlists"] => !u.is_empty() && u.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')),
         _ => false,
     };
@@ -435,6 +440,7 @@ mod tests {
         assert!(check_read_path("me/player/play").is_err());
         assert!(check_read_path("playlists/abc/followers").is_err());
         assert!(check_read_path("me?x=<script>").is_err());
+        assert!(check_read_path("artists/0OdUWJ0sBjDrqHygGUXeCF").is_ok());
         assert!(check_id("37i9dQZF1DXcBWIGoYBM5M").is_ok());
         assert!(check_id("a/b").is_err());
     }

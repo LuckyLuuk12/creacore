@@ -70,6 +70,35 @@ pub async fn file_read_bytes(path: String) -> AppResult<tauri::ipc::Response> {
     .map_err(|e| AppError::Internal(e.to_string()))?
 }
 
+/// The first bytes of a file (at most 64 KiB), to tell file types apart by
+/// their content without reading a large file whole.
+#[tauri::command]
+pub async fn file_read_head(path: String, length: usize) -> AppResult<tauri::ipc::Response> {
+    use std::io::Read;
+    let length = length.min(64 * 1024);
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(path);
+        let mut bytes = Vec::with_capacity(length);
+        match std::fs::File::open(&path) {
+            Ok(file) => {
+                file.take(length as u64).read_to_end(&mut bytes)?;
+            }
+            // A file inside a browsed archive.
+            Err(_) => {
+                let size = crate::project::archive::size_of(&path)?;
+                if size > MAX_BINARY_FILE {
+                    return Err(AppError::InvalidArgument(format!("file is too large to open ({size} bytes)")));
+                }
+                bytes = crate::project::archive::read_path(&path)?;
+                bytes.truncate(length);
+            }
+        }
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
 /// Opens a file with the program the system associates with it. Paths come
 /// from the user's project, so no opener scope applies.
 #[tauri::command]

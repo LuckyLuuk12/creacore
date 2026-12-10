@@ -20,11 +20,11 @@ const BY_EXTENSION: Record<string, Component> = {};
 const add = (icon: Component, extensions: string) => {
 	for (const ext of extensions.split(' ')) BY_EXTENSION[ext] = icon;
 };
-add(FileCode, 'ts tsx js jsx mjs cjs svelte vue rs py go java kt c h cpp hpp cs rb php swift lua css scss less html htm xml sql dart zig');
+add(FileCode, 'ts mts cts tsx js jsx mjs cjs svelte vue rs py go java kt c h cpp hpp cs rb php swift lua css scss less html htm xml sql dart zig');
 add(FileImage, 'png jpg jpeg gif bmp webp tiff tif ico svg heic avif psd tga qoi');
 add(FileBraces, 'json jsonc json5 yaml yml toml');
 add(FileMusic, 'mp3 wav flac ogg opus aac m4a aiff');
-add(FileVideo, 'mp4 mkv webm mov avi m4v');
+add(FileVideo, 'mp4 mkv webm mov avi m4v mpg mpeg m2ts wmv flv ogv 3gp');
 add(FileArchive, 'zip 7z rar tar gz tgz bz2 xz');
 add(FileSpreadsheet, 'csv xlsx xls ods');
 add(FileTerminal, 'sh bash zsh ps1 bat cmd');

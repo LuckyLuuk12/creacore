@@ -62,6 +62,16 @@ export interface EditorFileSupport {
 	priority?: 'default' | 'option' | 'fallback';
 	/** Creates the document for a file; returns undefined (after telling the user why) when it cannot. */
 	open(path: string): Promise<DocumentInit | undefined>;
+	/**
+	 * Extensions that other kinds of file use too (`ts`: TypeScript and MPEG
+	 * transport stream video). Files with these open in this editor by
+	 * default only when `matches` recognises their content; otherwise the
+	 * editor is an "Open With" option for them.
+	 */
+	shared?: {
+		extensions: string[];
+		matches(path: string): Promise<boolean>;
+	};
 }
 
 export class EditorRegistry {
