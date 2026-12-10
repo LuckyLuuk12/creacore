@@ -9,6 +9,8 @@ import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
 import { accountLabel, PROVIDERS, type AccountsService } from './accounts.svelte';
 import { accountsState } from './state.svelte';
 
+const providers = () => accountsState.providers;
+
 export function accountsService(): AccountsService | undefined {
 	return accountsState.service;
 }
@@ -23,7 +25,7 @@ export const accountsModule: ModuleDefinition = {
 	id: 'accounts',
 	name: 'Accounts',
 	category: 'Tools',
-	description: 'Sign in to GitHub, GitLab or other Git hosts once to push and publish repositories.',
+	description: 'Sign in to GitHub, GitLab or other Git hosts once to push and publish repositories, and to services that modules add (such as Spotify).',
 	activation: 'startup',
 
 	register(ctx) {
@@ -93,11 +95,13 @@ export const accountsModule: ModuleDefinition = {
 						{ id: 'github', label: 'GitHub', description: 'browser sign-in' },
 						{ id: 'gitlab', label: 'GitLab', description: 'browser sign-in' },
 						{ id: 'other', label: 'Other Git host…' },
-						{ id: '+token', label: 'Use a personal access token…', group: 'Other ways' }
+						{ id: '+token', label: 'Use a personal access token…', group: 'Other ways' },
+						...providers().map((p, i) => ({ id: `+provider:${p.id}`, label: p.label, icon: p.icon, group: i === 0 ? 'Other services' : undefined }))
 					]
 				});
 				if (!picked) return undefined;
 				if (picked.id === '+token') return app.run('accounts.signInWithToken');
+				if (picked.id.startsWith('+provider:')) return providers().find((p) => `+provider:${p.id}` === picked.id)?.signIn();
 				p = picked.id as GitProvider;
 			}
 			const h = typeof host === 'string' ? host : await pickHost(p);
@@ -154,20 +158,28 @@ export const accountsModule: ModuleDefinition = {
 		});
 
 		set('accounts.signOut', async () => {
-			if (!service.list.length) {
+			const others = providers().flatMap((p) => p.accounts().map((a) => ({ provider: p, account: a })));
+			if (!service.list.length && !others.length) {
 				app.notifications.info('You are not signed in to any account');
 				return;
 			}
 			const picked = await app.quickInput.show({
 				placeholder: 'Sign out of…',
-				items: service.list.map((a, i) => ({ id: String(i), label: accountLabel(a), description: a.name ?? undefined }))
+				items: [
+					...service.list.map((a, i) => ({ id: String(i), label: accountLabel(a), description: a.name ?? undefined })),
+					...others.map((o, i) => ({ id: `p:${i}`, label: `${o.account.label} (${o.provider.label})`, description: o.account.description, icon: o.provider.icon }))
+				]
 			});
-			if (picked) await service.signOut(service.list[Number(picked.id)]!);
+			if (!picked) return;
+			if (picked.id.startsWith('p:')) {
+				const o = others[Number(picked.id.slice(2))]!;
+				await o.provider.signOut(o.account.id);
+			} else await service.signOut(service.list[Number(picked.id)]!);
 		});
 
 		set('accounts.manage', async () => {
 			const picked = await app.quickInput.show({
-				placeholder: service.list.length ? 'Accounts' : 'You are not signed in',
+				placeholder: service.list.length || providers().some((p) => p.accounts().length) ? 'Accounts' : 'You are not signed in',
 				items: [
 					...service.list.map((a, i) => ({
 						id: `out:${i}`,
@@ -179,10 +191,21 @@ export const accountsModule: ModuleDefinition = {
 					{ id: 'in:github', label: 'Sign in to GitHub', icon: LogIn, group: 'Add an account' },
 					{ id: 'in:gitlab', label: 'Sign in to GitLab', icon: LogIn },
 					{ id: 'in:other', label: 'Sign in to another Git host…', icon: LogIn },
-					{ id: 'token', label: 'Sign in with an access token…', icon: KeyRound }
+					{ id: 'token', label: 'Sign in with an access token…', icon: KeyRound },
+					...providers().flatMap((p) => [
+						...p.accounts().map((a, i) => ({ id: `pout:${p.id}:${a.id}`, label: `${a.label} (${p.label})`, description: a.description ? `${a.description}, select to sign out` : 'select to sign out', icon: p.icon ?? CircleUser, group: i === 0 ? p.label : undefined })),
+						{ id: `pin:${p.id}`, label: `Sign in to ${p.label}`, icon: p.icon ?? LogIn, group: p.accounts().length ? undefined : p.label }
+					])
 				]
 			});
 			if (!picked) return;
+			if (picked.id.startsWith('pout:') || picked.id.startsWith('pin:')) {
+				const [kind, providerId, ...rest] = picked.id.split(':');
+				const provider = providers().find((p) => p.id === providerId);
+				if (kind === 'pin') await provider?.signIn();
+				else await provider?.signOut(rest.join(':'));
+				return;
+			}
 			const [kind, value] = picked.id.split(':');
 			if (kind === 'out') await service.signOut(service.list[Number(value)]!);
 			else if (kind === 'in') await signIn(value);

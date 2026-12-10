@@ -38,3 +38,4 @@ old one.
 | [0031](0031-windows-file-types.md) | Opening files from Explorer, and registering for file types on Windows | Accepted |
 | [0032](0032-explorer-thumbnails.md) | Thumbnails and hover previews in the explorer | Accepted |
 | [0033](0033-vscode-extensions.md) | VS Code extensions from Open VSX, run in a Node.js or web extension host, with language features in the editor | Accepted |
+| [0034](0034-spotify-playlists.md) | Spotify playlists: shuffle, sort and group by moving songs only, with history and crash recovery | Accepted |

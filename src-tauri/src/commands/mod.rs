@@ -11,6 +11,7 @@ pub mod extensions;
 pub mod file_types;
 pub mod node;
 pub mod preview;
+pub mod spotify;
 pub mod thumbnails;
 pub mod video;
 pub mod discord;

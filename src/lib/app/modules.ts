@@ -20,6 +20,7 @@ import { documentsModule } from '#lib/modules/documents/index.ts';
 import { discordModule } from '#lib/modules/discord/index.ts';
 import { externalFilesModule } from '#lib/modules/external-files/index.ts';
 import { vscodeModule } from '#lib/modules/vscode/index.ts';
+import { spotifyModule } from '#lib/modules/spotify/index.ts';
 
 /**
  * Internal modules compiled into the application. Every module except the
@@ -48,5 +49,6 @@ export const builtinModules: ModuleDefinition[] = [
 	documentsModule,
 	discordModule,
 	externalFilesModule,
-	vscodeModule
+	vscodeModule,
+	spotifyModule
 ];

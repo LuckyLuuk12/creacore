@@ -21,6 +21,7 @@ pub mod file_types;
 pub mod thumbnails;
 pub mod extensions;
 pub mod node;
+pub mod spotify;
 pub mod video;
 pub mod accounts;
 pub mod discord;
@@ -116,6 +117,7 @@ pub fn run() {
             app.manage(std::sync::Arc::new(convert::Converter::default()));
             app.manage(video::Exports::default());
             app.manage(node::NodeHosts::default());
+            app.manage(spotify::Spotify::default());
 
             // The updater needs a signing public key and an endpoint in
             // `plugins.updater` (see docs/decisions/0008). Builds without
@@ -213,6 +215,15 @@ pub fn run() {
             commands::node::node_host_start,
             commands::node::node_host_send,
             commands::node::node_host_stop,
+            commands::spotify::spotify_info,
+            commands::spotify::spotify_sign_in,
+            commands::spotify::spotify_cancel_sign_in,
+            commands::spotify::spotify_sign_out,
+            commands::spotify::spotify_get,
+            commands::spotify::spotify_move,
+            commands::spotify::spotify_add,
+            commands::spotify::spotify_play,
+            commands::spotify::spotify_pause,
             commands::file_types::file_types_register,
             commands::file_types::file_types_unregister,
             commands::file_types::file_types_open_settings,
