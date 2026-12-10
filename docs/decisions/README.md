@@ -39,3 +39,6 @@ old one.
 | [0032](0032-explorer-thumbnails.md) | Thumbnails and hover previews in the explorer | Accepted |
 | [0033](0033-vscode-extensions.md) | VS Code extensions from Open VSX, run in a Node.js or web extension host, with language features in the editor | Accepted |
 | [0034](0034-spotify-playlists.md) | Spotify playlists: shuffle, sort and group by moving songs only, with history and crash recovery | Accepted |
+| [0035](0035-image-layers.md) | Image layers, kept in PNG files as a private chunk beside the merged image | Accepted |
+| [0036](0036-pdf-editing.md) | PDF editing: objects drawn on save and kept in the file so they stay editable | Accepted |
+| [0037](0037-blockbench-models.md) | Blockbench models: an opt-in 3D editor for bbmodel, Java and Bedrock models, with image export | Accepted |

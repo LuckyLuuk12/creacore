@@ -16,11 +16,20 @@
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import { loadPdfJs, type DocumentModel } from './document-model.svelte';
+	import { openExternalUrl } from '#lib/app/native.ts';
+	import { insertImage } from './pdf/insert';
+	import { isBox, loadMeasurer, moved, type Measurer } from './pdf/objects';
+	import PdfEditBar from './pdf/PdfEditBar.svelte';
+	import PdfPageOverlay from './pdf/PdfPageOverlay.svelte';
+	import { PdfSelection, pdfTools, type PdfTool } from './pdf/tools.svelte';
+	import './pdf/annotation-layer.css';
 
 	/**
-	 * PDF viewer (PDF.js); Office files arrive here as PDFs converted by
-	 * LibreOffice. Pages render lazily as they scroll into view, at the
-	 * screen's pixel density, with a text layer for selecting and copying.
+	 * PDF viewer and editor (PDF.js to show, pdf-lib to write); Office files
+	 * arrive here as PDFs converted by LibreOffice and are view only. Pages
+	 * render lazily as they scroll into view, at the screen's pixel density,
+	 * with a text layer for selecting and copying, a layer of fillable form
+	 * fields, and the editor's objects on top.
 	 */
 	let { editor }: EditorProps = $props();
 	const app = getApp();
@@ -42,7 +51,7 @@
 
 	interface PageView {
 		element: HTMLElement;
-		rendered: number;
+		rendered: string;
 		task?: RenderTask;
 		visible: boolean;
 	}
@@ -53,23 +62,78 @@
 		void model.load();
 	});
 
-	// Page sizes: the first page right away, the rest in the background.
+	// Page sizes as shown (turned pages swap width and height).
 	$effect(() => {
-		const pdf = model.pdf;
-		if (!pdf) return;
-		let cancelled = false;
-		untrack(() => (sizes = []));
-		void (async () => {
-			const first = (await pdf.getPage(1)).getViewport({ scale: 1 });
-			if (cancelled) return;
-			sizes = Array.from({ length: pdf.numPages }, () => ({ w: first.width, h: first.height }));
-			for (let i = 2; i <= pdf.numPages && !cancelled; i++) {
-				const v = (await pdf.getPage(i)).getViewport({ scale: 1 });
-				if (v.width !== first.width || v.height !== first.height) sizes[i - 1] = { w: v.width, h: v.height };
-			}
-		})();
-		return () => (cancelled = true);
+		const info = model.pageInfo;
+		untrack(() => (sizes = info.map((p) => (p.rotation % 180 ? { w: p.h, h: p.w } : { w: p.w, h: p.h }))));
 	});
+
+	// Pages render again when the PDF changes (page edits, undo).
+	$effect(() => {
+		void model.revision;
+		untrack(() => {
+			for (const [index, view] of views) {
+				view.rendered = '';
+				if (view.visible) void render(index, view);
+			}
+		});
+	});
+
+	const selection = new PdfSelection();
+	let measurer = $state.raw<Measurer | undefined>(undefined);
+	void loadMeasurer().then((m) => (measurer = m));
+	const editing = $derived(model.editable);
+	let notice = $state<string | undefined>(undefined);
+	let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+	function showNotice(message: string) {
+		notice = message;
+		clearTimeout(noticeTimer);
+		noticeTimer = setTimeout(() => (notice = undefined), 4000);
+	}
+
+	/** Links in the PDF: web links open in the browser, links inside go to their page. */
+	const linkService = {
+		externalLinkEnabled: true,
+		isInPresentationMode: false,
+		eventBus: { dispatch() {}, on() {}, off() {} },
+		get pagesCount() {
+			return model.pages;
+		},
+		get page() {
+			return current;
+		},
+		set page(n: number) {
+			goTo(n);
+		},
+		rotation: 0,
+		addLinkAttributes(link: HTMLAnchorElement, url: string) {
+			link.href = url;
+			link.rel = 'noopener noreferrer nofollow';
+			link.onclick = (event) => {
+				event.preventDefault();
+				void openExternalUrl(url);
+			};
+		},
+		getDestinationHash: () => '#',
+		getAnchorUrl: () => '#',
+		setHash() {},
+		executeNamedAction(action: string) {
+			if (action === 'NextPage') goTo(current + 1);
+			else if (action === 'PrevPage') goTo(current - 1);
+			else if (action === 'FirstPage') goTo(1);
+			else if (action === 'LastPage') goTo(model.pages);
+		},
+		executeSetOCGState() {},
+		goToPage: (n: number) => goTo(n),
+		async goToDestination(dest: unknown) {
+			const pdf = model.pdf;
+			if (!pdf) return;
+			const explicit = typeof dest === 'string' ? await pdf.getDestination(dest) : dest;
+			const ref = Array.isArray(explicit) ? explicit[0] : undefined;
+			if (Number.isInteger(ref)) return goTo((ref as number) + 1);
+			if (ref && typeof ref === 'object') goTo((await pdf.getPageIndex(ref as never)) + 1);
+		}
+	};
 
 	// Fit modes follow the viewer's size.
 	$effect(() => {
@@ -82,10 +146,11 @@
 	});
 
 	// Re-render visible pages when the scale changes.
+	const key = () => `${scale}:${model.revision}`;
 	$effect(() => {
-		const s = scale;
+		void scale;
 		untrack(() => {
-			for (const [index, view] of views) if (view.visible && view.rendered !== s) void render(index, view);
+			for (const [index, view] of views) if (view.visible && view.rendered !== key()) void render(index, view);
 		});
 	});
 
@@ -113,15 +178,17 @@
 		const pdf = model.pdf;
 		if (!pdf) return;
 		const target = scale;
+		const wanted = key();
 		view.task?.cancel();
-		view.rendered = target;
+		view.rendered = wanted;
 		let page: PDFPageProxy;
 		try {
 			page = await pdf.getPage(index + 1);
 		} catch {
 			return;
 		}
-		if (view.rendered !== target) return;
+		if (view.rendered !== wanted) return;
+		const lib = await loadPdfJs();
 		const viewport = page.getViewport({ scale: target });
 		const ratio = window.devicePixelRatio || 1;
 		const canvas = document.createElement('canvas');
@@ -129,23 +196,53 @@
 		canvas.height = Math.floor(viewport.height * ratio);
 		canvas.style.width = `${viewport.width}px`;
 		canvas.style.height = `${viewport.height}px`;
-		const task = page.render({ canvas, viewport, transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : undefined });
+		// Form fields are drawn by the form layer, so they can be filled in.
+		const task = page.render({
+			canvas,
+			viewport,
+			transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : undefined,
+			annotationMode: lib.AnnotationMode.ENABLE_FORMS
+		});
 		view.task = task;
 		try {
 			await task.promise;
 		} catch {
 			return; // Cancelled by a newer render.
 		}
-		if (view.rendered !== target) return;
+		if (view.rendered !== wanted) return;
 		const text = document.createElement('div');
 		text.className = 'textLayer';
-		const lib = await loadPdfJs();
-		view.element.replaceChildren(canvas, text);
+		const forms = document.createElement('div');
+		forms.className = 'annotationLayer';
+		const layers = view.element.querySelector('.layers')!;
+		layers.replaceChildren(canvas, text, forms);
 		view.element.style.setProperty('--scale-factor', String(target));
+		view.element.style.setProperty('--total-scale-factor', String(target));
 		try {
 			await new lib.TextLayer({ textContentSource: page.streamTextContent(), container: text, viewport }).render();
 		} catch {
 			// The page stays viewable without selectable text.
+		}
+		try {
+			const annotations = await page.getAnnotations({ intent: 'display' });
+			if (annotations.length && view.rendered === wanted) {
+				const flat = viewport.clone({ dontFlip: true });
+				const layer = new lib.AnnotationLayer({
+					div: forms,
+					page,
+					viewport: flat,
+					annotationStorage: pdf.annotationStorage,
+					linkService,
+					accessibilityManager: null,
+					annotationCanvasMap: null,
+					annotationEditorUIManager: null,
+					structTreeLayer: null,
+					commentManager: null
+				});
+				await layer.render({ annotations, viewport: flat, div: forms, page, linkService: linkService as never, renderForms: true, annotationStorage: pdf.annotationStorage, imageResourcesPath: '', enableScripting: false });
+			}
+		} catch {
+			// Links and fields stay unavailable; the page still shows.
 		}
 	}
 
@@ -157,12 +254,12 @@
 					const view = views.get(i);
 					if (!view) continue;
 					view.visible = entry.isIntersecting;
-					if (view.visible && view.rendered !== scale) void render(i, view);
+					if (view.visible && view.rendered !== key()) void render(i, view);
 				}
 			},
 			{ root: scroller, rootMargin: '600px 0px' }
 		);
-		const view: PageView = { element, rendered: 0, visible: false };
+		const view: PageView = { element, rendered: '', visible: false };
 		views.set(index, view);
 		observer.observe(element);
 		return {
@@ -204,13 +301,64 @@
 		setScale(scale * (event.deltaY < 0 ? 1.1 : 1 / 1.1));
 	}
 
+	const TOOL_KEYS: Record<string, PdfTool> = { v: 'select', t: 'text', e: 'edittext', p: 'ink', h: 'highlight', l: 'line', a: 'arrow', r: 'rect', o: 'ellipse', w: 'whiteout', f: 'textfield', k: 'checkbox' };
+
+	function inField(target: EventTarget | null): boolean {
+		return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+	}
+
 	function onKey(event: KeyboardEvent) {
-		if (!(event.ctrlKey || event.metaKey)) return;
-		if (event.key === '=' || event.key === '+') step(1);
-		else if (event.key === '-') step(-1);
-		else if (event.key === '0') fit = 'width';
-		else return;
+		const mod = event.ctrlKey || event.metaKey;
+		if (mod) {
+			if (event.key === '=' || event.key === '+') step(1);
+			else if (event.key === '-') step(-1);
+			else if (event.key === '0') fit = 'width';
+			else return;
+			event.preventDefault();
+			return;
+		}
+		if (!editing || inField(event.target) || event.altKey) return;
+		const selected = model.object(selection.id);
+		if (event.key === 'Escape') {
+			if (selection.id) selection.id = undefined;
+			else pdfTools.tool = 'select';
+		} else if ((event.key === 'Delete' || event.key === 'Backspace') && selected) {
+			model.remove(selected.id);
+			selection.id = undefined;
+		} else if (event.key === 'Enter' && selected?.kind === 'text') {
+			selection.editing = selected.id;
+		} else if (event.key.startsWith('Arrow') && selected) {
+			const by = event.shiftKey ? 10 : 1;
+			const [dx, dy] = { ArrowLeft: [-by, 0], ArrowRight: [by, 0], ArrowUp: [0, -by], ArrowDown: [0, by] }[event.key] ?? [0, 0];
+			const next = moved(selected, dx!, dy!);
+			model.update(selected.id, isBox(next) ? { cx: next.cx, cy: next.cy } : { points: next.points }, 'Move');
+		} else if (TOOL_KEYS[event.key.toLowerCase()] && !event.shiftKey) {
+			pdfTools.tool = TOOL_KEYS[event.key.toLowerCase()]!;
+			selection.editing = undefined;
+		} else return;
 		event.preventDefault();
+	}
+
+	/** A pasted image lands on the page in view. */
+	function onPaste(event: ClipboardEvent) {
+		if (!editing || inField(event.target)) return;
+		const file = [...(event.clipboardData?.items ?? [])].find((i) => i.type.startsWith('image/'))?.getAsFile();
+		if (!file) return;
+		event.preventDefault();
+		void insertImage(model, current - 1, file)
+			.then((o) => {
+				if (o) selection.id = o.id;
+			})
+			.catch((error) => app.reportError(error, 'Could not paste the image'));
+	}
+
+	/** Clicking the page outside objects drops the selection. */
+	function onPointerDown(event: PointerEvent) {
+		const target = event.target as Element;
+		if (!target.closest('[data-id]') && !target.closest('.text-input')) {
+			selection.id = undefined;
+			selection.editing = undefined;
+		}
 	}
 
 	async function openExternally() {
@@ -221,11 +369,14 @@
 		}
 	}
 
-	onDestroy(() => observer?.disconnect());
+	onDestroy(() => {
+		observer?.disconnect();
+		clearTimeout(noticeTimer);
+	});
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions: the page area scrolls and zooms with the keyboard -->
-<div class="viewer" onkeydown={onKey} tabindex="0" role="document" aria-label={editor.document.title}>
+<div class="viewer" onkeydown={onKey} onpaste={onPaste} tabindex="0" role="document" aria-label={editor.document.title}>
 	<HideableGroup group="documents.toolbar" label="Document Toolbar">
 		<div class="toolbar">
 			<Hideable id="documents.previousPage" label="Previous Page">
@@ -260,6 +411,10 @@
 			<Hideable id="documents.fitPage" label="Fit Page">
 				<IconButton icon={Maximize} label="Fit Page" active={fit === 'page'} onclick={() => (fit = 'page')} />
 			</Hideable>
+			{#if editing}
+				<span class="sep"></span>
+				<PdfEditBar {model} {selection} {current} part="pages" />
+			{/if}
 			<span class="spacer"></span>
 			<Hideable id="documents.title" label="Document Title">
 				{#if model.title}<span class="muted title" title={model.title}>{model.title}</span>{/if}
@@ -273,6 +428,13 @@
 		</div>
 	</HideableGroup>
 
+	{#if editing}
+		<PdfEditBar {model} {selection} {current} />
+	{:else if model.editError && model.pdf}
+		<p class="banner">{model.editError}</p>
+	{/if}
+	{#if notice}<p class="banner notice" role="status">{notice}</p>{/if}
+
 	{#if model.error}
 		<EmptyState title={model.converted ? 'Cannot show this Office file' : 'Cannot open this PDF'}>
 			<p>{model.error}</p>
@@ -283,7 +445,8 @@
 	{:else if !model.pdf}
 		<EmptyState title="Loading…" />
 	{:else}
-		<div class="pages" bind:this={scroller} bind:clientWidth={width} bind:clientHeight={height} onscroll={onScroll} onwheel={onWheel}>
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div class="pages" class:busy={model.busy} bind:this={scroller} bind:clientWidth={width} bind:clientHeight={height} onscroll={onScroll} onwheel={onWheel} onpointerdown={onPointerDown}>
 			{#each sizes as size, index (index)}
 				<div
 					class="page-box"
@@ -291,7 +454,12 @@
 					style:width="{size.w * scale}px"
 					style:height="{size.h * scale}px"
 					use:observe={index}
-				></div>
+				>
+					<div class="layers"></div>
+					{#if editing || model.objects.length}
+						<PdfPageOverlay {model} {index} {scale} {selection} {measurer} page={() => views.get(index)?.element} onnotice={showNotice} />
+					{/if}
+				</div>
 			{/each}
 		</div>
 	{/if}
@@ -299,6 +467,7 @@
 
 <style>
 	.viewer {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		height: 100%;
@@ -363,9 +532,44 @@
 		margin: 0 auto 12px;
 		background: white;
 		box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+		/* PDF.js layers size themselves with these (set by its own viewer). */
+		--scale-round-x: 1px;
+		--scale-round-y: 1px;
 	}
-	.page-box :global(canvas) {
+	.layers {
+		position: absolute;
+		inset: 0;
+	}
+	.layers :global(canvas) {
 		display: block;
+	}
+	.pages.busy {
+		cursor: progress;
+		opacity: 0.7;
+	}
+	.banner {
+		margin: 0;
+		padding: 6px 12px;
+		border-bottom: 1px solid var(--cc-border);
+		color: var(--cc-fg-muted);
+		font-size: var(--cc-font-size-sm);
+	}
+	/* Floats over the pages, so they do not move under the pointer. */
+	.banner.notice {
+		position: absolute;
+		top: 84px;
+		left: 50%;
+		z-index: 10;
+		transform: translateX(-50%);
+		border: 1px solid var(--cc-border);
+		border-radius: var(--cc-radius-sm);
+		color: var(--cc-fg);
+		background: var(--cc-bg-elevated, var(--cc-bg-editor));
+		box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
+		pointer-events: none;
+	}
+	.page-box :global(.annotationLayer) {
+		z-index: 2;
 	}
 	/* Text layer: transparent text over the canvas for selection (PDF.js layout). */
 	.page-box :global(.textLayer) {

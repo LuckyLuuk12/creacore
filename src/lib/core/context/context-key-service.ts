@@ -17,6 +17,8 @@ export const ContextKeys = {
 	activeEditorDirty: 'activeEditorDirty',
 	/** True when the active document is backed by a file path. */
 	activeEditorHasPath: 'activeEditorHasPath',
+	/** Lower-case extension of the active editor's file, without the dot. */
+	activeEditorExt: 'activeEditorExt',
 	activePanel: 'activePanel',
 	workspace: 'workspace',
 	isMac: 'isMac',

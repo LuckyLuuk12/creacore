@@ -6,9 +6,10 @@ import { pickSavePath } from '#lib/app/native.ts';
 import type { Application } from '#lib/app/application.svelte.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import Palette from '@lucide/svelte/icons/palette';
+import LayersIcon from '@lucide/svelte/icons/layers';
 import { freePath, readImage, writeImage } from '#lib/app/native-project.ts';
 import { fnv1a } from '#lib/app/undo-history.ts';
-import { basename, samePath } from '#lib/core/paths/paths.ts';
+import { basename, dirname, samePath } from '#lib/core/paths/paths.ts';
 import type { DocumentInit } from '#lib/workspace/documents/document-service.svelte.ts';
 import { IMAGE_EXTENSIONS, ImageModel, type HistorySnapshot } from './image/image-model.svelte';
 import { PaintState, paintState } from './paint-state.svelte';
@@ -55,7 +56,8 @@ function imageDocument(app: Application, path: string): DocumentInit {
 		save: async (document) => {
 			if (!model.writable) throw new Error(`.${model.extension} images cannot be saved; convert the file to PNG first`);
 			if (document.resource) model.path = document.resource;
-			await writeImage(model.path, await model.encodePng());
+			await writeImage(model.path, await model.encodeFile());
+			if (model.layered && !model.keepsLayers) mergedNotice(app, model);
 			// The history is tied to the file as written.
 			const written = await readImage(model.path);
 			model.fileHash = `${fnv1a(new Uint8Array(written))}-${written.byteLength}`;
@@ -63,6 +65,35 @@ function imageDocument(app: Application, path: string): DocumentInit {
 			model.markSaved();
 		}
 	};
+}
+
+/**
+ * Only PNG keeps layers. Saving another format writes the merged image; the
+ * layers stay while the image is open, and a layered PNG copy keeps them.
+ */
+function mergedNotice(app: Application, model: ImageModel): void {
+	const format = model.extension.toUpperCase();
+	app.notifications.notify({
+		severity: 'info',
+		title: `Saved "${basename(model.path)}" as one merged image`,
+		message: `${format} files cannot keep layers. The layers stay until you close the image; save a layered PNG copy to keep them.`,
+		source: 'Image',
+		actions: [{ label: 'Save Layered PNG Copy…', primary: true, run: () => void saveLayeredCopy(app, model) }]
+	});
+}
+
+/** Writes the image with its layers to a PNG the user picks, and opens it. */
+async function saveLayeredCopy(app: Application, model: ImageModel): Promise<void> {
+	const name = `${basename(model.path).replace(/\.[^.]+$/, '')}.png`;
+	const path = await pickSavePath({ title: 'Save Layered PNG Copy', defaultPath: model.untitled ? name : `${dirname(model.path)}/${name}`, filters: [{ name: 'PNG image', extensions: ['png'] }] });
+	if (!path) return;
+	try {
+		await writeImage(path, await model.encodeFile(true));
+		app.project.notifyChanged([dirname(path)]);
+		await app.run('file.openPath', path);
+	} catch (error) {
+		app.reportError(error, 'Could not save the layered copy');
+	}
 }
 
 /** Size of a new image (pixels); resize it in the Properties panel. */
@@ -97,7 +128,7 @@ function untitledImageDocument(app: Application): DocumentInit {
 				model.path = path;
 				model.untitled = false;
 			}
-			await writeImage(model.path, await model.encodePng());
+			await writeImage(model.path, await model.encodeFile());
 			model.markSaved();
 			app.documents.notifyContentChanged(document);
 		}
@@ -132,14 +163,14 @@ async function newImage(app: Application): Promise<void> {
 
 /**
  * Graphics module (spec §7.3, §8): the image editor (the default editor for
- * image files) with painting tools, the Colours and Properties panels, and
- * image comparison. The 3D editor (Three.js) follows.
+ * image files) with painting tools and layers, the Colours, Layers and
+ * Properties panels, and image comparison. The 3D editor (Three.js) follows.
  */
 export const graphicsModule: ModuleDefinition = {
 	id: 'graphics',
 	name: 'Graphics',
 	category: 'Editors',
-	description: 'Image editor with brushes, fill, shapes, text, selections, effects, resizing and undo history; image comparison.',
+	description: 'Image editor with layers, brushes, fill, shapes, text, selections, effects, resizing and undo history; image comparison.',
 	activationEvents: ['onWorkspace:graphics'],
 
 	register(ctx) {
@@ -204,6 +235,16 @@ export const graphicsModule: ModuleDefinition = {
 				component: () => import('./panels/PropertiesPanel.svelte')
 			})
 		);
+		subs.add(
+			app.panels.register({
+				id: 'graphics.layers',
+				title: 'Layers',
+				icon: LayersIcon,
+				defaultLocation: 'right',
+				owner: ctx.id,
+				component: () => import('./panels/LayersPanel.svelte')
+			})
+		);
 		// Undo and redo wherever focus is (a panel, the options bar), not only on the canvas.
 		const activeImage = () => {
 			const model = app.editorArea.activeDocument?.model;
@@ -221,6 +262,39 @@ export const graphicsModule: ModuleDefinition = {
 			})
 		);
 		subs.add(app.menus.registerItems([{ menu: 'file', command: 'graphics.newImage', group: '1_new', order: 1 }]));
+		subs.add(
+			app.commands.register({
+				id: 'graphics.newLayer',
+				title: 'New Layer',
+				category: 'Graphics',
+				icon: LayersIcon,
+				keybinding: 'Mod+Shift+L',
+				when: imageKeys,
+				owner: ctx.id,
+				handler: () => activeImage()?.addLayer()
+			})
+		);
+		subs.add(
+			app.commands.register({
+				id: 'graphics.mergeDown',
+				title: 'Merge Layer Down',
+				category: 'Graphics',
+				keybinding: 'Mod+E',
+				when: imageKeys,
+				owner: ctx.id,
+				handler: () => activeImage()?.mergeDown()
+			})
+		);
+		subs.add(
+			app.commands.register({
+				id: 'graphics.flatten',
+				title: 'Flatten Image',
+				category: 'Graphics',
+				when: `activeEditorType == ${IMAGE_EDITOR}`,
+				owner: ctx.id,
+				handler: () => activeImage()?.flatten()
+			})
+		);
 		subs.add(
 			app.commands.register({
 				id: 'graphics.undo',
@@ -254,7 +328,7 @@ export const graphicsModule: ModuleDefinition = {
 				editorTypes: [IMAGE_EDITOR, COMPARE_EDITOR],
 				layout: {
 					left: { size: 260, groups: [{ panels: ['explorer.panel', 'git.panel', 'workbench.openEditors'] }] },
-					right: { size: 280, groups: [{ panels: ['graphics.colors'] }, { panels: ['graphics.properties'] }] },
+					right: { size: 280, groups: [{ panels: ['graphics.colors'] }, { panels: ['graphics.layers', 'graphics.properties'] }] },
 					bottom: { size: 220, collapsed: true, groups: [{ panels: ['terminal.panel', 'workbench.output', 'workbench.notifications'] }] }
 				}
 			})

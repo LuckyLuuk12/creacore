@@ -139,8 +139,7 @@
 		const ctx = view.getContext('2d')!;
 		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 		ctx.clearRect(0, 0, w, h);
-		const source = model.canvas;
-		if (!source || !model.loaded) return;
+		if (!model.layers.length || !model.loaded) return;
 		const o = origin();
 		const W = model.width * zoom;
 		const H = model.height * zoom;
@@ -149,11 +148,21 @@
 		ctx.fillStyle = model.transparent ? (checkerPattern(ctx) ?? '#fff') : '#ffffff';
 		ctx.fillRect(o.x, o.y, W, H);
 
-		// The image, with the stroke in progress and floating pixels.
+		// The visible layers, bottom first; the active one with the stroke in progress and floating pixels.
 		ctx.save();
 		ctx.setTransform(dpr * zoom, 0, 0, dpr * zoom, dpr * o.x, dpr * o.y);
 		ctx.imageSmoothingEnabled = zoom < 1;
-		if (painter.active && painter.layer && painter.erasing) {
+		const active = model.activeLayer;
+		for (const layer of model.layers) {
+			if (!layer.visible || layer.opacity <= 0) continue;
+			const working = layer === active && ((painter.active && painter.layer) || model.floating);
+			if (!working) {
+				ctx.globalAlpha = layer.opacity;
+				ctx.drawImage(layer.canvas, 0, 0);
+				continue;
+			}
+			// The active layer with what is being drawn, merged first so the layer's opacity applies to it all.
+			const source = layer.canvas;
 			scratch ??= document.createElement('canvas');
 			if (scratch.width !== source.width || scratch.height !== source.height) {
 				scratch.width = source.width;
@@ -162,22 +171,21 @@
 			const s = scratch.getContext('2d')!;
 			s.globalCompositeOperation = 'copy';
 			s.drawImage(source, 0, 0);
-			s.globalCompositeOperation = 'destination-out';
-			s.globalAlpha = painter.opacity;
-			s.drawImage(painter.layer, 0, 0);
-			s.globalAlpha = 1;
-			s.globalCompositeOperation = 'source-over';
-			ctx.drawImage(scratch, 0, 0);
-		} else {
-			ctx.drawImage(source, 0, 0);
 			if (painter.active && painter.layer) {
-				ctx.globalAlpha = painter.opacity;
-				ctx.drawImage(painter.layer, 0, 0);
-				ctx.globalAlpha = 1;
+				s.globalCompositeOperation = painter.erasing ? 'destination-out' : 'source-over';
+				s.globalAlpha = painter.opacity;
+				s.drawImage(painter.layer, 0, 0);
+				s.globalAlpha = 1;
 			}
+			s.globalCompositeOperation = 'source-over';
+			const floating = model.floating;
+			if (floating) s.drawImage(floating.canvas, floating.x, floating.y);
+			ctx.globalAlpha = layer.opacity;
+			ctx.drawImage(scratch, 0, 0);
 		}
-		const floating = model.floating;
-		if (floating) ctx.drawImage(floating.canvas, floating.x, floating.y);
+		ctx.globalAlpha = 1;
+		// Floating pixels stay visible while their layer is hidden.
+		if (model.floating && active && (!active.visible || active.opacity <= 0)) ctx.drawImage(model.floating.canvas, model.floating.x, model.floating.y);
 		ctx.restore();
 
 		// Pixel grid, once pixels are large enough to see.
@@ -217,7 +225,7 @@
 				ctx.save();
 				ctx.globalAlpha = 0.6;
 				ctx.imageSmoothingEnabled = true;
-				ctx.drawImage(source, x, y, r.w * zoom, r.h * zoom);
+				ctx.drawImage(model.merged(), x, y, r.w * zoom, r.h * zoom);
 				ctx.restore();
 			}
 			ctx.save();
@@ -333,7 +341,7 @@
 
 	// Redraw when the model, the view or the settings change.
 	$effect(() => {
-		void [model.revision, model.width, model.height, model.transparent, model.selection, model.floating, model.cropRect, zoom, panX, panY, settings.showGrid, settings.tool, imageHover];
+		void [model.revision, model.layers, model.activeId, model.width, model.height, model.transparent, model.selection, model.floating, model.cropRect, zoom, panX, panY, settings.showGrid, settings.tool, imageHover];
 		untrack(schedule);
 	});
 
@@ -493,8 +501,8 @@
 		const x = Math.floor(p.x);
 		const y = Math.floor(p.y);
 		if (x < 0 || y < 0 || x >= model.width || y >= model.height) return;
-		const [r, g, b, a] = model.ctx.getImageData(x, y, 1, 1).data;
-		const hex = toHex([r!, g!, b!, a!]);
+		// The colour as shown: all visible layers together.
+		const hex = toHex(model.pixelAt(x, y));
 		paint.update(secondary ? { secondary: hex } : { primary: hex });
 		if (previousTool && previousTool !== 'picker') paint.update({ tool: previousTool });
 	}
@@ -767,6 +775,11 @@
 		}
 		if (event.button !== 0 && event.button !== 2) return;
 		if (!canEdit()) return;
+		const hidden = model.activeLayer && !model.activeLayer.visible ? model.activeLayer : undefined;
+		if (hidden && tool !== 'crop' && tool !== 'picker') {
+			app.notifications.info(`The layer "${hidden.name}" is hidden. Show it in the Layers panel to draw on it.`);
+			return;
+		}
 		const secondary = event.button === 2;
 		if (text) {
 			commitText();
@@ -1056,6 +1069,7 @@
 		<span>
 			{#if pointer && pointer.x >= 0 && pointer.y >= 0 && pointer.x < model.width && pointer.y < model.height}{Math.floor(pointer.x)}, {Math.floor(pointer.y)} ·
 			{/if}{#if model.selection}selection {model.selection.w} × {model.selection.h} ·
+			{/if}{#if model.layers.length > 1}layer "{model.activeLayer?.name}" ·
 			{/if}{model.width} × {model.height} px · {model.extension.toUpperCase()}{model.vector ? ' (view only)' : ''}{editor.document.dirty ? ' · edited' : ''}
 		</span>
 	</div>

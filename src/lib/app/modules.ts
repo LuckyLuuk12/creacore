@@ -21,6 +21,7 @@ import { discordModule } from '#lib/modules/discord/index.ts';
 import { externalFilesModule } from '#lib/modules/external-files/index.ts';
 import { vscodeModule } from '#lib/modules/vscode/index.ts';
 import { spotifyModule } from '#lib/modules/spotify/index.ts';
+import { blockbenchModule } from '#lib/modules/blockbench/index.ts';
 
 /**
  * Internal modules compiled into the application. Every module except the
@@ -50,5 +51,6 @@ export const builtinModules: ModuleDefinition[] = [
 	discordModule,
 	externalFilesModule,
 	vscodeModule,
-	spotifyModule
+	spotifyModule,
+	blockbenchModule
 ];

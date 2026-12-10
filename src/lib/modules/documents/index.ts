@@ -15,12 +15,29 @@ function viewerDocument(app: Application, typeId: string, path: string): Documen
 	const existing = app.documents.all().find((d) => d.resource && samePath(d.resource, path) && d.typeId === typeId);
 	const model = new DocumentModel(path);
 	models.add(model);
+	// The tab shows unsaved edits.
+	model.onChange(() => {
+		const document = app.documents.all().find((d) => d.model === model);
+		if (document && document.dirty !== model.dirty) {
+			document.dirty = model.dirty;
+			app.documents.notifyContentChanged(document);
+		}
+	});
 	return {
 		typeId,
 		title: basename(path),
 		resource: path,
 		singletonKey: existing?.singletonKey ?? `${typeId}:${path}`,
-		model
+		model,
+		// Office files are shown through a converted PDF and cannot be saved here.
+		save:
+			typeId === PDF_VIEWER
+				? async (document) => {
+						await model.save(document.resource ?? path);
+						document.dirty = model.dirty;
+						app.documents.notifyContentChanged(document);
+					}
+				: undefined
 	};
 }
 
@@ -34,16 +51,16 @@ const session = (typeId: string) => ({
 });
 
 /**
- * Document viewers: PDFs with PDF.js, and Word, Excel, PowerPoint and
- * OpenDocument files converted to PDF by LibreOffice when it is installed.
- * Viewing only; editing stays with the program that made the file
- * ("Open in Default App").
+ * Documents: a PDF editor (PDF.js shows, pdf-lib writes) with text, images,
+ * drawing, shapes, covering, form fields to fill or add, and page changes;
+ * and Word, Excel, PowerPoint and OpenDocument files converted to PDF by
+ * LibreOffice when it is installed, view only.
  */
 export const documentsModule: ModuleDefinition = {
 	id: 'documents',
-	name: 'Document Viewer',
+	name: 'Documents',
 	category: 'Editors',
-	description: 'PDF viewer, and Office files (Word, Excel, PowerPoint) shown as PDFs through LibreOffice.',
+	description: 'PDF editor (text, images, drawing, shapes, form fields, pages), and Office files (Word, Excel, PowerPoint) shown as PDFs through LibreOffice.',
 
 	register(ctx) {
 		const { app, subscriptions: subs } = ctx;
@@ -58,8 +75,17 @@ export const documentsModule: ModuleDefinition = {
 				}
 			})
 		);
+		// Undo and Redo for PDF edits, wherever focus is in the window (a page
+		// change disables its button while it runs, which drops focus).
+		const activePdf = () => {
+			const model = app.editorArea.activeDocument?.model;
+			return model instanceof DocumentModel && model.editable ? model : undefined;
+		};
+		const pdfKeys = `activeEditorType == ${PDF_VIEWER} && !inputFocus`;
+		subs.add(app.commands.register({ id: 'documents.undo', title: 'Undo PDF Edit', category: 'Documents', keybinding: 'Mod+Z', when: pdfKeys, owner: ctx.id, handler: () => activePdf()?.undo() }));
+		subs.add(app.commands.register({ id: 'documents.redo', title: 'Redo PDF Edit', category: 'Documents', keybinding: ['Mod+Y', 'Mod+Shift+Z'], when: pdfKeys, owner: ctx.id, handler: () => activePdf()?.redo() }));
 		for (const [typeId, label, extensions] of [
-			[PDF_VIEWER, 'PDF', PDF_EXTENSIONS],
+			[PDF_VIEWER, 'PDF Editor', PDF_EXTENSIONS],
 			[OFFICE_VIEWER, 'Office Document (PDF preview)', OFFICE_EXTENSIONS]
 		] as const) {
 			const s = session(typeId);

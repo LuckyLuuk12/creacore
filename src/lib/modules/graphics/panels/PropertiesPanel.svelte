@@ -41,6 +41,7 @@
 			['File size', model.bytes ? bytes(model.bytes) : ''],
 			['Saving', model.vector ? 'View only (vector)' : model.writable ? 'Saves back to this format' : 'Read only format'],
 			['Canvas', model.transparent ? 'Transparent' : 'White (saved flattened)'],
+			['Layers', model.layers.length > 1 ? `${model.layers.length}${model.keepsLayers ? ', kept when saved' : ', merged when saved'}` : ''],
 			['History', edits || 'No edits'],
 			['Folder', dirname(model.path)]
 		].filter(([, value]) => value);

@@ -55,6 +55,30 @@ pub fn known_paths(app: tauri::AppHandle) -> KnownPaths {
 
 const MAX_BINARY_FILE: u64 = 512 * 1024 * 1024;
 
+/// Writes raw bytes to a file (edited PDFs). Body: the bytes. Header
+/// `x-path`: the URI-encoded target path.
+#[tauri::command]
+pub async fn file_write_bytes(request: tauri::ipc::Request<'_>) -> AppResult<()> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(AppError::InvalidArgument("expected file bytes".into()));
+    };
+    let header = request
+        .headers()
+        .get("x-path")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| AppError::InvalidArgument("missing path".into()))?;
+    let path = PathBuf::from(crate::commands::images::percent_decode(header)?);
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if path.is_dir() {
+            return Err(AppError::InvalidArgument("path is a folder".into()));
+        }
+        write_atomic(&path, &bytes).map_err(AppError::from)
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
 /// Raw bytes of a file (also inside a browsed archive), sent as a binary body.
 #[tauri::command]
 pub async fn file_read_bytes(path: String) -> AppResult<tauri::ipc::Response> {

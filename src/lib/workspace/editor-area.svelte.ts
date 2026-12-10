@@ -7,6 +7,7 @@ import { DisposableStore, toDisposable, type Disposable } from '#lib/core/lifecy
 import type { Logger } from '#lib/core/logging/log-service.ts';
 import { MenuIds, isSubmenu, type MenuRegistry } from '#lib/core/menus/menu-registry.ts';
 import { evaluateWhen } from '#lib/core/context/when.ts';
+import { extname } from '#lib/core/paths/paths.ts';
 import type { DocumentInit, DocumentService, EditorDocument } from './documents/document-service.svelte';
 import type { EditorHandle, EditorRegistry } from './registry/editor-registry';
 import { SvelteContentRenderer, SvelteTabRenderer } from './dockview/svelte-renderer.svelte';
@@ -467,6 +468,7 @@ export class EditorAreaService implements Disposable {
 		context.set(ContextKeys.activeEditor, viewId);
 		context.set(ContextKeys.activeEditorType, document?.typeId);
 		context.set(ContextKeys.activeEditorHasPath, !!document?.resource);
+		context.set(ContextKeys.activeEditorExt, document?.resource ? extname(document.resource) : '');
 		this.deps.events.emit('editor:activeChanged', { viewId, documentId: document?.id });
 	}
 

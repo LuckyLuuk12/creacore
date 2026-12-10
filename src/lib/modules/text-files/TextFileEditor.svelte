@@ -24,6 +24,9 @@
 	import { registerCodeView } from './code/views';
 	import { languageFeatures } from './code/intelligence.svelte';
 	import type { TextFileModel } from './model.svelte';
+	import { textFileBars, type TextFileBar } from './bars.svelte';
+	import { extname } from '#lib/core/paths/paths.ts';
+	import X from '@lucide/svelte/icons/x';
 
 	/** Code and text editor (CodeMirror 6): highlighting, folding, search, multiple cursors. */
 	let { editor }: EditorProps = $props();
@@ -306,6 +309,22 @@
 		if (editor.visible) queueMicrotask(() => view?.focus());
 	});
 
+	// A bar offering another editor for this file (other modules add them).
+	let bar = $state<TextFileBar | undefined>(undefined);
+	let dismissed = $state(new Set<string>());
+	$effect(() => {
+		const path = editor.document.resource;
+		const text = model.text;
+		const candidates = path ? textFileBars.filter((b) => b.extensions.includes(extname(path)) && !dismissed.has(b.id)) : [];
+		if (!path || !candidates.length) {
+			bar = undefined;
+			return;
+		}
+		// Typing should not test the file on every key.
+		const timer = setTimeout(() => (bar = candidates.find((b) => b.matches(path, text))), bar ? 400 : 0);
+		return () => clearTimeout(timer);
+	});
+
 	function onClick(event: MouseEvent) {
 		if (!(event.ctrlKey || event.metaKey) || !view) return;
 		const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
@@ -316,6 +335,15 @@
 </script>
 
 <div class="text-file" style:--cc-code-font-size="{config.fontSize}px">
+	{#if bar}
+		{@const Icon = bar.icon}
+		<div class="file-bar" role="status">
+			{#if Icon}<Icon size={14} aria-hidden="true" />{/if}
+			<span class="file-bar-message">{bar.message}</span>
+			<button type="button" class="file-bar-action" onclick={() => bar && editor.document.resource && bar.run(editor.document.resource)}>{bar.action}</button>
+			<button type="button" class="file-bar-close" aria-label="Hide this bar" title="Hide this bar" onclick={() => bar && (dismissed = new Set([...dismissed, bar.id]))}><X size={13} /></button>
+		</div>
+	{/if}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div class="code" bind:this={host} onmousedown={onClick}></div>
 	<div class="footer">
@@ -336,6 +364,48 @@
 		flex-direction: column;
 		height: 100%;
 		background: var(--cc-bg-editor);
+	}
+	.file-bar {
+		display: flex;
+		align-items: center;
+		gap: var(--cc-space-3, 8px);
+		padding: 4px var(--cc-space-5, 12px);
+		border-bottom: var(--cc-border-width) solid var(--cc-border);
+		background: var(--cc-accent-muted);
+		color: var(--cc-fg);
+		font-size: var(--cc-font-size-sm);
+	}
+	.file-bar-message {
+		flex: 1;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.file-bar-action {
+		height: 22px;
+		padding: 0 10px;
+		border: none;
+		border-radius: var(--cc-radius-sm);
+		background: var(--cc-accent);
+		color: var(--cc-accent-fg, #fff);
+		font: inherit;
+		cursor: pointer;
+	}
+	.file-bar-close {
+		display: grid;
+		place-items: center;
+		width: 22px;
+		height: 22px;
+		padding: 0;
+		border: none;
+		border-radius: var(--cc-radius-sm);
+		background: none;
+		color: var(--cc-fg-muted);
+		cursor: pointer;
+	}
+	.file-bar-close:hover {
+		background: var(--cc-bg-hover);
+		color: var(--cc-fg);
 	}
 	.code {
 		flex: 1;

@@ -75,8 +75,8 @@ export class Painter {
 		this.#color = secondary ? settings.secondary : settings.primary;
 		this.#fill = secondary ? settings.primary : settings.secondary;
 		this.opacity = settings.opacity;
-		this.erasing = tool === 'eraser' && this.model.transparent;
-		if (tool === 'eraser' && !this.model.transparent) this.#color = '#ffffff';
+		this.erasing = tool === 'eraser' && this.model.clearsToTransparent;
+		if (tool === 'eraser' && !this.model.clearsToTransparent) this.#color = '#ffffff';
 		this.#start = this.#last = point;
 		this.#dirty = undefined;
 		const ctx = this.#prepare();

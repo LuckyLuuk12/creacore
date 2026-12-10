@@ -165,6 +165,7 @@ pub fn run() {
             commands::git::git_remotes,
             commands::images::image_write,
             commands::files::file_write_text,
+            commands::files::file_write_bytes,
             commands::files::known_paths,
             commands::terminal::terminal_spawn,
             commands::terminal::terminal_write,
