@@ -11,6 +11,7 @@
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import { resetFormats } from './convert';
+	import { webFormats, type WebFormat } from './p2r3/client';
 
 	let {}: EditorProps = $props();
 	const app = getApp();
@@ -48,11 +49,42 @@
 		app.notifications.info('Copied the install command', command);
 	}
 
-	const categories = $derived.by(() => {
+	/** Formats of p2r3/convert, which does most conversions. */
+	let web = $state<WebFormat[]>([]);
+	let webError = $state<string | undefined>(undefined);
+	let webLoading = $state(true);
+
+	const webCategories = $derived.by(() => {
+		const map = new Map<string, WebFormat[]>();
+		for (const f of web) {
+			const name = f.categories[0] ?? 'other';
+			map.set(name, [...(map.get(name) ?? []), f]);
+		}
+		return [...map.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([name, list]) => [name, list.sort((a, b) => a.name.localeCompare(b.name))] as const);
+	});
+
+	/** Formats only the installed programs know. */
+	const nativeOnly = $derived.by(() => {
+		const known = new Set(web.map((f) => f.extension.toLowerCase()));
 		const map = new Map<string, ConvertFormat[]>();
-		for (const f of formats) map.set(f.category, [...(map.get(f.category) ?? []), f]);
+		for (const f of formats) {
+			if (f.extensions.some((e) => known.has(e))) continue;
+			map.set(f.category, [...(map.get(f.category) ?? []), f]);
+		}
 		return [...map.entries()];
 	});
+
+	async function loadWeb() {
+		webLoading = true;
+		webError = undefined;
+		try {
+			web = await webFormats();
+		} catch (e) {
+			webError = e instanceof Error ? e.message : String(e);
+		} finally {
+			webLoading = false;
+		}
+	}
 
 	async function load(refresh = false) {
 		if (!converter.available()) return;
@@ -72,24 +104,39 @@
 
 	$effect(() => {
 		void load();
+		void loadWeb();
 	});
+
+	const direction = (f: WebFormat) => (f.from && f.to ? 'reads and writes' : f.from ? 'reads only' : 'writes only');
 </script>
 
 <div class="tools">
 	<header>
 		<h1>Conversion Tools</h1>
-		<IconButton icon={RefreshCw} size={14} label="Search for tools again" disabled={loading || !converter.available()} onclick={() => load(true)} />
+		<IconButton icon={RefreshCw} size={14} label="Search for tools again" disabled={loading} onclick={() => load(true)} />
 	</header>
+	<p class="intro">
+		Files are converted with <strong>convert.to.it</strong> (p2r3/convert), built into the app. It finds a chain of its tools from the
+		source format to the target, preferring routes that lose no quality, and runs on this computer. Use "Convert To…" in the explorer or
+		on an editor tab, or rename a file to another extension.
+	</p>
+	{#if webLoading}
+		<p class="message">Loading convert.to.it…</p>
+	{:else if webError}
+		<p class="message">{webError}</p>
+	{:else}
+		<p class="message">{web.length} formats: {web.filter((f) => f.from).length} it reads and {web.filter((f) => f.to).length} it writes.</p>
+	{/if}
+
+	<h2>Installed programs</h2>
 	{#if !converter.available()}
-		<p class="message">The converter runs in the desktop app. It is not available in the browser preview.</p>
+		<p class="message">Installed programs are used in the desktop app only.</p>
 	{:else if error}
 		<p class="message">{error}</p>
 	{:else}
 		<p class="intro">
-			Files are converted through a chain of tools: the converter finds the best route from the source format to the target, preferring
-			routes that lose no quality. Built-in converters handle common images, SVG, PDF output, data files (JSON, YAML, TOML, CSV) and
-			Markdown. Install the tools below to unlock audio, video, office documents and many more image formats. Use "Convert To…" in the explorer or on an editor tab, or rename a file to another
-			extension.
+			When convert.to.it has no route or its route fails, these programs are tried (unless "Use Installed Programs" is off). FFmpeg is
+			the main one: convert.to.it's own FFmpeg cannot run inside the app, so most video conversions need it.
 		</p>
 		<ul class="list">
 			{#each tools as tool (tool.id)}
@@ -126,8 +173,24 @@
 				<span>Each installer opens in its own window; some ask for permission.</span>
 			</p>
 		{/if}
-		<h2>Known formats</h2>
-		{#each categories as [category, list] (category)}
+	{/if}
+
+	{#if web.length}
+		<h2>Formats</h2>
+		{#each webCategories as [category, list] (category)}
+			<section>
+				<h3>{category}</h3>
+				<p class="formats">
+					{#each list as f (f.id)}
+						<span class="format" class:one-way={!(f.from && f.to)} title={`.${f.extension} · ${f.mime} · ${direction(f)}`}>{f.name}</span>
+					{/each}
+				</p>
+			</section>
+		{/each}
+	{/if}
+	{#if nativeOnly.length}
+		<h2>Formats only the installed programs know</h2>
+		{#each nativeOnly as [category, list] (category)}
 			<section>
 				<h3>{category}</h3>
 				<p class="formats">
@@ -256,6 +319,9 @@
 		flex-wrap: wrap;
 		gap: var(--cc-space-1);
 		margin: 0;
+	}
+	.format.one-way {
+		border-style: dashed;
 	}
 	.format {
 		padding: 1px var(--cc-space-2);

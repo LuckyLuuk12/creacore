@@ -17,8 +17,9 @@
 		"#lib/*": "./src/lib/*"
 	},
 	"scripts": {
-		"dev": "bun run build:node-host && vite dev",
-		"build": "bun run build:node-host && vite build",
+		"dev": "bun run build:node-host && bun scripts/build-convert.ts --optional && vite dev",
+		"build": "bun run build:node-host && bun run build:convert && vite build",
+		"build:convert": "bun scripts/build-convert.ts",
 		"build:node-host": "bun build src/lib/modules/vscode/host/node-host.ts --target=node --format=cjs --outfile=src-tauri/resources/vscode-node-host.cjs",
 		"preview": "vite preview",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",

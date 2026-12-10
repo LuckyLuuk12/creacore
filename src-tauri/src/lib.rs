@@ -16,6 +16,7 @@ pub mod project;
 pub mod git;
 pub mod convert;
 pub mod media;
+pub mod p2r3;
 pub mod preview;
 pub mod file_types;
 pub mod thumbnails;
@@ -105,6 +106,11 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("media", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             std::thread::spawn(move || responder.respond(app.state::<media::MediaServer>().respond(&request)));
+        })
+        // The p2r3/convert build the converter calls (see p2r3.rs).
+        .register_asynchronous_uri_scheme_protocol("p2r3", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            std::thread::spawn(move || responder.respond(p2r3::respond(&app, &request)));
         })
         .setup(|app| {
             let store = storage::StateStore::new(commands::app::state_dir(app.handle()));

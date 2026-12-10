@@ -21,7 +21,7 @@ old one.
 | [0013](0013-project-folder-and-file-operations.md) | Project folders, file operations, side panels keep their size, "Layout" name | Accepted |
 | [0014](0014-explorer.md) | Explorer with compact paths and grouped files | Accepted |
 | [0015](0015-source-control.md) | Source control through the git command line | Accepted |
-| [0016](0016-file-converter.md) | File converter with a graph of formats, also on rename | Accepted |
+| [0016](0016-file-converter.md) | File converter with a graph of formats, also on rename | Accepted, partly superseded by 0038 |
 | [0017](0017-editor-resolver-and-image-editor.md) | Files open in the editor for their type; images in the graphics module's image editor | Accepted |
 | [0018](0018-code-editor-and-file-icons.md) | Code editor on CodeMirror 6 with navigation; Material file icons | Accepted |
 | [0019](0019-accounts-through-git-credential-manager.md) | Accounts and publishing through git's credential manager | Accepted |
@@ -42,3 +42,4 @@ old one.
 | [0035](0035-image-layers.md) | Image layers, kept in PNG files as a private chunk beside the merged image | Accepted |
 | [0036](0036-pdf-editing.md) | PDF editing: objects drawn on save and kept in the file so they stay editable | Accepted |
 | [0037](0037-blockbench-models.md) | Blockbench models: an opt-in 3D editor for bbmodel, Java and Bedrock models, with image export | Accepted |
+| [0038](0038-p2r3-convert.md) | Converting with p2r3/convert in a hidden frame, installed programs as the fallback | Accepted |

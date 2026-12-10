@@ -1,16 +1,17 @@
 import Repeat from '@lucide/svelte/icons/repeat';
 import type { Application } from '#lib/app/application.svelte.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
-import { converter, nativeErrorMessage } from '#lib/app/native-project.ts';
+import { OperationCancelledError } from '#lib/core/notifications/notification-service.ts';
 import { MenuIds } from '#lib/core/menus/menu-registry.ts';
-import { basename } from '#lib/core/paths/paths.ts';
+import { basename, dirname } from '#lib/core/paths/paths.ts';
 import { openSingletonEditor, type SingletonEditorModel } from '#lib/modules/workbench/editors/open.svelte.ts';
-import { convertOnRename, describeSteps, formatOf, freeTarget, runConversion } from './convert';
+import { convertOnRename, describeTarget, formatLabel, freeTarget, listTargets, runConversion } from './convert';
 
 declare module '#lib/core/settings/settings-service.ts' {
 	interface SettingValues {
 		'converter.convertOnRename': boolean;
 		'converter.keepOriginal': boolean;
+		'converter.useNativeTools': boolean;
 	}
 }
 
@@ -27,9 +28,10 @@ function fileOf(app: Application, arg: unknown): string | undefined {
 }
 
 /**
- * Converts files between formats by finding the cheapest chain of
- * converters (built-in, ffmpeg, ImageMagick, pandoc, LibreOffice) through a
- * graph of formats. Also converts when a rename changes the extension.
+ * Converts files between formats with p2r3/convert ("Convert to it!"),
+ * which finds a chain of its tools through a graph of about 770 formats.
+ * Installed programs (FFmpeg, ImageMagick, pandoc, LibreOffice) are the
+ * fallback. Also converts when a rename changes the extension.
  */
 export const converterModule: ModuleDefinition = {
 	id: 'converter',
@@ -40,7 +42,7 @@ export const converterModule: ModuleDefinition = {
 
 	register(ctx) {
 		const { app, subscriptions: subs, id } = ctx;
-		app.context.set('converterAvailable', converter.available());
+		app.context.set('converterAvailable', true);
 		subs.add(
 			app.settings.register([
 				{
@@ -58,6 +60,14 @@ export const converterModule: ModuleDefinition = {
 					category: 'Converter',
 					type: 'boolean',
 					default: false
+				},
+				{
+					key: 'converter.useNativeTools',
+					title: 'Use Installed Programs',
+					description: 'Also convert with installed programs (FFmpeg, ImageMagick, pandoc, LibreOffice) when convert.to.it has no route or its route fails. Video and audio through FFmpeg only work this way in the app.',
+					category: 'Converter',
+					type: 'boolean',
+					default: true
 				}
 			])
 		);
@@ -114,16 +124,16 @@ export const converterModule: ModuleDefinition = {
 				}
 				let targets;
 				try {
-					targets = await converter.targets(source);
+					targets = await app.notifications.withProgress({ title: 'Looking up conversions', source: 'Converter' }, () => listTargets(app, source));
 				} catch (error) {
-					app.notifications.error('Could not list conversions', nativeErrorMessage(error));
+					app.notifications.error('Could not list conversions', error instanceof Error ? error.message : String(error));
 					return;
 				}
 				if (!targets.length) {
-					const format = await formatOf(source);
+					const label = await formatLabel(source);
 					app.notifications.warn(
 						`No conversions for "${basename(source)}"`,
-						format ? `Nothing converts ${format.label} with the installed tools.` : 'The converter does not know this file format.'
+						label ? `Nothing converts ${label}.` : 'The converter does not know this file format.'
 					);
 					return;
 				}
@@ -131,23 +141,25 @@ export const converterModule: ModuleDefinition = {
 					placeholder: `Convert ${basename(source)} to…`,
 					items: [
 						...targets.map((t) => ({
-							id: t.format.id,
-							label: t.format.label,
-							description: `.${t.format.extensions[0]}`,
-							hint: describeSteps(t.steps),
-							group: t.format.category
+							id: t.key,
+							label: t.label,
+							description: `.${t.extension}`,
+							hint: describeTarget(t),
+							group: t.category
 						})),
 						{ id: '+tools', label: 'Show conversion tools…', group: 'More' }
 					]
 				});
 				if (!picked) return;
 				if (picked.id === '+tools') return app.run('converter.showTools');
-				const format = targets.find((t) => t.format.id === picked.id)!.format;
-				const target = await freeTarget(source, format.extensions[0]!);
+				const route = targets.find((t) => t.key === picked.id)!;
+				const target = await freeTarget(source, route.extension);
 				try {
-					await runConversion(app, source, target);
-					app.notifications.success(`Converted to ${format.label}`, basename(target));
+					const result = await runConversion(app, source, target, route);
+					const what = result.outputs.length > 1 ? `${result.outputs.length} files in ${basename(dirname(result.outputs[0]!))}` : basename(result.outputs[0]!);
+					app.notifications.success(`Converted to ${route.label}`, `${what} (${result.via})`);
 				} catch (error) {
+					if (error instanceof OperationCancelledError) return;
 					app.notifications.error(`Could not convert "${basename(source)}"`, error instanceof Error ? error.message : String(error));
 				}
 			})
