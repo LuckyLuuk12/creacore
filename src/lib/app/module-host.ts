@@ -29,7 +29,11 @@ export interface ModuleInfo {
 
 interface ModuleStoreData {
 	disabled: string[];
+	/** Opt-in modules (`enabledByDefault: false`) the user turned on. */
+	enabled: string[];
 }
+
+const ids = (value: unknown): string[] => (Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string') : []);
 
 /** Owns module registration, initialization and on-demand activation. */
 export class ModuleHost {
@@ -48,10 +52,10 @@ export class ModuleHost {
 			this.#store = new PersistedDocument<ModuleStoreData>(storage, {
 				key: 'modules',
 				version: 1,
-				defaults: () => ({ disabled: [] }),
+				defaults: () => ({ disabled: [], enabled: [] }),
 				validate: (raw) => {
 					const d = (raw ?? {}) as Partial<ModuleStoreData>;
-					return { disabled: Array.isArray(d.disabled) ? d.disabled.filter((id) => typeof id === 'string') : [] };
+					return { disabled: ids(d.disabled), enabled: ids(d.enabled) };
 				},
 				onError: (error, phase) => logs.scoped('modules').error(`Module state ${phase} failed`, error)
 			});
@@ -103,6 +107,7 @@ export class ModuleHost {
 		record.error = undefined;
 		this.#store?.update((d) => {
 			if (!d.disabled.includes(moduleId)) d.disabled.push(moduleId);
+			d.enabled = d.enabled.filter((id) => id !== moduleId);
 		});
 		this.logs.scoped('modules').info(`Disabled ${moduleId}`);
 		this.#tracker.notify();
@@ -115,6 +120,7 @@ export class ModuleHost {
 		for (const dependency of record.definition.dependencies ?? []) await this.enable(dependency);
 		this.#store?.update((d) => {
 			d.disabled = d.disabled.filter((id) => id !== moduleId);
+			if (record.definition.enabledByDefault === false && !d.enabled.includes(moduleId)) d.enabled.push(moduleId);
 		});
 		if (record.state !== 'disabled' && record.state !== 'disposed' && record.state !== 'failed') return;
 		record.state = 'registered';
@@ -149,10 +155,11 @@ export class ModuleHost {
 	 */
 	initializeAll(): void {
 		const disabled = new Set(this.#store?.value.disabled ?? []);
+		const enabled = new Set(this.#store?.value.enabled ?? []);
+		const off = (id: string) => disabled.has(id) || (this.#modules.get(id)?.definition.enabledByDefault === false && !enabled.has(id));
 		for (const record of this.#ordered()) {
 			if (record.state !== 'registered') continue;
-			const blocked = !record.definition.required &&
-				(disabled.has(record.definition.id) || record.definition.dependencies?.some((d) => disabled.has(d)));
+			const blocked = !record.definition.required && (off(record.definition.id) || record.definition.dependencies?.some(off));
 			if (blocked) {
 				record.state = 'disabled';
 				continue;

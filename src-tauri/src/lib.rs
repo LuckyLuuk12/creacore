@@ -19,6 +19,7 @@ pub mod media;
 pub mod preview;
 pub mod file_types;
 pub mod thumbnails;
+pub mod extensions;
 pub mod video;
 pub mod accounts;
 pub mod discord;
@@ -195,6 +196,14 @@ pub fn run() {
             commands::preview::html_preview_close,
             commands::file_types::launch_paths,
             commands::thumbnails::thumbnail,
+            commands::extensions::extensions_search,
+            commands::extensions::extensions_details,
+            commands::extensions::extensions_text,
+            commands::extensions::extensions_install,
+            commands::extensions::extensions_install_file,
+            commands::extensions::extensions_list,
+            commands::extensions::extensions_uninstall,
+            commands::extensions::extensions_read,
             commands::file_types::file_types_register,
             commands::file_types::file_types_unregister,
             commands::file_types::file_types_open_settings,

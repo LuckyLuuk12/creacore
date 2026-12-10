@@ -19,6 +19,7 @@ import { fileTypesModule } from '#lib/modules/file-types/index.ts';
 import { documentsModule } from '#lib/modules/documents/index.ts';
 import { discordModule } from '#lib/modules/discord/index.ts';
 import { externalFilesModule } from '#lib/modules/external-files/index.ts';
+import { vscodeModule } from '#lib/modules/vscode/index.ts';
 
 /**
  * Internal modules compiled into the application. Every module except the
@@ -46,5 +47,6 @@ export const builtinModules: ModuleDefinition[] = [
 	fileTypesModule,
 	documentsModule,
 	discordModule,
-	externalFilesModule
+	externalFilesModule,
+	vscodeModule
 ];

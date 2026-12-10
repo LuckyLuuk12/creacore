@@ -7,6 +7,7 @@ pub mod accounts;
 pub mod app;
 pub mod images;
 pub mod convert;
+pub mod extensions;
 pub mod file_types;
 pub mod preview;
 pub mod thumbnails;

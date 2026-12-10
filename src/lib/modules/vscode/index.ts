@@ -1,0 +1,119 @@
+import Blocks from '@lucide/svelte/icons/blocks';
+import type { ModuleDefinition } from '#lib/app/module.ts';
+import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
+import { toDisposable } from '#lib/core/lifecycle/disposable.ts';
+import { extensionHost } from './state.svelte';
+
+declare module '#lib/core/settings/settings-service.ts' {
+	interface SettingValues {
+		/** Values of settings the extensions declare, by their full key. */
+		'vscode.settings': Record<string, unknown>;
+		/** Installed extensions the user turned off, by id. */
+		'vscode.disabledExtensions': string[];
+	}
+}
+
+export const EXTENSIONS_PANEL = 'vscode.extensions';
+export const EXTENSION_DETAILS = 'vscode.extensionDetails';
+
+/** Model of the details editor: which Open VSX extension it shows. */
+export interface ExtensionDetailsModel {
+	namespace: string;
+	name: string;
+	/** Tab title (the display name), kept for session restore. */
+	title?: string;
+}
+
+/**
+ * VS Code extensions from Open VSX: browse and install them in a panel, use
+ * their themes, commands and shortcuts, and run their web versions in a
+ * sandboxed extension host. Opt-in: off until turned on in Plugins.
+ */
+export const vscodeModule: ModuleDefinition = {
+	id: 'vscode-extensions',
+	name: 'VS Code Extensions',
+	description: 'Install VS Code extensions from Open VSX: themes, commands and the web versions of extensions run in CreaCore. Experimental.',
+	category: 'Tools',
+	enabledByDefault: false,
+	activation: 'startup',
+	register({ app, subscriptions: subs, id }) {
+		const category = 'VS Code Extensions';
+		subs.add(
+			app.settings.register([
+				{ key: 'vscode.settings', title: 'Extension Settings', description: 'Values for the settings VS Code extensions declare, by their full key, as in VS Code\'s settings.json.', category, type: 'json', default: {} },
+				{ key: 'vscode.disabledExtensions', title: 'Turned Off Extensions', description: 'Installed extensions that are off, by id.', category, type: 'json', default: [] }
+			])
+		);
+		subs.add(
+			app.panels.register({
+				id: EXTENSIONS_PANEL,
+				title: 'Extensions',
+				icon: Blocks,
+				defaultLocation: 'left',
+				owner: id,
+				component: () => import('./ExtensionsPanel.svelte')
+			})
+		);
+		subs.add(
+			app.editors.register({
+				typeId: EXTENSION_DETAILS,
+				label: 'Extension',
+				icon: Blocks,
+				owner: id,
+				component: () => import('./ExtensionDetails.svelte'),
+				session: {
+					save: (document) => ({ ...(document.model as ExtensionDetailsModel) }),
+					restore: (state) => {
+						const model = state as ExtensionDetailsModel;
+						return { typeId: EXTENSION_DETAILS, title: model.title ?? model.name, singletonKey: `${EXTENSION_DETAILS}:${model.namespace}.${model.name}`, model };
+					}
+				}
+			})
+		);
+		subs.add(
+			app.toolbar.register({
+				id: 'vscode.extensions.toggle',
+				label: 'Extensions',
+				zone: ToolbarZones.start,
+				order: 40,
+				icon: Blocks,
+				command: `workbench.panel.${EXTENSIONS_PANEL}.toggle`,
+				toggled: `panelShown.${EXTENSIONS_PANEL}`,
+				owner: id
+			})
+		);
+		const commands = [
+			{ id: 'vscode.showExtensions', title: 'Show Extensions', handler: () => app.workbench.showPanel(EXTENSIONS_PANEL) },
+			{
+				id: 'vscode.installFromVsix',
+				title: 'Install Extension From VSIX…',
+				handler: async () => {
+					const { pickOpenPath } = await import('#lib/app/native.ts');
+					const path = await pickOpenPath({ title: 'Install Extension From VSIX', filters: [{ name: 'VS Code extension', extensions: ['vsix'] }] });
+					if (!path || !extensionHost.current) return;
+					const installed = await extensionHost.current.installFile(path);
+					app.notifications.success(`Installed ${installed.manifest.displayName ?? installed.manifest.name}`);
+				}
+			},
+			{ id: 'vscode.restartExtensionHost', title: 'Reload Extensions', handler: () => extensionHost.current?.restart() }
+		];
+		for (const command of commands) subs.add(app.commands.register({ ...command, category: 'Extensions', owner: id }));
+	},
+	async activate({ app, subscriptions }) {
+		const { ExtensionService } = await import('./host/service.svelte');
+		const service = new ExtensionService(app);
+		extensionHost.current = service;
+		subscriptions.add(
+			toDisposable(() => {
+				service.dispose();
+				if (extensionHost.current === service) extensionHost.current = undefined;
+			})
+		);
+		await service.start();
+	}
+};
+
+/** Opens the details of an Open VSX extension in an editor tab. */
+export function openExtensionDetails(app: import('#lib/app/application.svelte.ts').Application, namespace: string, name: string, title?: string): void {
+	app.editorArea.open({ typeId: EXTENSION_DETAILS, title: title ?? name, singletonKey: `${EXTENSION_DETAILS}:${namespace}.${name}`, model: { namespace, name, title: title ?? name } satisfies ExtensionDetailsModel });
+}

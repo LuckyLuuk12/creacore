@@ -111,8 +111,13 @@ export interface AvailableUpdate {
 	currentVersion: string;
 	notes?: string;
 	date?: string;
-	/** Downloads and installs the update, reporting progress in 0..1 when known. */
-	install(onProgress: (fraction: number | undefined) => void): Promise<void>;
+	/** Downloads the update, reporting progress in 0..1 when known. */
+	download(onProgress: (fraction: number | undefined) => void): Promise<void>;
+	/**
+	 * Installs the downloaded update. On Windows this starts the installer and
+	 * ends the app at once (it does not return), so save state before.
+	 */
+	install(): Promise<void>;
 }
 
 /** True when this build was configured with an update endpoint and key. */
@@ -132,17 +137,18 @@ export async function checkForUpdate(): Promise<AvailableUpdate | undefined> {
 		currentVersion: update.currentVersion,
 		notes: update.body,
 		date: update.date,
-		async install(onProgress) {
+		async download(onProgress) {
 			let total: number | undefined;
 			let received = 0;
-			await update.downloadAndInstall((event) => {
+			await update.download((event) => {
 				if (event.event === 'Started') total = event.data.contentLength;
 				else if (event.event === 'Progress') {
 					received += event.data.chunkLength;
 					onProgress(total ? received / total : undefined);
 				} else onProgress(1);
 			});
-		}
+		},
+		install: () => update.install()
 	};
 }
 

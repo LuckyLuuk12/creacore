@@ -37,3 +37,4 @@ old one.
 | [0030](0030-markdown-and-html-preview.md) | Markdown notes like Obsidian, with Meta Bind, and live HTML previews | Accepted |
 | [0031](0031-windows-file-types.md) | Opening files from Explorer, and registering for file types on Windows | Accepted |
 | [0032](0032-explorer-thumbnails.md) | Thumbnails and hover previews in the explorer | Accepted |
+| [0033](0033-vscode-extensions.md) | VS Code extensions from Open VSX, run in a sandboxed worker | Accepted |

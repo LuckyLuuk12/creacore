@@ -54,6 +54,8 @@ export interface ModuleDefinition {
 	category?: string;
 	/** Required modules cannot be disabled (the workbench itself). */
 	required?: boolean;
+	/** False for opt-in modules: off until the user turns them on in Extensions. */
+	enabledByDefault?: boolean;
 	/** Modules that must be active before this one activates. */
 	dependencies?: string[];
 	/** `startup` activates immediately after initialization; default is lazy. */

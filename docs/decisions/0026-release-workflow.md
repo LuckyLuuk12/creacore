@@ -30,6 +30,13 @@ with major and minor at most 255 and patch at most 65535.
   Letting every build update it raced: two builds replacing the same
   release asset failed with "Not Found" or dropped a platform. Without
   the keys releases build without the updater (ADR 0008).
+- In-app updates on Windows: the updater starts the installer and ends
+  the app at once, so the app downloads first, saves its state, then
+  installs. The NSIS hook `NSIS_HOOK_PREINSTALL`
+  (`src-tauri/windows/installer-hooks.nsh`) waits, in update mode and for
+  at most 20 seconds, until `creacore.exe` is no longer in use; checked
+  while the app was still exiting, the installer's own check reported
+  "Insufficient permissions to close CreaCore" and stopped the update.
 - `CREACORE_DISCORD_CLIENT_ID` (repository variable) is built in for
   Rich Presence (ADR 0025).
 - Tool versions live in package.json only: `packageManager` and `volta`
