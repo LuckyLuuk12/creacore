@@ -8,6 +8,7 @@
 	import FlipHorizontal from '@lucide/svelte/icons/flip-horizontal-2';
 	import FlipVertical from '@lucide/svelte/icons/flip-vertical-2';
 	import Sparkles from '@lucide/svelte/icons/sparkles';
+	import WandSparkles from '@lucide/svelte/icons/wand-sparkles';
 	import Grid from '@lucide/svelte/icons/grid-3x3';
 	import ImageOff from '@lucide/svelte/icons/image-off';
 	import ZoomIn from '@lucide/svelte/icons/zoom-in';
@@ -260,6 +261,7 @@
 					</div>
 				{/if}
 			</div></Hideable>
+			<Hideable id="graphics.option.removeBackground" label="Remove Background"><IconButton icon={WandSparkles} size={15} label="Remove Background…" disabled={!model.loaded} onclick={() => (model.removingBackground = true)} /></Hideable>
 			<span class="sep"></span>
 			<Hideable id="graphics.option.transparent" label="Transparent Canvas"><IconButton
 				icon={ImageOff}

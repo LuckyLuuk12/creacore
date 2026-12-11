@@ -187,6 +187,8 @@ export class ImageModel {
 	cropRect = $state.raw<Rect | undefined>(undefined);
 	/** Width / height the crop frame keeps, or undefined for free. */
 	cropAspect = $state<number | undefined>(undefined);
+	/** The Remove Background view is open over the canvas (view state). */
+	removingBackground = $state(false);
 
 	#entries: HistoryEntry[] = [];
 	index = $state(0);
@@ -761,6 +763,25 @@ export class ImageModel {
 		applyEffect(data, id, parseHex(primary), parseHex(secondary));
 		this.ctx.putImageData(data, rect.x, rect.y);
 		this.record(label, rect, before);
+	}
+
+	/**
+	 * Puts a cut-out of the active layer (the same size) in place: on the
+	 * layer itself, or on a new layer above it, keeping the original. Turns on
+	 * the transparent canvas so the removed background shows as transparent.
+	 */
+	applyCutout(data: ImageData, asLayer: boolean): void {
+		if (this.floating) this.commitFloating();
+		if (!this.transparent) this.setTransparent(true);
+		if (asLayer) {
+			const name = this.activeLayer?.name;
+			this.addLayer();
+			if (name) this.renameLayer(this.activeId, `${name} (no background)`);
+		}
+		const rect = { x: 0, y: 0, w: this.width, h: this.height };
+		const before = this.imageData(rect);
+		this.ctx.putImageData(data, 0, 0);
+		this.record('Remove Background', rect, before);
 	}
 
 	/** Clears the selection on the active layer to transparent, or white on the bottom of a white canvas. */

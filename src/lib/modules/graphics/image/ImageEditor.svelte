@@ -10,6 +10,7 @@
 	import { clampRect, cssColor, hardenAlpha, keepAspect, rectBetween, toHex, type Rect } from './raster';
 	import ToolStrip from './ToolStrip.svelte';
 	import OptionsBar from './OptionsBar.svelte';
+	import BackgroundRemoval from './background/BackgroundRemoval.svelte';
 
 	/**
 	 * Image editor in the spirit of Paint 3D: brushes, fill, shapes, text,
@@ -1073,10 +1074,21 @@
 			{/if}{model.width} × {model.height} px · {model.extension.toUpperCase()}{model.vector ? ' (view only)' : ''}{editor.document.dirty ? ' · edited' : ''}
 		</span>
 	</div>
+	{#if model.removingBackground && model.loaded}
+		<BackgroundRemoval
+			{model}
+			onclose={() => {
+				model.removingBackground = false;
+				schedule();
+				host?.focus();
+			}}
+		/>
+	{/if}
 </div>
 
 <style>
 	.image-editor {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		height: 100%;

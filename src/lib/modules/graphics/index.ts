@@ -1,4 +1,5 @@
 import Brush from '@lucide/svelte/icons/paintbrush';
+import WandSparkles from '@lucide/svelte/icons/wand-sparkles';
 import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
 import ImageIcon from '@lucide/svelte/icons/image';
 import ImagePlus from '@lucide/svelte/icons/image-plus';
@@ -248,7 +249,8 @@ export const graphicsModule: ModuleDefinition = {
 		// Undo and redo wherever focus is (a panel, the options bar), not only on the canvas.
 		const activeImage = () => {
 			const model = app.editorArea.activeDocument?.model;
-			return model instanceof ImageModel && model.editable ? model : undefined;
+			// The Remove Background view has its own undo and keys.
+			return model instanceof ImageModel && model.editable && !model.removingBackground ? model : undefined;
 		};
 		const imageKeys = `activeEditorType == ${IMAGE_EDITOR} && !inputFocus`;
 		subs.add(
@@ -293,6 +295,20 @@ export const graphicsModule: ModuleDefinition = {
 				when: `activeEditorType == ${IMAGE_EDITOR}`,
 				owner: ctx.id,
 				handler: () => activeImage()?.flatten()
+			})
+		);
+		subs.add(
+			app.commands.register({
+				id: 'graphics.removeBackground',
+				title: 'Remove Background',
+				category: 'Graphics',
+				icon: WandSparkles,
+				when: `activeEditorType == ${IMAGE_EDITOR}`,
+				owner: ctx.id,
+				handler: () => {
+					const model = activeImage();
+					if (model?.loaded) model.removingBackground = true;
+				}
 			})
 		);
 		subs.add(
