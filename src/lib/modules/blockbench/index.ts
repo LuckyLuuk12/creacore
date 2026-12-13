@@ -58,7 +58,8 @@ async function newModel(app: Application): Promise<void> {
 }
 
 /**
- * Blockbench models: `.bbmodel` projects open in a 3D model editor; Java
+ * Blockbench models: `.bbmodel` projects and OptiFine entity models
+ * (`.jem`, with `.jpm` parts) open in a 3D model editor; Java
  * block and item models and Bedrock geometry (JSON) open in it through
  * "Open as Blockbench Model". Opt in: turned off until the user enables it.
  */
@@ -66,7 +67,7 @@ export const blockbenchModule: ModuleDefinition = {
 	id: 'blockbench',
 	name: 'Blockbench Models',
 	category: 'Editors',
-	description: 'Edit Blockbench (.bbmodel), Minecraft Java block and item models and Bedrock geometry in 3D: cubes, groups, textures, UV, animations, and export as an image or glTF.',
+	description: 'Edit Blockbench (.bbmodel), Minecraft Java block and item models, Bedrock geometry and OptiFine entity models (.jem, .jpm) in 3D: cubes, groups, textures, UV, animations, and export as an image or glTF.',
 	enabledByDefault: false,
 
 	register(ctx) {
@@ -89,7 +90,7 @@ export const blockbenchModule: ModuleDefinition = {
 				owner: ctx.id,
 				component: () => import('./ModelEditor.svelte'),
 				files: {
-					extensions: ['bbmodel'],
+					extensions: ['bbmodel', 'jem', 'jpm'],
 					priority: 'default',
 					open: async (path) => modelDocument(app, path),
 					// JSON files are offered, never opened here unasked.
@@ -129,7 +130,7 @@ export const blockbenchModule: ModuleDefinition = {
 			])
 		);
 
-		const LABELS = { bbmodel: 'a Blockbench project', java: 'a Minecraft Java model', bedrock: 'Bedrock geometry' };
+		const LABELS = { bbmodel: 'a Blockbench project', java: 'a Minecraft Java model', bedrock: 'Bedrock geometry', optifine: 'an OptiFine entity model' };
 		let last: { text: string; found: ReturnType<typeof detectModel> } | undefined;
 		subs.add(
 			registerTextFileBar({

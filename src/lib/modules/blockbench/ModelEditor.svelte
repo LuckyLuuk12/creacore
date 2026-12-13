@@ -133,10 +133,12 @@
 	}
 
 	// Exports
-	const FORMATS: { id: ModelFormat | 'gltf'; label: string; ext: string }[] = [
+	const FORMATS: { id: ModelFormat | 'gltf' | 'jpm'; label: string; ext: string }[] = [
 		{ id: 'bbmodel', label: 'Blockbench Project (.bbmodel)', ext: 'bbmodel' },
 		{ id: 'java', label: 'Java Block/Item Model (.json)', ext: 'json' },
 		{ id: 'bedrock', label: 'Bedrock Geometry (.geo.json)', ext: 'geo.json' },
+		{ id: 'optifine', label: 'OptiFine Entity Model (.jem)', ext: 'jem' },
+		{ id: 'jpm', label: 'OptiFine Part Model (.jpm)', ext: 'jpm' },
 		{ id: 'gltf', label: 'glTF Binary (.glb)', ext: 'glb' }
 	];
 
@@ -150,7 +152,7 @@
 				const bytes = await api!.exportGltf();
 				path = await saveFile('Export glTF', name, { name: 'glTF Binary', extensions: ['glb'] }, new Blob([bytes], { type: 'model/gltf-binary' }));
 			} else {
-				const encoded = model.encode(format.id);
+				const encoded = format.id === 'jpm' ? model.encode('optifine', true) : model.encode(format.id, false);
 				warnings = encoded.warnings;
 				path = await saveFile('Export Model', name, { name: format.label, extensions: [format.ext.split('.').pop()!] }, `${encoded.text}\n`);
 			}
@@ -289,7 +291,7 @@
 			<div class="center">
 				<div class="stage">
 					<Viewport {model} {view} {tool} {animation} time={shownTime} bind:api />
-					<span class="badge">{model.data.format === 'java' ? 'Java' : model.data.format === 'bedrock' ? 'Bedrock' : model.data.modelFormat.replace(/_/g, ' ')} · {tool === 'select' ? 'Select' : TOOLS.find((t) => t.id === tool)?.label}{view.orthographic ? ' · Orthographic' : ''}</span>
+					<span class="badge">{model.data.format === 'java' ? 'Java' : model.data.format === 'bedrock' ? 'Bedrock' : model.data.format === 'optifine' ? (model.data.modelFormat === 'optifine_part' ? 'OptiFine part' : 'OptiFine') : model.data.modelFormat.replace(/_/g, ' ')} · {tool === 'select' ? 'Select' : TOOLS.find((t) => t.id === tool)?.label}{view.orthographic ? ' · Orthographic' : ''}</span>
 					{#if exporting}
 						<div class="export" role="dialog" aria-label="Export as image">
 							<div class="export-head">

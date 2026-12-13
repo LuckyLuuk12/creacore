@@ -189,7 +189,7 @@
 				<input class="text" value={data.name} onchange={(e) => model.change('Rename Model', (d) => (d.name = e.currentTarget.value.trim() || d.name))} />
 			</label>
 			<p class="note">
-				{data.format === 'java' ? 'Java block or item model' : data.format === 'bedrock' ? 'Bedrock geometry' : `Blockbench project (${data.modelFormat.replace(/_/g, ' ')})`}:
+				{data.format === 'java' ? 'Java block or item model' : data.format === 'bedrock' ? 'Bedrock geometry' : data.format === 'optifine' ? (data.modelFormat === 'optifine_part' ? 'OptiFine part model (.jpm)' : 'OptiFine entity model (.jem)') : `Blockbench project (${data.modelFormat.replace(/_/g, ' ')})`}:
 				{Object.keys(data.elements).length} elements, {Object.keys(data.groups).length} groups, {data.textures.length} textures{data.animations.length ? `, ${data.animations.length} animations` : ''}.
 			</p>
 			{#if !java}

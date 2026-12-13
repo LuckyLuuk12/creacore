@@ -24,7 +24,7 @@ const LANGUAGES: LanguageEntry[] = [
 	{ id: 'tsx', label: 'TypeScript JSX', extensions: ['tsx'], load: async () => (await import('@codemirror/lang-javascript')).javascript({ typescript: true, jsx: true }) },
 	{ id: 'javascript', label: 'JavaScript', extensions: ['js', 'mjs', 'cjs'], load: async () => (await import('@codemirror/lang-javascript')).javascript() },
 	{ id: 'jsx', label: 'JavaScript JSX', extensions: ['jsx'], load: async () => (await import('@codemirror/lang-javascript')).javascript({ jsx: true }) },
-	{ id: 'json', label: 'JSON', extensions: ['json', 'jsonc', 'json5', 'webmanifest'], names: ['.prettierrc', '.eslintrc', 'tsconfig.json'], load: async () => (await import('@codemirror/lang-json')).json() },
+	{ id: 'json', label: 'JSON', extensions: ['json', 'jsonc', 'json5', 'webmanifest', 'jem', 'jpm'], names: ['.prettierrc', '.eslintrc', 'tsconfig.json'], load: async () => (await import('@codemirror/lang-json')).json() },
 	{ id: 'html', label: 'HTML', extensions: ['html', 'htm', 'xhtml'], load: async () => (await import('@codemirror/lang-html')).html() },
 	// Svelte and Vue: HTML with script and style blocks is close enough for highlighting.
 	{ id: 'svelte', label: 'Svelte', extensions: ['svelte', 'vue', 'astro'], load: async () => (await import('@codemirror/lang-html')).html({ autoCloseTags: true }) },

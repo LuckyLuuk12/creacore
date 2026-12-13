@@ -19,6 +19,8 @@ const BY_EXTENSION: Record<string, string> = {
 	jsonc: 'jsonc',
 	json5: 'json5',
 	webmanifest: 'json',
+	jem: 'json',
+	jpm: 'json',
 	html: 'html',
 	htm: 'html',
 	xhtml: 'html',

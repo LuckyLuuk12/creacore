@@ -13,7 +13,7 @@ export type FaceName = 'north' | 'east' | 'south' | 'west' | 'up' | 'down';
 export const FACES: FaceName[] = ['north', 'east', 'south', 'west', 'up', 'down'];
 
 /** Where a model comes from, and so how it is saved. */
-export type ModelFormat = 'bbmodel' | 'java' | 'bedrock';
+export type ModelFormat = 'bbmodel' | 'java' | 'bedrock' | 'optifine';
 
 export interface Face {
 	/** [u1, v1, u2, v2] in the texture's UV units (its `uvWidth` by `uvHeight`). */
@@ -170,13 +170,13 @@ export function num(value: unknown, fallback = 0): number {
 	return typeof n === 'number' && Number.isFinite(n) ? n : fallback;
 }
 
-export function emptyModel(format: ModelFormat, modelFormat = format === 'java' ? 'java_block' : format === 'bedrock' ? 'bedrock' : 'free'): ModelData {
+export function emptyModel(format: ModelFormat, modelFormat = format === 'java' ? 'java_block' : format === 'bedrock' ? 'bedrock' : format === 'optifine' ? 'optifine_entity' : 'free'): ModelData {
 	return {
 		format,
 		modelFormat,
 		name: 'model',
 		resolution: { width: 16, height: 16 },
-		boxUv: format === 'bedrock',
+		boxUv: format === 'bedrock' || format === 'optifine',
 		elements: {},
 		groups: {},
 		root: [],

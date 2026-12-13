@@ -20,6 +20,15 @@ a model with a transparent background.
   until cubes are changed, leaves inherited cubes to the parent.
   Features a format cannot hold (meshes in Java, rotation on more than
   one axis, inflate) are written as best they can and reported.
+- OptiFine entity models (`.jem`) and part models (`.jpm`) open in the
+  editor directly. They use Blockbench's OptiFine conventions (a part's
+  pivot is minus its translate, top-level boxes are absolute, submodel
+  boxes are relative to their submodel) and are written with
+  `invertAxis: "xy"`. Parts that point to a `.jpm` with "model" are read
+  from it and saved back to it; animations, attach, scale and other keys
+  are kept as written. Textures are found in the resource pack's `assets`
+  folder or next to the model. Cube rotation is not possible in these
+  files and is reported when saving.
 - three.js draws the model with Blockbench's own conventions (ZYX
   rotation, pivots, face corner order, box UV layout), so models look
   the same as in Blockbench.

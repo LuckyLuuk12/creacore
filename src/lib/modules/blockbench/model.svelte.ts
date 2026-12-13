@@ -4,6 +4,7 @@ import { readBbmodel, writeBbmodel } from './format/bbmodel';
 import { readBedrock, writeBedrock } from './format/bedrock';
 import { detectJson } from './format/detect';
 import { readJava, resolveJava, resourceCandidates, writeJava } from './format/java';
+import { partReferences, readJem, readJpm, writeJem, writeJpm, type PartFile } from './format/optifine';
 import { applyBoxUv, autoUv } from './format/uv';
 import {
 	FACES,
@@ -23,6 +24,25 @@ import {
 } from './format/types';
 
 const MAX_STEPS = 200;
+/** Extensions stripped from a model's file name to get its name. */
+const MODEL_EXT = /\.(geo\.)?json$|\.bbmodel$|\.jem$|\.jpm$/i;
+
+/**
+ * Where an OptiFine texture path may point: "textures/entity/cow.png" is
+ * in the resource pack's assets, anything else is next to the model.
+ */
+function optifineTexture(modelPath: string, texture: string): string[] {
+	const withExt = /\.\w{3,4}$/.test(texture) ? texture : `${texture}.png`;
+	const [ns, rel] = withExt.includes(':') ? (withExt.split(':', 2) as [string, string]) : ['minecraft', withExt];
+	const path = modelPath.replace(/\\/g, '/');
+	const dir = path.slice(0, path.lastIndexOf('/'));
+	const out: string[] = [];
+	const at = path.lastIndexOf('/assets/');
+	if (at >= 0) out.push(`${path.slice(0, at)}/assets/${ns}/${rel}`);
+	out.push(joinPath(dir, rel));
+	if (at >= 0 && !rel.startsWith('optifine/')) out.push(`${path.slice(0, at)}/assets/${ns}/optifine/cem/${rel}`);
+	return out;
+}
 
 interface Step {
 	label: string;
@@ -108,11 +128,22 @@ export class BlockModel {
 	async #load(): Promise<void> {
 		try {
 			const text = await readText(this.path);
-			const name = basename(this.path).replace(/\.(geo\.)?json$|\.bbmodel$/i, '');
+			const name = basename(this.path).replace(MODEL_EXT, '');
 			let data: ModelData;
 			const notes: string[] = [];
-			if (extname(this.path) === 'bbmodel' || this.forced === 'bbmodel') data = readBbmodel(text);
-			else {
+			const ext = extname(this.path).toLowerCase();
+			if (ext === 'bbmodel' || this.forced === 'bbmodel') data = readBbmodel(text);
+			else if (ext === 'jpm') data = readJpm(JSON.parse(text) as Record<string, unknown>, name);
+			else if (ext === 'jem' || this.forced === 'optifine') {
+				const json = JSON.parse(text) as Record<string, unknown>;
+				const parts = new Map<string, PartFile>();
+				for (const ref of partReferences(json)) {
+					const part = await this.#readPart(ref);
+					if (part) parts.set(ref, part);
+					else notes.push(`The part model "${ref}" was not found, so that part is empty.`);
+				}
+				data = readJem(json, name, parts);
+			} else {
 				const json = JSON.parse(text) as Record<string, unknown>;
 				const format = this.forced ?? detectJson(json);
 				if (format === 'bbmodel') data = readBbmodel(text);
@@ -136,6 +167,24 @@ export class BlockModel {
 		this.#changed();
 	}
 
+	/** A jpm a jem part points to: next to the jem, or under the resource pack's assets. */
+	async #readPart(ref: string): Promise<PartFile | undefined> {
+		const file = /\.\w+$/.test(ref) ? ref : `${ref}.jpm`;
+		const [ns, rel] = file.includes(':') ? (file.split(':', 2) as [string, string]) : ['minecraft', file];
+		const path = this.path.replace(/\\/g, '/');
+		const candidates = [joinPath(dirname(this.path), rel)];
+		const at = path.lastIndexOf('/assets/');
+		if (at >= 0) candidates.push(`${path.slice(0, at)}/assets/${ns}/${rel}`);
+		for (const candidate of candidates) {
+			try {
+				return { path: candidate, json: JSON.parse(await readText(candidate)) as Record<string, unknown> };
+			} catch {
+				// Next place.
+			}
+		}
+		return undefined;
+	}
+
 	async #readParent(parent: string): Promise<Record<string, unknown> | undefined> {
 		for (const path of resourceCandidates(this.path, parent, 'models', 'json')) {
 			try {
@@ -151,7 +200,7 @@ export class BlockModel {
 	async #loadTextures(data: ModelData): Promise<string[]> {
 		const missing: string[] = [];
 		const dir = dirname(this.path);
-		const stem = basename(this.path).replace(/\.(geo\.)?json$|\.bbmodel$/i, '');
+		const stem = basename(this.path).replace(MODEL_EXT, '');
 		await Promise.all(
 			data.textures.map(async (t, i) => {
 				if (t.source) return;
@@ -162,6 +211,11 @@ export class BlockModel {
 				if (typeof relative === 'string' && relative) candidates.push(joinPath(dir, relative));
 				if (data.format === 'bedrock') candidates.push(joinPath(dir, `${stem}.png`), joinPath(dir, `../textures/entity/${data.name}.png`), joinPath(dir, `../../textures/entity/${data.name}.png`), joinPath(dir, `${data.name}.png`));
 				if (data.format === 'bbmodel' && t.name) candidates.push(joinPath(dir, t.name));
+				if (data.format === 'optifine') {
+					if (t.resource) candidates.push(...optifineTexture(this.path, t.resource));
+					// No texture named: OptiFine uses the entity's own, often kept next to the model.
+					else candidates.push(joinPath(dir, `${stem}.png`));
+				}
 				for (const path of candidates) {
 					try {
 						const image = await imageSource(await readImage(path));
@@ -174,7 +228,8 @@ export class BlockModel {
 						// Next place.
 					}
 				}
-				if (t.resource || t.path || candidates.length) missing.push(t.resource ?? t.name);
+				// OptiFine's stand-in for the entity's own texture is only looked for.
+				if ((t.resource || t.path || candidates.length) && !t.extra.optifineDefault) missing.push(t.resource ?? t.name);
 			})
 		);
 		return missing;
@@ -496,19 +551,29 @@ export class BlockModel {
 
 	// Files
 
-	/** The model in `format` (its own by default), with notes on what that format cannot hold. */
-	encode(format: ModelFormat = this.data!.format): { text: string; warnings: string[] } {
+	/** The model in `format` (its own by default), with notes on what that format cannot hold. `part` writes an OptiFine part (`.jpm`) instead of an entity model. */
+	encode(format: ModelFormat = this.data!.format, part = format === this.data!.format && this.data!.modelFormat === 'optifine_part'): { text: string; warnings: string[] } {
 		const data = this.data!;
 		if (format === 'bbmodel') {
-			const forBb = data.format === 'bbmodel' ? data : { ...data, modelFormat: data.format === 'java' ? 'java_block' : 'bedrock', extra: {} };
+			const forBb = data.format === 'bbmodel' ? data : { ...data, modelFormat: data.format === 'java' ? 'java_block' : data.format === 'optifine' ? data.modelFormat : 'bedrock', extra: {} };
 			return { text: writeBbmodel(forBb), warnings: [] };
 		}
 		if (format === 'java') return writeJava(data.format === 'java' ? data : { ...data, extra: {} });
+		if (format === 'optifine') {
+			const own = data.format === 'optifine' ? data : { ...data, extra: {} };
+			return part ? writeJpm(own) : writeJem(own, true);
+		}
 		return writeBedrock(data.format === 'bedrock' ? data : { ...data, extra: {} });
 	}
 
 	async save(path = this.path): Promise<string[]> {
-		const { text, warnings } = this.encode();
+		let { text, warnings } = this.encode();
+		// A jem saved in place also writes back the jpm files its parts came from.
+		if (this.data!.format === 'optifine' && this.data!.modelFormat !== 'optifine_part') {
+			const out = writeJem(this.data!, path !== this.path);
+			({ text, warnings } = out);
+			for (const file of out.files) await writeText(file.path, `${file.text}\n`);
+		}
 		await writeText(path, text.endsWith('\n') ? text : `${text}\n`);
 		this.path = path;
 		this.savedIndex = this.index;
