@@ -1,5 +1,7 @@
 # 0029: Video editor with a live preview, exported through FFmpeg
 
+Status: Accepted, extended by 0040 (higher limits, picture placement, text).
+
 **Context.** Video and audio files had no viewer, and users want basic
 editing: tracks for picture and sound, cutting, trimming, moving, speed,
 volume with fades, pictures over video, and exporting the result. The

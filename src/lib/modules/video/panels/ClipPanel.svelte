@@ -3,11 +3,37 @@
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import type { PanelProps } from '#lib/workspace/registry/panel-registry.ts';
 	import { speedSelection, unlinkSelection, volumeSelection } from '../actions';
-	import { assetOf, clipLength, formatTime, setEnvelope, SPEEDS, trackOf, withLinked } from '../timeline';
+	import { effectsOf, framed, MAX_SCALE, NO_EFFECTS, transformOf, withCenter, withCrop, withScale, type Crop, type Effects, type Transform } from '../layout';
+	import { FONTS, textImage, type TextStyle } from '../text';
+	import {
+		assetOf,
+		clipBase,
+		clipLength,
+		clipName,
+		formatTime,
+		gainToLevel,
+		isPicture,
+		levelToGain,
+		levelToSpeed,
+		MAX_GAIN,
+		MAX_SPEED,
+		MIN_SPEED,
+		setEffects,
+		setEnvelope,
+		setText,
+		setTransform,
+		SPEEDS,
+		speedToLevel,
+		trackOf,
+		withLinked,
+		type Clip,
+		type Project
+	} from '../timeline';
 	import { VideoModel } from '../video-model.svelte';
 
 	/**
-	 * Settings of the selected clip (speed, volume, volume points), or of the
+	 * Settings of the selected clip (speed, volume, volume points; for
+	 * pictures their place in the frame, crop, effects and text), or of the
 	 * whole edit when nothing is selected (frame size and rate).
 	 */
 	let {}: PanelProps = $props();
@@ -21,7 +47,14 @@
 	const clips = $derived(model ? model.project.clips.filter((c) => withLinked(model.project, model.selection).has(c.id)) : []);
 	const clip = $derived(clips[0]);
 	const sounds = $derived(model ? clips.filter((c) => trackOf(model.project, c)?.kind === 'audio') : []);
+	const pictures = $derived(model ? clips.filter((c) => isPicture(model.project, c)) : []);
+	const picture = $derived(pictures[0]);
 	const fps = $derived(model?.project.fps ?? 30);
+	const frame = $derived({ width: model?.project.width ?? 1920, height: model?.project.height ?? 1080 });
+	const t = $derived(transformOf(picture?.transform));
+	const fx = $derived(effectsOf(picture?.effects));
+	const text = $derived(picture?.text);
+	const speedable = $derived(!!clip && !clip.text && assetOf(model!.project, clip)?.kind !== 'image');
 
 	const PRESETS = [
 		{ label: '4K (3840×2160)', w: 3840, h: 2160 },
@@ -29,6 +62,15 @@
 		{ label: '720p (1280×720)', w: 1280, h: 720 },
 		{ label: 'Vertical (1080×1920)', w: 1080, h: 1920 },
 		{ label: 'Square (1080×1080)', w: 1080, h: 1080 }
+	];
+	const VOLUMES = [
+		{ label: 'Mute', v: 0 },
+		{ label: '50%', v: 0.5 },
+		{ label: '100%', v: 1 },
+		{ label: '200%', v: 2 },
+		{ label: '500%', v: 5 },
+		{ label: '1000%', v: 10 },
+		{ label: '5000%', v: 50 }
 	];
 
 	function setProject(changes: { width?: number; height?: number; fps?: number }) {
@@ -45,20 +87,58 @@
 		for (const c of sounds) project = setEnvelope(project, c.id, []);
 		model.apply(project, 'Clear Volume Points');
 	}
+
+	/** Shows a change while a slider moves; `done` makes it one undo step. */
+	function live(next: Project, label: string, done: boolean) {
+		if (!model) return;
+		model.preview(next);
+		if (done) model.commit(label);
+	}
+
+	const textSize = (c: Clip) => (c.text ? textImage(c.text) : undefined);
+	const ids = () => pictures.map((c) => c.id);
+
+	/** Changes the selected pictures' transforms; `change` gets each one's transform and size at scale 1. */
+	function transform(label: string, done: boolean, change: (t: Transform, base: { width: number; height: number }) => Transform) {
+		if (!model) return;
+		const project = model.project;
+		live(
+			setTransform(project, ids(), (current, c) => change(current, clipBase(project, c, textSize))),
+			label,
+			done
+		);
+	}
+
+	function effects(label: string, done: boolean, changes: Partial<Effects>) {
+		if (model) live(setEffects(model.project, ids(), changes), label, done);
+	}
+
+	function style(changes: Partial<TextStyle>, done = true) {
+		if (model) live(setText(model.project, ids(), changes), 'Edit Text', done);
+	}
+
+	function crop(side: keyof Crop, percent: number, done: boolean) {
+		transform('Crop Picture', done, (current, base) => withCrop(frame, base, current, { ...current.crop, [side]: percent / 100 }));
+	}
+
+	const num = (e: Event) => Number((e.currentTarget as HTMLInputElement).value);
+	const round = (n: number, digits = 1) => Math.round(n * 10 ** digits) / 10 ** digits;
+	/** Scale slider: 1% to 5000%, evenly in ratios. */
+	const scaleToLevel = (s: number) => Math.log(Math.max(0.01, s) / 0.01) / Math.log(MAX_SCALE / 0.01);
+	const levelToScale = (l: number) => 0.01 * Math.exp(l * Math.log(MAX_SCALE / 0.01));
 </script>
 
 {#if !model}
-	<EmptyState title="No video open">Select a clip in a video edit to change its speed and volume.</EmptyState>
+	<EmptyState title="No video open">Select a clip in a video edit to change it.</EmptyState>
 {:else if clip}
-	{@const asset = assetOf(model.project, clip)}
 	<div class="panel">
-		<p class="title">{asset?.name ?? 'Missing file'}{clips.length > 1 ? ` and ${clips.length - 1} more` : ''}</p>
+		<p class="title">{clipName(model.project, clip)}{clips.length > 1 ? ` and ${clips.length - 1} more` : ''}</p>
 		<dl>
 			<dt>Starts at</dt>
 			<dd>{formatTime(clip.start, fps)}</dd>
 			<dt>Length</dt>
 			<dd>{formatTime(clipLength(clip), fps)}</dd>
-			{#if asset?.kind !== 'image'}
+			{#if speedable}
 				<dt>From source</dt>
 				<dd>{formatTime(clip.in, fps)} to {formatTime(clip.out, fps)}</dd>
 			{/if}
@@ -66,26 +146,45 @@
 			<dd>{trackOf(model.project, clip)?.name}</dd>
 		</dl>
 
-		{#if asset?.kind !== 'image'}
+		{#if text && picture}
+			<h3>Text</h3>
+			<textarea class="wide-input" rows="3" value={text.content} oninput={(e) => style({ content: e.currentTarget.value }, false)} onchange={(e) => style({ content: e.currentTarget.value })}></textarea>
+			<div class="row">
+				<select class="grow" value={text.font} onchange={(e) => style({ font: e.currentTarget.value })} title="Font">
+					{#each FONTS.includes(text.font) ? FONTS : [text.font, ...FONTS] as f (f)}<option value={f} style:font-family={f}>{f}</option>{/each}
+				</select>
+				<input class="number" type="number" min="4" max="2000" value={text.size} title="Size in frame pixels" onchange={(e) => style({ size: Math.max(4, num(e)) })} />
+				<input type="color" value={text.color} title="Colour" oninput={(e) => style({ color: e.currentTarget.value }, false)} onchange={(e) => style({ color: e.currentTarget.value })} />
+			</div>
+			<div class="chips">
+				<button type="button" class:active={text.bold} onclick={() => style({ bold: !text.bold })}><b>B</b></button>
+				<button type="button" class:active={text.italic} onclick={() => style({ italic: !text.italic })}><i>I</i></button>
+				{#each ['left', 'center', 'right'] as const as a (a)}
+					<button type="button" class:active={text.align === a} onclick={() => style({ align: a })}>{a === 'left' ? 'Left' : a === 'center' ? 'Centre' : 'Right'}</button>
+				{/each}
+			</div>
+			<div class="row">
+				<span class="label">Outline</span>
+				<input type="range" min="0" max="40" step="1" value={text.outline} oninput={(e) => style({ outline: num(e) }, false)} onchange={(e) => style({ outline: num(e) })} />
+				<input type="color" value={text.outlineColor} oninput={(e) => style({ outlineColor: e.currentTarget.value }, false)} onchange={(e) => style({ outlineColor: e.currentTarget.value })} />
+			</div>
+			<div class="row">
+				<span class="label">Shadow</span>
+				<input type="range" min="0" max="80" step="1" value={text.shadow} oninput={(e) => style({ shadow: num(e) }, false)} onchange={(e) => style({ shadow: num(e) })} />
+				<input type="color" value={text.shadowColor} oninput={(e) => style({ shadowColor: e.currentTarget.value }, false)} onchange={(e) => style({ shadowColor: e.currentTarget.value })} />
+			</div>
+			<div class="row">
+				<label class="label check"><input type="checkbox" checked={text.background} onchange={(e) => style({ background: e.currentTarget.checked })} /> Box</label>
+				<input type="range" min="0" max="100" step="1" disabled={!text.background} value={Math.round(text.backgroundOpacity * 100)} title="Box opacity" oninput={(e) => style({ backgroundOpacity: num(e) / 100 }, false)} onchange={(e) => style({ backgroundOpacity: num(e) / 100 })} />
+				<input type="color" disabled={!text.background} value={text.backgroundColor} oninput={(e) => style({ backgroundColor: e.currentTarget.value }, false)} onchange={(e) => style({ backgroundColor: e.currentTarget.value })} />
+			</div>
+		{/if}
+
+		{#if speedable}
 			<h3>Speed</h3>
 			<div class="row">
-				<input
-					type="range"
-					min="0.1"
-					max="4"
-					step="0.05"
-					value={clip.speed}
-					onchange={(e) => speedSelection(model!, Number(e.currentTarget.value))}
-				/>
-				<input
-					class="number"
-					type="number"
-					min="0.1"
-					max="16"
-					step="0.05"
-					value={clip.speed}
-					onchange={(e) => speedSelection(model!, Number(e.currentTarget.value) || 1)}
-				/>
+				<input type="range" min="0" max="1000" step="1" value={Math.round(speedToLevel(clip.speed) * 1000)} onchange={(e) => speedSelection(model!, levelToSpeed(num(e) / 1000))} />
+				<input class="number" type="number" min={MIN_SPEED} max={MAX_SPEED} step="0.05" value={clip.speed} onchange={(e) => speedSelection(model!, num(e) || 1)} />
 				<span>×</span>
 			</div>
 			<div class="chips">
@@ -93,44 +192,120 @@
 					<button type="button" class:active={clip.speed === s} onclick={() => speedSelection(model!, s)}>{s}×</button>
 				{/each}
 			</div>
-			<p class="hint">Sound keeps its pitch when sped up or slowed down.</p>
+			<p class="hint">
+				{MIN_SPEED}× to {MAX_SPEED}×. Sound keeps its pitch.{#if clip.speed > 16 || clip.speed < 0.0625} The preview shows this speed frame by frame without sound; the export plays it properly.{/if}
+			</p>
 		{/if}
 
 		{#if sounds[0]}
 			{@const sound = sounds[0]}
 			<h3>Volume</h3>
 			<div class="row">
-				<input
-					type="range"
-					min="0"
-					max="200"
-					step="1"
-					value={Math.round(sound.volume * 100)}
-					onchange={(e) => volumeSelection(model!, Number(e.currentTarget.value) / 100)}
-				/>
-				<input
-					class="number"
-					type="number"
-					min="0"
-					max="200"
-					value={Math.round(sound.volume * 100)}
-					onchange={(e) => volumeSelection(model!, Number(e.currentTarget.value) / 100)}
-				/>
+				<input type="range" min="0" max="1000" step="1" value={Math.round(gainToLevel(sound.volume) * 1000)} onchange={(e) => volumeSelection(model!, round(levelToGain(num(e) / 1000) * 100, 0) / 100)} />
+				<input class="number" type="number" min="0" max={MAX_GAIN * 100} value={Math.round(sound.volume * 100)} onchange={(e) => volumeSelection(model!, num(e) / 100)} />
 				<span>%</span>
 			</div>
 			<div class="chips">
-				<button type="button" onclick={() => volumeSelection(model!, 0)}>Mute</button>
-				<button type="button" onclick={() => volumeSelection(model!, 0.5)}>50%</button>
-				<button type="button" onclick={() => volumeSelection(model!, 1)}>100%</button>
-				<button type="button" onclick={() => volumeSelection(model!, 1.5)}>150%</button>
+				{#each VOLUMES as v (v.label)}
+					<button type="button" class:active={sound.volume === v.v} onclick={() => volumeSelection(model!, v.v)}>{v.label}</button>
+				{/each}
 			</div>
 			<p class="hint">
-				Double-click the yellow line on a sound clip to add a volume point, drag points to fade in or out, double-click a point to remove it.
+				Up to {MAX_GAIN * 100}%. Very loud settings distort, as they would anywhere. Double-click the yellow line on a sound clip to add a volume point, drag points to fade in or out, double-click a point to remove it.
 				{#if sound.envelope.length}This clip has {sound.envelope.length} {sound.envelope.length === 1 ? 'point' : 'points'}.{/if}
 			</p>
 			{#if sounds.some((c) => c.envelope.length)}
 				<button type="button" class="wide" onclick={clearPoints}>Clear Volume Points</button>
 			{/if}
+		{/if}
+
+		{#if picture}
+			<h3>Position and size</h3>
+			<div class="grid">
+				<label>X <input class="number" type="number" step="1" value={round(t.x)} onchange={(e) => transform('Move Picture', true, (c) => ({ ...c, x: num(e) }))} /></label>
+				<label>Y <input class="number" type="number" step="1" value={round(t.y)} onchange={(e) => transform('Move Picture', true, (c) => ({ ...c, y: num(e) }))} /></label>
+			</div>
+			<div class="row">
+				<span class="label">Scale</span>
+				<input
+					type="range"
+					min="0"
+					max="1000"
+					step="1"
+					value={Math.round(scaleToLevel(t.scale) * 1000)}
+					oninput={(e) => transform('Scale Picture', false, (c, base) => withScale(frame, base, c, levelToScale(num(e) / 1000)))}
+					onchange={(e) => transform('Scale Picture', true, (c, base) => withScale(frame, base, c, levelToScale(num(e) / 1000)))}
+				/>
+				<input class="number" type="number" min="1" max={MAX_SCALE * 100} value={Math.round(t.scale * 100)} onchange={(e) => transform('Scale Picture', true, (c, base) => withScale(frame, base, c, num(e) / 100))} />
+				<span>%</span>
+			</div>
+			<div class="row">
+				<span class="label">Turn</span>
+				<input
+					type="range"
+					min="-180"
+					max="180"
+					step="1"
+					value={t.rotation}
+					oninput={(e) => transform('Turn Picture', false, (c) => ({ ...c, rotation: num(e) }))}
+					onchange={(e) => transform('Turn Picture', true, (c) => ({ ...c, rotation: num(e) }))}
+				/>
+				<input class="number" type="number" step="0.1" value={t.rotation} onchange={(e) => transform('Turn Picture', true, (c) => ({ ...c, rotation: num(e) }))} />
+				<span>°</span>
+			</div>
+			<div class="row">
+				<span class="label">Opacity</span>
+				<input
+					type="range"
+					min="0"
+					max="100"
+					step="1"
+					value={Math.round(t.opacity * 100)}
+					oninput={(e) => transform('Change Opacity', false, (c) => ({ ...c, opacity: num(e) / 100 }))}
+					onchange={(e) => transform('Change Opacity', true, (c) => ({ ...c, opacity: num(e) / 100 }))}
+				/>
+				<span class="value">{Math.round(t.opacity * 100)}%</span>
+			</div>
+			<div class="chips">
+				<button type="button" title="Whole picture inside the frame" onclick={() => transform('Fit Picture', true, (c, base) => framed(frame, base, c, false))}>Fit</button>
+				<button type="button" title="Frame covered, edges may be cut" onclick={() => transform('Fill Frame', true, (c, base) => framed(frame, base, c, true))}>Fill</button>
+				<button type="button" onclick={() => transform('Centre Picture', true, (c, base) => withCenter(frame, base, c, frame.width / 2, frame.height / 2))}>Centre</button>
+				<button type="button" class:active={t.flipH} onclick={() => transform('Flip Picture', true, (c) => ({ ...c, flipH: !c.flipH }))}>Flip ↔</button>
+				<button type="button" class:active={t.flipV} onclick={() => transform('Flip Picture', true, (c) => ({ ...c, flipV: !c.flipV }))}>Flip ↕</button>
+				<button type="button" onclick={() => transform('Reset Position', true, (c) => ({ ...c, x: 0, y: 0, scale: 1, rotation: 0, flipH: false, flipV: false, opacity: 1 }))}>Reset</button>
+			</div>
+
+			<h3>Crop</h3>
+			<div class="grid">
+				{#each [['left', 'Left'], ['right', 'Right'], ['top', 'Top'], ['bottom', 'Bottom']] as const as [side, name] (side)}
+					<label>{name} <input class="number" type="number" min="0" max="98" step="0.5" value={round(t.crop[side] * 100)} onchange={(e) => crop(side, num(e), true)} />%</label>
+				{/each}
+			</div>
+			<div class="chips">
+				<button type="button" onclick={() => transform('Reset Crop', true, (c, base) => withCrop(frame, base, c, { left: 0, top: 0, right: 0, bottom: 0 }))}>Reset Crop</button>
+			</div>
+
+			<h3>Effects</h3>
+			{#each [['brightness', 'Brightness', 300], ['contrast', 'Contrast', 300], ['saturation', 'Saturation', 300]] as const as [key, name, max] (key)}
+				<div class="row">
+					<span class="label">{name}</span>
+					<input type="range" min="0" {max} step="1" value={Math.round(fx[key] * 100)} oninput={(e) => effects(`Change ${name}`, false, { [key]: num(e) / 100 })} onchange={(e) => effects(`Change ${name}`, true, { [key]: num(e) / 100 })} />
+					<span class="value">{Math.round(fx[key] * 100)}%</span>
+				</div>
+			{/each}
+			<div class="row">
+				<span class="label">Blur</span>
+				<input type="range" min="0" max="100" step="0.5" value={fx.blur} oninput={(e) => effects('Change Blur', false, { blur: num(e) })} onchange={(e) => effects('Change Blur', true, { blur: num(e) })} />
+				<span class="value">{fx.blur}px</span>
+			</div>
+			<div class="grid">
+				<label>Fade in <input class="number" type="number" min="0" step="0.1" value={fx.fadeIn} onchange={(e) => effects('Change Fade', true, { fadeIn: Math.max(0, num(e)) })} />s</label>
+				<label>Fade out <input class="number" type="number" min="0" step="0.1" value={fx.fadeOut} onchange={(e) => effects('Change Fade', true, { fadeOut: Math.max(0, num(e)) })} />s</label>
+			</div>
+			<div class="chips">
+				<button type="button" onclick={() => effects('Reset Effects', true, NO_EFFECTS)}>Reset Effects</button>
+			</div>
+			<p class="hint">Drag the picture in the preview to move it; corners scale, the round knob turns, the side bars crop. Alt turns snapping off, Shift turns in 15° steps.</p>
 		{/if}
 
 		{#if clips.some((c) => c.link)}
@@ -174,7 +349,7 @@
 				<button type="button" class:active={model.project.fps === rate} onclick={() => setProject({ fps: rate })}>{rate} fps</button>
 			{/each}
 		</div>
-		<p class="hint">Select a clip on the timeline to change its speed and volume. The export uses this frame size and rate; pictures that do not fit get black bars.</p>
+		<p class="hint">Select a clip on the timeline (or click a picture in the preview) to change it. The export uses this frame size and rate.</p>
 	</div>
 {/if}
 
@@ -285,6 +460,70 @@
 		width: 100%;
 		margin-top: var(--cc-space-2);
 		height: 26px;
+	}
+
+	.grid {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 4px 8px;
+	}
+
+	.grid label {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		color: var(--cc-fg-muted);
+	}
+
+	.label {
+		min-width: 64px;
+		color: var(--cc-fg-muted);
+	}
+
+	.check {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+	}
+
+	.value {
+		min-width: 40px;
+		text-align: right;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.grow {
+		flex: 1;
+		min-width: 0;
+	}
+
+	.row + .row,
+	.row + .chips,
+	.chips + .row,
+	.grid + .chips {
+		margin-top: 6px;
+	}
+
+	.wide-input {
+		box-sizing: border-box;
+		width: 100%;
+		margin-bottom: 6px;
+		padding: 4px 6px;
+		resize: vertical;
+		background: var(--cc-bg-input);
+		color: var(--cc-fg);
+		border: var(--cc-border-width) solid var(--cc-border);
+		border-radius: var(--cc-radius-sm);
+		font: inherit;
+	}
+
+	input[type='color'] {
+		width: 28px;
+		height: 22px;
+		padding: 0;
+		border: var(--cc-border-width) solid var(--cc-border);
+		border-radius: var(--cc-radius-sm);
+		background: none;
 	}
 
 	.hint {

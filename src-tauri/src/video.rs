@@ -4,7 +4,9 @@
 //! volume. One filter graph does the work: video clips are trimmed, sped
 //! up, fitted to the frame and overlaid on black in track order; audio
 //! clips are trimmed, sped up (pitch kept), shaped by their volume points,
-//! delayed to their start and mixed.
+//! delayed to their start and mixed. Pictures with a geometry are cropped,
+//! scaled, coloured, turned and faded as in the editor's preview, then
+//! overlaid with their centre where the editor put it.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
@@ -94,6 +96,119 @@ pub struct Point {
     pub gain: f64,
 }
 
+fn one() -> f64 {
+    1.0
+}
+
+/// Where and how a picture is drawn (see `layout.ts`); sizes in frame pixels.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Geometry {
+    #[serde(default)]
+    pub crop_x: f64,
+    #[serde(default)]
+    pub crop_y: f64,
+    #[serde(default = "one")]
+    pub crop_w: f64,
+    #[serde(default = "one")]
+    pub crop_h: f64,
+    pub width: u32,
+    pub height: u32,
+    pub cx: f64,
+    pub cy: f64,
+    #[serde(default)]
+    pub rotation: f64,
+    #[serde(default = "one")]
+    pub opacity: f64,
+    #[serde(default)]
+    pub flip_h: bool,
+    #[serde(default)]
+    pub flip_v: bool,
+    #[serde(default = "one")]
+    pub brightness: f64,
+    #[serde(default = "one")]
+    pub contrast: f64,
+    #[serde(default = "one")]
+    pub saturation: f64,
+    #[serde(default)]
+    pub blur: f64,
+    #[serde(default)]
+    pub fade_in: f64,
+    #[serde(default)]
+    pub fade_out: f64,
+}
+
+impl Geometry {
+    /// Filters from the cropped, scaled picture to its finished look (RGBA, transparent where turned).
+    fn filters(&self, start: f64, duration: f64) -> Vec<String> {
+        let mut f = Vec::new();
+        let full = self.crop_x <= 0.0 && self.crop_y <= 0.0 && self.crop_w >= 1.0 && self.crop_h >= 1.0;
+        if !full {
+            f.push(format!(
+                "crop=w=iw*{}:h=ih*{}:x=iw*{}:y=ih*{}",
+                num(self.crop_w),
+                num(self.crop_h),
+                num(self.crop_x),
+                num(self.crop_y)
+            ));
+        }
+        f.push(format!("scale={}:{}", self.width.max(2), self.height.max(2)));
+        f.push("setsar=1".into());
+        f.push("format=rgba".into());
+        // As CSS filters: brightness multiplies, contrast pulls away from grey, saturation mixes with luma.
+        if (self.brightness - 1.0).abs() > 1e-6 {
+            let b = num(self.brightness.max(0.0));
+            f.push(format!("colorchannelmixer=rr={b}:gg={b}:bb={b}"));
+        }
+        if (self.contrast - 1.0).abs() > 1e-6 {
+            let c = num(self.contrast.max(0.0));
+            let e = format!("clip((val-127.5)*{c}+127.5,0,255)");
+            f.push(format!("lutrgb=r='{e}':g='{e}':b='{e}'"));
+        }
+        if (self.saturation - 1.0).abs() > 1e-6 {
+            let s = self.saturation.max(0.0);
+            let (r, g, b) = (0.213, 0.715, 0.072);
+            f.push(format!(
+                "colorchannelmixer=rr={}:rg={}:rb={}:gr={}:gg={}:gb={}:br={}:bg={}:bb={}",
+                num(r + (1.0 - r) * s),
+                num(g - g * s),
+                num(b - b * s),
+                num(r - r * s),
+                num(g + (1.0 - g) * s),
+                num(b - b * s),
+                num(r - r * s),
+                num(g - g * s),
+                num(b + (1.0 - b) * s)
+            ));
+        }
+        if self.blur > 0.0 {
+            f.push(format!("gblur=sigma={}", num(self.blur)));
+        }
+        if self.opacity < 1.0 {
+            f.push(format!("colorchannelmixer=aa={}", num(self.opacity.clamp(0.0, 1.0))));
+        }
+        if self.flip_h {
+            f.push("hflip".into());
+        }
+        if self.flip_v {
+            f.push("vflip".into());
+        }
+        let turn = self.rotation.rem_euclid(360.0);
+        if turn > 1e-6 && (360.0 - turn) > 1e-6 {
+            let a = num(self.rotation.to_radians());
+            f.push(format!("rotate={a}:ow=rotw({a}):oh=roth({a}):c=none"));
+        }
+        if self.fade_in > 0.0 {
+            f.push(format!("fade=t=in:st={}:d={}:alpha=1", num(start), num(self.fade_in.min(duration))));
+        }
+        if self.fade_out > 0.0 {
+            let d = self.fade_out.min(duration);
+            f.push(format!("fade=t=out:st={}:d={}:alpha=1", num(start + duration - d), num(d)));
+        }
+        f
+    }
+}
+
 #[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportClip {
@@ -111,6 +226,9 @@ pub struct ExportClip {
     /// Volume points in seconds from the clip's start on the timeline.
     #[serde(default)]
     pub envelope: Vec<Point>,
+    /// Place and look of a picture; without it the picture is fitted into the frame.
+    #[serde(default)]
+    pub geometry: Option<Geometry>,
 }
 
 impl ExportClip {
@@ -208,13 +326,20 @@ pub fn build_args(project: &ExportProject, output: &Path) -> AppResult<Vec<Strin
                     num(clip.start)
                 )
             };
-            graph.push(format!("[{i}:v]{timing},fps={},{fit}[v{k}]", num(fps)));
-            graph.push(format!(
-                "[base{k}][v{k}]overlay=eof_action=pass:enable='between(t,{},{})'[base{}]",
-                num(clip.start),
-                num(clip.start + clip.duration()),
-                k + 1
-            ));
+            let enable = format!("enable='between(t,{},{})'", num(clip.start), num(clip.start + clip.duration()));
+            if let Some(g) = &clip.geometry {
+                let look = g.filters(clip.start, clip.duration()).join(",");
+                graph.push(format!("[{i}:v]{timing},fps={},{look}[v{k}]", num(fps)));
+                graph.push(format!(
+                    "[base{k}][v{k}]overlay=x={}-w/2:y={}-h/2:eof_action=pass:{enable}[base{}]",
+                    num(g.cx),
+                    num(g.cy),
+                    k + 1
+                ));
+            } else {
+                graph.push(format!("[{i}:v]{timing},fps={},{fit}[v{k}]", num(fps)));
+                graph.push(format!("[base{k}][v{k}]overlay=eof_action=pass:{enable}[base{}]", k + 1));
+            }
         }
         let last = video.len();
         if gif {
@@ -301,7 +426,34 @@ impl Exports {
         let ext = output.extension().and_then(|e| e.to_str()).unwrap_or("mp4");
         let stem = output.file_stem().and_then(|s| s.to_str()).unwrap_or("export");
         let temp: PathBuf = output.with_file_name(format!("{stem}.creacore-export.{ext}"));
-        let args = build_args(project, &temp)?;
+        // Drawn text arrives as PNG data URLs; FFmpeg reads them from temporary files.
+        let mut project = project.clone();
+        let mut written: Vec<PathBuf> = Vec::new();
+        let cleanup = |files: &[PathBuf]| {
+            for file in files {
+                let _ = std::fs::remove_file(file);
+            }
+        };
+        for (n, clip) in project.clips.iter_mut().enumerate() {
+            if let Some(data) = clip.source.strip_prefix("data:image/png;base64,") {
+                use base64::Engine;
+                let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| AppError::InvalidArgument(format!("text picture: {e}")))?;
+                let file = std::env::temp_dir().join(format!("creacore-{id}-{n}.png"));
+                if let Err(error) = std::fs::write(&file, bytes) {
+                    cleanup(&written);
+                    return Err(error.into());
+                }
+                clip.source = file.display().to_string();
+                written.push(file);
+            }
+        }
+        let result = self.render(ffmpeg, &project, output, &temp, id, progress);
+        cleanup(&written);
+        result
+    }
+
+    fn render(&self, ffmpeg: &Path, project: &ExportProject, output: &Path, temp: &Path, id: &str, progress: impl Fn(f64) + Send + 'static) -> AppResult<()> {
+        let args = build_args(project, temp)?;
         let mut command = Command::new(ffmpeg);
         command.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         hide_window(&mut command);
@@ -340,14 +492,14 @@ impl Exports {
         let _ = reader.join();
         let stderr = errors.join().unwrap_or_default();
         if !status.success() {
-            let _ = std::fs::remove_file(&temp);
+            let _ = std::fs::remove_file(temp);
             let line = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("ffmpeg failed");
             return Err(AppError::Command(if status.code().is_none() || line.contains("Exiting normally") { "export cancelled".into() } else { line.to_string() }));
         }
         if output.exists() {
             std::fs::remove_file(output)?;
         }
-        std::fs::rename(&temp, output)?;
+        std::fs::rename(temp, output)?;
         Ok(())
     }
 }
@@ -388,6 +540,7 @@ mod tests {
             speed,
             volume: 1.0,
             envelope: vec![],
+            geometry: None,
         };
         let project = ExportProject { width: 1280, height: 720, fps: 30.0, duration: 8.0, clips: vec![clip("video", 0, 0.0, 2.0), clip("audio", 0, 0.0, 2.0), clip("image", 1, 2.0, 1.0)] };
         let args = build_args(&project, Path::new("out.mp4")).unwrap();
@@ -398,6 +551,36 @@ mod tests {
         assert!(graph.contains("overlay=eof_action=pass:enable='between(t,2,6)'"));
         assert!(args.contains(&"-loop".to_string()));
         assert!(args.contains(&"libx264".to_string()));
+
+        let mut placed = clip("image", 1, 2.0, 1.0);
+        placed.geometry = Some(Geometry {
+            crop_x: 0.1,
+            crop_y: 0.0,
+            crop_w: 0.8,
+            crop_h: 1.0,
+            width: 640,
+            height: 360,
+            cx: 900.0,
+            cy: 200.0,
+            rotation: 90.0,
+            opacity: 0.5,
+            flip_h: true,
+            flip_v: false,
+            brightness: 1.0,
+            contrast: 1.5,
+            saturation: 0.0,
+            blur: 3.0,
+            fade_in: 1.0,
+            fade_out: 0.5,
+        });
+        let project = ExportProject { width: 1280, height: 720, fps: 30.0, duration: 8.0, clips: vec![placed] };
+        let args = build_args(&project, Path::new("out.mp4")).unwrap();
+        let graph = &args[args.iter().position(|a| a == "-filter_complex").unwrap() + 1];
+        assert!(graph.contains("crop=w=iw*0.8:h=ih*1:x=iw*0.1:y=ih*0,scale=640:360,setsar=1,format=rgba"), "{graph}");
+        assert!(graph.contains("lutrgb=r='clip((val-127.5)*1.5+127.5,0,255)'"), "{graph}");
+        assert!(graph.contains("gblur=sigma=3,colorchannelmixer=aa=0.5,hflip,rotate=1.5708:ow=rotw(1.5708):oh=roth(1.5708):c=none"), "{graph}");
+        assert!(graph.contains("fade=t=in:st=2:d=1:alpha=1,fade=t=out:st=5.5:d=0.5:alpha=1"), "{graph}");
+        assert!(graph.contains("overlay=x=900-w/2:y=200-h/2:eof_action=pass"), "{graph}");
         let audio = build_args(&project, Path::new("out.mp3")).unwrap();
         assert!(!audio.contains(&"[vout]".to_string()));
         assert!(build_args(&project, Path::new("out.xyz")).is_err());

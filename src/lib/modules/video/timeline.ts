@@ -9,6 +9,9 @@
  * the sound on an audio track, moved, cut and deleted together.
  */
 
+import { baseSize, effectsOf, place, transformOf, type Effects, type Transform } from './layout';
+import type { TextStyle } from './text';
+
 export type AssetKind = 'video' | 'audio' | 'image';
 export type TrackKind = 'video' | 'audio';
 
@@ -44,6 +47,12 @@ export interface Clip {
 	envelope: VolumePoint[];
 	/** Clips sharing a link id (a video's picture and sound) are edited together. */
 	link?: string;
+	/** Pictures: place, size, crop and turn in the frame (`layout.ts`). */
+	transform?: Partial<Transform>;
+	/** Pictures: colour, blur and fades. */
+	effects?: Partial<Effects>;
+	/** A text clip: no file, the text is drawn (`text.ts`). Its `assetId` is empty. */
+	text?: TextStyle;
 }
 
 export interface Track {
@@ -99,8 +108,39 @@ export const STILL_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'sv
 /** Length of an image placed on the timeline. */
 export const IMAGE_SECONDS = 5;
 export const MIN_CLIP = 0.05;
-export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4];
-export const MAX_GAIN = 2;
+export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.5, 2, 4, 8, 16, 50, 100];
+export const MIN_SPEED = 0.05;
+export const MAX_SPEED = 100;
+/** 50000%. */
+export const MAX_GAIN = 500;
+
+/**
+ * Volume as a position from 0 to 1, for sliders and the line on sound
+ * clips: the lower half is 0 to 100%, the upper half grows evenly in
+ * decibels up to the maximum, so small and huge boosts are both easy.
+ */
+export function gainToLevel(gain: number): number {
+	if (gain <= 1) return Math.max(0, gain) / 2;
+	return 0.5 + (0.5 * Math.log(Math.min(gain, MAX_GAIN))) / Math.log(MAX_GAIN);
+}
+
+export function levelToGain(level: number): number {
+	const l = Math.min(1, Math.max(0, level));
+	if (l <= 0.5) return l * 2;
+	return Math.exp(((l - 0.5) / 0.5) * Math.log(MAX_GAIN));
+}
+
+/** Speed as a position from 0 to 1, evenly in ratios (1× in the middle of 0.05× to 20×, then up to 100×). */
+export function speedToLevel(speed: number): number {
+	const s = Math.min(MAX_SPEED, Math.max(MIN_SPEED, speed));
+	return Math.log(s / MIN_SPEED) / Math.log(MAX_SPEED / MIN_SPEED);
+}
+
+export function levelToSpeed(level: number): number {
+	const s = MIN_SPEED * Math.exp(Math.min(1, Math.max(0, level)) * Math.log(MAX_SPEED / MIN_SPEED));
+	// Round to a readable value.
+	return s >= 10 ? Math.round(s) : s >= 1 ? Math.round(s * 20) / 20 : Math.round(s * 100) / 100;
+}
 
 export function kindOf(path: string): AssetKind | undefined {
 	const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();
@@ -138,6 +178,58 @@ export const clipEnd = (c: Clip) => c.start + clipLength(c);
 export const projectLength = (p: Project) => p.clips.reduce((end, c) => Math.max(end, clipEnd(c)), 0);
 export const assetOf = (p: Project, c: Clip) => p.assets.find((a) => a.id === c.assetId);
 export const trackOf = (p: Project, c: Clip) => p.tracks.find((t) => t.id === c.trackId);
+/** Pictures (video, image and text clips) as opposed to sound. */
+export const isPicture = (p: Project, c: Clip) => trackOf(p, c)?.kind === 'video';
+
+/** What the timeline calls a clip: its file's name, or its text. */
+export function clipName(p: Project, c: Clip): string {
+	if (c.text) return c.text.content.split('\n')[0]?.trim() || 'Text';
+	return assetOf(p, c)?.name ?? 'Missing file';
+}
+
+/** Puts a text clip at `start` on the top video track, or on a new one when that is taken. */
+export function addText(p: Project, start: number, text: TextStyle): { project: Project; id: string } {
+	const length = IMAGE_SECONDS;
+	let project = p;
+	const videos = project.tracks.filter((t) => t.kind === 'video');
+	let track = videos[videos.length - 1];
+	const taken = (id: string) => project.clips.some((c) => c.trackId === id && c.start < start + length && clipEnd(c) > start);
+	if (!track || taken(track.id)) {
+		project = addTrack(project, 'video');
+		const all = project.tracks.filter((t) => t.kind === 'video');
+		track = all[all.length - 1]!;
+	}
+	const clip: Clip = { id: newId('c'), assetId: '', trackId: track.id, start: Math.max(0, start), in: 0, out: length, speed: 1, volume: 1, envelope: [], text };
+	return { project: { ...project, clips: [...project.clips, clip] }, id: clip.id };
+}
+
+/** Changes the transform of the picture clips among `ids` (`change` gets each one's current transform). */
+export function setTransform(p: Project, ids: Iterable<string>, change: (t: Transform, c: Clip) => Transform): Project {
+	const targets = new Set(ids);
+	return { ...p, clips: p.clips.map((c) => (targets.has(c.id) && isPicture(p, c) ? { ...c, transform: change(transformOf(c.transform), c) } : c)) };
+}
+
+export function setEffects(p: Project, ids: Iterable<string>, effects: Partial<Effects>): Project {
+	const targets = new Set(ids);
+	return { ...p, clips: p.clips.map((c) => (targets.has(c.id) && isPicture(p, c) ? { ...c, effects: { ...effectsOf(c.effects), ...effects } } : c)) };
+}
+
+export function setText(p: Project, ids: Iterable<string>, text: Partial<TextStyle>): Project {
+	const targets = new Set(ids);
+	return { ...p, clips: p.clips.map((c) => (targets.has(c.id) && c.text ? { ...c, text: { ...c.text, ...text } } : c)) };
+}
+
+/** Size of a picture clip's source in pixels: its file's, or its drawn text's (`textSize`). */
+export function sourceSize(p: Project, c: Clip, textSize?: (c: Clip) => { width: number; height: number } | undefined) {
+	if (c.text) return textSize?.(c) ?? { width: 0, height: 0 };
+	const asset = assetOf(p, c);
+	return { width: asset?.width ?? 0, height: asset?.height ?? 0 };
+}
+
+/** A picture clip's size at scale 1: files fitted into the frame, text as drawn. */
+export function clipBase(p: Project, c: Clip, textSize?: (c: Clip) => { width: number; height: number } | undefined) {
+	return baseSize({ width: p.width, height: p.height }, sourceSize(p, c, textSize), !c.text);
+}
 
 /** The clip and the clips linked to it. */
 export function withLinked(p: Project, ids: Iterable<string>): Set<string> {
@@ -315,7 +407,7 @@ export function trimEnd(p: Project, id: string, time: number): Project {
 /** Changes speed; the clip keeps its start and its source range, so it gets shorter or longer. */
 export function setSpeed(p: Project, ids: Iterable<string>, speed: number): Project {
 	const targets = withLinked(p, ids);
-	const s = Math.min(16, Math.max(0.1, speed));
+	const s = Math.min(MAX_SPEED, Math.max(MIN_SPEED, speed));
 	return {
 		...p,
 		clips: p.clips.map((c) => {
@@ -396,6 +488,31 @@ export function snap(p: Project, time: number, tolerance: number, exclude: Set<s
 	return best;
 }
 
+/** Where and how the export draws a picture; sizes and positions in frame pixels. */
+export interface ExportGeometry {
+	/** Visible part of the source, as fractions. */
+	cropX: number;
+	cropY: number;
+	cropW: number;
+	cropH: number;
+	/** Size of the visible part once scaled. */
+	width: number;
+	height: number;
+	/** Centre of the visible part. */
+	cx: number;
+	cy: number;
+	rotation: number;
+	opacity: number;
+	flipH: boolean;
+	flipV: boolean;
+	brightness: number;
+	contrast: number;
+	saturation: number;
+	blur: number;
+	fadeIn: number;
+	fadeOut: number;
+}
+
 export interface ExportClip {
 	source: string;
 	kind: AssetKind;
@@ -406,19 +523,59 @@ export interface ExportClip {
 	speed: number;
 	volume: number;
 	envelope: VolumePoint[];
+	geometry?: ExportGeometry;
 }
 
-/** What the export needs: visible clips with their sources, drawn by track order. */
-export function flatten(p: Project): { width: number; height: number; fps: number; duration: number; clips: ExportClip[] } {
+/** Largest side the export scales a picture to, so a huge zoom cannot exhaust memory. */
+const MAX_SIDE = 16384;
+const even = (n: number) => Math.max(2, Math.min(MAX_SIDE, Math.round(n / 2) * 2));
+
+/**
+ * What the export needs: visible clips with their sources, drawn by track
+ * order, pictures with their place in the frame. Text clips need `text`,
+ * which gives the drawn text's picture (a data URL) and size.
+ */
+export function flatten(
+	p: Project,
+	text?: (c: Clip) => { url: string; width: number; height: number } | undefined
+): { width: number; height: number; fps: number; duration: number; clips: ExportClip[] } {
 	const videoTracks = p.tracks.filter((t) => t.kind === 'video');
 	const clips: ExportClip[] = [];
+	const frame = { width: p.width, height: p.height };
 	for (const c of p.clips) {
 		const track = trackOf(p, c);
 		const asset = assetOf(p, c);
-		if (!track || !asset || track.off) continue;
-		const kind: AssetKind = track.kind === 'audio' ? 'audio' : asset.kind === 'image' ? 'image' : 'video';
+		const drawn = c.text ? text?.(c) : undefined;
+		if (!track || track.off || (!asset && !drawn) || (c.text && track.kind !== 'video')) continue;
+		const kind: AssetKind = track.kind === 'audio' ? 'audio' : drawn || asset?.kind === 'image' ? 'image' : 'video';
+		let geometry: ExportGeometry | undefined;
+		const known = drawn ? true : (asset?.width ?? 0) > 0 && (asset?.height ?? 0) > 0;
+		// Pictures of unknown size are fitted into the frame by FFmpeg itself.
+		if (track.kind === 'video' && known) {
+			const t = transformOf(c.transform);
+			const e = effectsOf(c.effects);
+			const size = drawn ? { width: drawn.width, height: drawn.height } : { width: asset!.width, height: asset!.height };
+			const at = place(frame, baseSize(frame, size, !drawn), t);
+			const { left, top, right, bottom } = t.crop;
+			geometry = {
+				cropX: left,
+				cropY: top,
+				cropW: 1 - left - right,
+				cropH: 1 - top - bottom,
+				width: even(at.cropWidth),
+				height: even(at.cropHeight),
+				cx: at.cx,
+				cy: at.cy,
+				rotation: t.rotation,
+				opacity: t.opacity,
+				flipH: t.flipH,
+				flipV: t.flipV,
+				...e
+			};
+		}
 		clips.push({
-			source: asset.path,
+			source: drawn ? drawn.url : asset!.path,
+			geometry,
 			kind,
 			layer: track.kind === 'video' ? videoTracks.indexOf(track) : 0,
 			start: c.start,

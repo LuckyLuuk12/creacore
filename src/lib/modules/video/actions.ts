@@ -3,8 +3,10 @@ import { pickOpenPath, pickSavePath } from '#lib/app/native.ts';
 import { nativeErrorMessage } from '#lib/app/native-project.ts';
 import { basename, dirname, join, stem } from '#lib/core/paths/paths.ts';
 import { EXPORT_FORMATS, exportVideo } from './media';
+import { defaultText, textImage } from './text';
 import {
 	activeAt,
+	addText,
 	AUDIO_EXTENSIONS,
 	flatten,
 	remove,
@@ -48,6 +50,14 @@ export function volumeSelection(model: VideoModel, volume: number): void {
 	if (model.selection.length) model.apply(setVolume(model.project, withLinked(model.project, model.selection), volume), 'Change Volume');
 }
 
+/** Adds a text clip at the playhead and selects it. */
+export function addTextAtPlayhead(model: VideoModel): void {
+	const { project, id } = addText(model.project, model.time, defaultText(model.project.height));
+	model.apply(project, 'Add Text');
+	model.selection = [id];
+	model.playing = false;
+}
+
 export function zoomToFit(model: VideoModel): void {
 	model.scale = Math.min(800, Math.max(2, (model.viewWidth - 40) / Math.max(model.length, 1)));
 }
@@ -85,7 +95,9 @@ export async function exportEdit(app: Application, model: VideoModel, ext: strin
 	if (!output) return;
 	model.playing = false;
 	try {
-		const job = await exportVideo(flatten(model.project), output, (progress) => {
+		// Text is drawn here, as the preview shows it, and handed over as pictures.
+		const project = flatten(model.project, (c) => (c.text ? textImage(c.text) : undefined));
+		const job = await exportVideo(project, output, (progress) => {
 			if (model.exporting) model.exporting.progress = progress;
 		});
 		model.exporting = { progress: 0, cancel: job.cancel, target: basename(output) };

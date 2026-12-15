@@ -26,9 +26,11 @@
 	import StepBack from '@lucide/svelte/icons/step-back';
 	import StepForward from '@lucide/svelte/icons/step-forward';
 	import X from '@lucide/svelte/icons/x';
+	import TypeIcon from '@lucide/svelte/icons/type';
 	import Preview from './Preview.svelte';
 	import Timeline from './Timeline.svelte';
 	import {
+		addTextAtPlayhead,
 		deleteSelection,
 		exportEdit,
 		importMedia,
@@ -40,7 +42,7 @@
 		zoomToFit
 	} from './actions';
 	import { EXPORT_FORMATS } from './media';
-	import { formatTime, SPEEDS, withLinked } from './timeline';
+	import { formatTime, gainToLevel, levelToGain, SPEEDS, withLinked } from './timeline';
 	import type { VideoModel } from './video-model.svelte';
 
 	/**
@@ -73,6 +75,7 @@
 			k: () => (model.playing = !model.playing),
 			s: () => splitAtPlayhead(model),
 			c: () => (model.tool = 'cut'),
+			t: () => addTextAtPlayhead(model),
 			v: () => (model.tool = 'select'),
 			Delete: () => deleteSelection(model),
 			Backspace: () => deleteSelection(model),
@@ -152,16 +155,16 @@
 				</label>
 			</Hideable>
 			<Hideable id="video.volume" label="Volume">
-				<label class="field" title="Volume of the selected sound clips (drag the yellow line on a clip for the same)">
+				<label class="field" title="Volume of the selected sound clips, 0 to 50000% (drag the yellow line on a clip for the same)">
 					<Volume size={14} />
 					<input
 						type="range"
 						min="0"
-						max="200"
+						max="1000"
 						step="1"
 						disabled={volume === undefined}
-						value={Math.round((volume ?? 1) * 100)}
-						onchange={(e) => volumeSelection(model, Number(e.currentTarget.value) / 100)}
+						value={Math.round(gainToLevel(volume ?? 1) * 1000)}
+						onchange={(e) => volumeSelection(model, Math.round(levelToGain(Number(e.currentTarget.value) / 1000) * 100) / 100)}
 					/>
 					<span class="value">{volume === undefined ? '' : `${Math.round(volume * 100)}%`}</span>
 				</label>
@@ -183,6 +186,9 @@
 				<IconButton icon={Fit} size={15} label="Fit Timeline" onclick={() => zoomToFit(model)} />
 			</Hideable>
 			<span class="grow"></span>
+			<Hideable id="video.addText" label="Add Text">
+				<IconButton icon={TypeIcon} size={15} label="Add Text at Playhead" shortcut="T" onclick={() => addTextAtPlayhead(model)} />
+			</Hideable>
 			<Hideable id="video.addMedia" label="Add Media">
 				<IconButton icon={FilePlus} size={15} label="Add Media at Playhead" onclick={() => importMedia(app, model, true)} />
 			</Hideable>

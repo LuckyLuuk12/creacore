@@ -44,3 +44,4 @@ old one.
 | [0037](0037-blockbench-models.md) | Blockbench models: an opt-in 3D editor for bbmodel, Java and Bedrock models, with image export | Accepted |
 | [0038](0038-p2r3-convert.md) | Converting with p2r3/convert in a hidden frame, installed programs as the fallback | Accepted |
 | [0039](0039-remove-background.md) | Remove Background: RMBG-1.4 in a worker, then plain and magic erase and restore brushes, exported or applied | Accepted |
+| [0040](0040-video-placement-text.md) | Video editor: volume to 50000%, speed to 100×, cropping, moving, scaling and turning pictures, text and effects | Accepted |

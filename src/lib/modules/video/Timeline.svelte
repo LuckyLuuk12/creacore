@@ -10,8 +10,10 @@
 		assetOf,
 		clipEnd,
 		clipLength,
+		clipName,
 		gainAt,
-		MAX_GAIN,
+		gainToLevel,
+		levelToGain,
 		move,
 		setEnvelope,
 		setVolume,
@@ -101,8 +103,9 @@
 	let drag: Drag | undefined;
 
 	/** Gain shown at a height inside a sound clip's lane. */
-	const gainAtY = (y: number) => Math.min(MAX_GAIN, Math.max(0, (1 - y / (LANE - 18)) * MAX_GAIN));
-	const yOfGain = (g: number) => (1 - g / MAX_GAIN) * (LANE - 18);
+	// The line's height follows the volume level: 100% in the middle, louder ones in decibel steps above.
+	const gainAtY = (y: number) => levelToGain(1 - y / (LANE - 18));
+	const yOfGain = (g: number) => (1 - gainToLevel(g)) * (LANE - 18);
 
 	function ondown(event: PointerEvent) {
 		if (event.button !== 0) return;
@@ -183,8 +186,9 @@
 			const time = snapTo(base, timeAt(event.clientX), withLinked(base, [clip.id]));
 			model.preview(drag.side === 'start' ? trimStart(base, clip.id, time) : trimEnd(base, clip.id, time));
 		} else if (drag.kind === 'volume') {
-			const change = ((drag.y - event.clientY) / (LANE - 18)) * MAX_GAIN;
-			model.preview(setVolume(base, [clip.id], drag.volume + change));
+			const level = gainToLevel(drag.volume) + (drag.y - event.clientY) / (LANE - 18);
+			// Rounded to whole percents.
+			model.preview(setVolume(base, [clip.id], Math.round(levelToGain(level) * 100) / 100));
 		} else if (drag.kind === 'point') {
 			const index = drag.index;
 			const box = scroller!.querySelector<HTMLElement>(`[data-clip="${clip.id}"] svg`)!.getBoundingClientRect();
@@ -303,7 +307,7 @@
 				{@const lane = laneIndex.get(clip.trackId) ?? 0}
 				{@const sound = isSound(clip)}
 				<div
-					class="clip {sound ? 'sound' : asset?.kind === 'image' ? 'image' : 'picture'}"
+					class="clip {sound ? 'sound' : clip.text ? 'text' : asset?.kind === 'image' ? 'image' : 'picture'}"
 					class:selected={selected.has(clip.id)}
 					class:linked={!!clip.link}
 					data-clip={clip.id}
@@ -311,9 +315,9 @@
 					style:width="{Math.max(2, clipLength(clip) * model.scale)}px"
 					style:top="{RULER + lane * LANE + 3}px"
 					style:height="{LANE - 6}px"
-					title={`${asset?.name ?? 'Missing file'}${clip.speed !== 1 ? ` (${clip.speed}×)` : ''}`}
+					title={`${clipName(model.project, clip)}${clip.speed !== 1 ? ` (${clip.speed}×)` : ''}`}
 				>
-					<span class="name">{asset?.name ?? 'Missing file'}{#if clip.speed !== 1}<b>{clip.speed}×</b>{/if}</span>
+					<span class="name">{clip.text ? 'T · ' : ''}{clipName(model.project, clip)}{#if clip.speed !== 1}<b>{clip.speed}×</b>{/if}</span>
 					<!-- Trim handles under the volume line, so points at the ends can still be dragged. -->
 					<span class="edge start"></span>
 					<span class="edge end"></span>
@@ -493,6 +497,10 @@
 
 	.clip.image {
 		--tone: #9a5fd0;
+	}
+
+	.clip.text {
+		--tone: #d08a2e;
 	}
 
 	.clip.sound {
