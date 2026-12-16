@@ -1,7 +1,10 @@
-//! Small previews of pictures and videos for the explorer: pictures are
-//! decoded and scaled here, videos give a frame through FFmpeg. Results are
-//! PNG files cached by path, size and change time, so a folder shows at
-//! once the second time.
+//! Small previews of pictures and videos for the explorer. On Windows the
+//! shell is asked first: File Explorer has usually made and cached a
+//! thumbnail already, so it comes back in milliseconds, and it covers every
+//! format with an installed thumbnail handler (HEIC, RAW, PSD, SVG, videos
+//! without FFmpeg). Otherwise pictures are decoded and scaled here and
+//! videos give a frame through FFmpeg. Results are PNG files cached by path,
+//! size and change time, so a folder shows at once the second time.
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -15,9 +18,25 @@ use crate::error::{AppError, AppResult};
 pub const SIZE: u32 = 256;
 /// Larger pictures are not decoded for a thumbnail.
 const MAX_PICTURE: u64 = 200 * 1024 * 1024;
+/// Pictures up to this size are decoded here before the shell is asked.
+const SMALL_PICTURE: u64 = 1024 * 1024;
 
 pub const PICTURES: &[&str] = &["png", "jpg", "jpeg", "jfif", "gif", "webp", "bmp", "ico", "tif", "tiff", "tga", "qoi", "pbm", "pgm", "ppm", "pnm"];
 pub const VIDEOS: &[&str] = &["mp4", "m4v", "webm", "mov", "mkv", "avi", "ogv", "wmv", "flv", "mpeg", "mpg", "3gp"];
+
+/// Formats only the Windows shell reads (with the codec or handler installed).
+pub const SHELL_ONLY: &[&str] = &["heic", "heif", "psd", "dng", "cr2", "cr3", "nef", "arw", "raf", "orf", "rw2", "jxl"];
+
+/// The shell's thumbnail, on Windows.
+fn shell(path: &Path) -> Option<Vec<u8>> {
+    #[cfg(windows)]
+    return shell::thumbnail(path);
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+}
 
 fn extension(path: &Path) -> String {
     path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase()
@@ -41,15 +60,23 @@ pub fn thumbnail(path: &Path, cache: &Path, ffmpeg: Option<&Path>) -> AppResult<
         return Ok(bytes);
     }
     let ext = extension(path);
-    let bytes = if PICTURES.contains(&ext.as_str()) {
-        if meta.len() > MAX_PICTURE {
-            return Err(AppError::InvalidArgument("picture too large for a thumbnail".into()));
-        }
-        picture(path)?
-    } else if VIDEOS.contains(&ext.as_str()) {
-        video(path, ffmpeg.ok_or_else(|| AppError::Command("FFmpeg is not installed".into()))?)?
-    } else {
-        return Err(AppError::InvalidArgument(format!("no thumbnails for .{ext} files")));
+    let picture_type = PICTURES.contains(&ext.as_str());
+    // Small pictures decode faster here than a round trip through the shell;
+    // large ones and videos come much faster from its cache.
+    let own_first = picture_type && meta.len() <= SMALL_PICTURE;
+    let bytes = match if own_first { picture(path).ok() } else { None } {
+        Some(bytes) => bytes,
+        None => match shell(path) {
+            Some(bytes) => bytes,
+            None if picture_type && !own_first => {
+                if meta.len() > MAX_PICTURE {
+                    return Err(AppError::InvalidArgument("picture too large for a thumbnail".into()));
+                }
+                picture(path)?
+            }
+            None if VIDEOS.contains(&ext.as_str()) => video(path, ffmpeg.ok_or_else(|| AppError::Command("FFmpeg is not installed".into()))?)?,
+            None => return Err(AppError::InvalidArgument(format!("no thumbnail for this .{ext} file"))),
+        },
     };
     let _ = std::fs::create_dir_all(cache);
     let _ = std::fs::write(&cached, &bytes);
@@ -61,10 +88,112 @@ fn picture(path: &Path) -> AppResult<Vec<u8>> {
         .with_guessed_format()?
         .decode()
         .map_err(|e| AppError::Internal(format!("cannot read the picture: {e}")))?;
+    encode(image)
+}
+
+/// Scales `image` down to the thumbnail size and writes it as a PNG. Fast
+/// compression: a thumbnail is small, and encoding time is what is felt.
+fn encode(image: image::DynamicImage) -> AppResult<Vec<u8>> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
     let small = if image.width() > SIZE || image.height() > SIZE { image.thumbnail(SIZE, SIZE) } else { image };
     let mut out = Cursor::new(Vec::new());
-    small.write_to(&mut out, image::ImageFormat::Png).map_err(|e| AppError::Internal(e.to_string()))?;
+    small
+        .write_with_encoder(PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::Sub))
+        .map_err(|e| AppError::Internal(e.to_string()))?;
     Ok(out.into_inner())
+}
+
+/// Thumbnails from the Windows shell (`IShellItemImageFactory`), the ones
+/// File Explorer shows and caches.
+#[cfg(windows)]
+mod shell {
+    use std::cell::Cell;
+    use std::path::Path;
+
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::SIZE as WinSize;
+    use windows::Win32::Graphics::Gdi::{DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HGDIOBJ};
+    use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_BIGGERSIZEOK, SIIGBF_THUMBNAILONLY};
+
+    thread_local! {
+        /// COM is set up once per worker thread and kept: the threads are reused.
+        static COM: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// PNG bytes of the shell's thumbnail, or None when it has none (no
+    /// handler for the type, or the file is gone).
+    pub fn thumbnail(path: &Path) -> Option<Vec<u8>> {
+        COM.with(|done| {
+            if !done.get() {
+                // S_FALSE (already set up) and a different apartment both still allow the calls below.
+                let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+                done.set(true);
+            }
+        });
+        let (width, height, mut pixels) = unsafe { bitmap(path)? };
+        to_rgba(&mut pixels);
+        let image = image::RgbaImage::from_raw(width, height, pixels)?;
+        super::encode(image::DynamicImage::ImageRgba8(image)).ok()
+    }
+
+    /// Width, height and top-down BGRA pixels of the shell's thumbnail.
+    unsafe fn bitmap(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
+        // The shell reads only backslashes.
+        let name = HSTRING::from(path.to_string_lossy().replace('/', "\\"));
+        let factory: IShellItemImageFactory = SHCreateItemFromParsingName(&name, None).ok()?;
+        let size = WinSize { cx: super::SIZE as i32, cy: super::SIZE as i32 };
+        // THUMBNAILONLY: never the file type's icon; BIGGERSIZEOK: a cached larger one is fine, it is scaled here.
+        let handle = factory.GetImage(size, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK).ok()?;
+        let object = HGDIOBJ(handle.0);
+        let mut info = BITMAP::default();
+        let read = GetObjectW(object, std::mem::size_of::<BITMAP>() as i32, Some(&mut info as *mut _ as *mut _));
+        let result = (|| {
+            if read == 0 || info.bmWidth <= 0 || info.bmHeight == 0 {
+                return None;
+            }
+            let (width, height) = (info.bmWidth as u32, info.bmHeight.unsigned_abs());
+            let mut header = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width as i32,
+                    // Negative: rows top to bottom.
+                    biHeight: -(height as i32),
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut pixels = vec![0u8; (width * height * 4) as usize];
+            let dc = GetDC(None);
+            let lines = GetDIBits(dc, handle, 0, height, Some(pixels.as_mut_ptr().cast()), &mut header, DIB_RGB_COLORS);
+            ReleaseDC(None, dc);
+            (lines as u32 == height).then_some((width, height, pixels))
+        })();
+        let _ = DeleteObject(object);
+        result
+    }
+
+    /// BGRA from the shell to straight RGBA. Pictures without transparency
+    /// come with alpha 0 everywhere; others are premultiplied, unless some
+    /// colour is brighter than its alpha.
+    pub(super) fn to_rgba(pixels: &mut [u8]) {
+        let opaque = pixels.chunks_exact(4).all(|p| p[3] == 0);
+        let premultiplied = !opaque && pixels.chunks_exact(4).all(|p| p[0] <= p[3] && p[1] <= p[3] && p[2] <= p[3]);
+        for p in pixels.chunks_exact_mut(4) {
+            p.swap(0, 2);
+            if opaque {
+                p[3] = 255;
+            } else if premultiplied && p[3] > 0 && p[3] < 255 {
+                let a = p[3] as u32;
+                for c in &mut p[..3] {
+                    *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
+                }
+            }
+        }
+    }
 }
 
 /// A frame a second in (the first frame of shorter videos), scaled down.
@@ -109,5 +238,18 @@ mod tests {
         assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 1);
         assert_eq!(thumbnail(&file, &cache, None).unwrap(), bytes);
         assert!(thumbnail(&dir.path().join("x.txt"), &cache, None).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reads_shell_pixels() {
+        // Opaque: alpha 0 everywhere becomes 255, BGR becomes RGB.
+        let mut opaque = vec![10, 20, 30, 0, 1, 2, 3, 0];
+        shell::to_rgba(&mut opaque);
+        assert_eq!(opaque, vec![30, 20, 10, 255, 3, 2, 1, 255]);
+        // Premultiplied half-transparent white.
+        let mut half = vec![128, 128, 128, 128, 0, 0, 0, 0];
+        shell::to_rgba(&mut half);
+        assert_eq!(&half[..4], &[255, 255, 255, 128]);
     }
 }

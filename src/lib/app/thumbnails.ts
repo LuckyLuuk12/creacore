@@ -1,28 +1,54 @@
 import { mediaUrl } from '#lib/app/media-url.ts';
 import { extname } from '#lib/core/paths/paths.ts';
-import { isTauri } from '#lib/core/platform/platform.ts';
+import { isTauri, os } from '#lib/core/platform/platform.ts';
 
 /**
  * Small previews of pictures and videos (the explorer's icons and hover
  * previews). The desktop app makes them natively and caches them on disk
- * (thumbnails.rs); what it cannot read, and the browser preview, fall back
- * to drawing the file in the webview. A few load at a time, newest first,
- * so scrolling through a large folder stays smooth.
+ * (thumbnails.rs; on Windows from the shell's own thumbnail cache, the
+ * ones File Explorer shows); what it cannot read, and the browser preview,
+ * fall back to drawing the file in the webview. Several load at a time,
+ * newest first, so scrolling through a large folder stays smooth.
  */
 
 export type ThumbnailKind = 'image' | 'video';
 
 const IMAGES = new Set(['png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'bmp', 'ico', 'svg', 'avif', 'tif', 'tiff', 'tga', 'qoi', 'pbm', 'pgm', 'ppm', 'pnm']);
 const VIDEOS = new Set(['mp4', 'm4v', 'webm', 'mov', 'mkv', 'avi', 'ogv', 'wmv', 'flv', 'mpeg', 'mpg', 'm2ts', '3gp']);
+/** Only the Windows shell reads these (with the codec or handler installed). */
+const SHELL_ONLY = new Set(['heic', 'heif', 'psd', 'dng', 'cr2', 'cr3', 'nef', 'arw', 'raf', 'orf', 'rw2', 'jxl']);
+const SHELL = isTauri() && os === 'windows';
 /** Drawn by the webview directly (vector pictures scale without a thumbnail). */
 const WEBVIEW_ONLY = new Set(['svg', 'avif']);
 const SIZE = 256;
-const PARALLEL = 3;
+/** Thumbnails made at once: decoding runs on native worker threads. */
+const PARALLEL = Math.min(8, Math.max(3, (globalThis.navigator?.hardwareConcurrency ?? 4) - 2));
 const KEEP = 400;
 
 export function thumbnailKind(path: string): ThumbnailKind | undefined {
 	const ext = extname(path);
-	return IMAGES.has(ext) ? 'image' : VIDEOS.has(ext) ? 'video' : undefined;
+	return IMAGES.has(ext) || (SHELL && SHELL_ONLY.has(ext)) ? 'image' : VIDEOS.has(ext) ? 'video' : undefined;
+}
+
+/** Width and height of a picture, read from its header (desktop app) or by loading it. */
+export async function pictureSize(path: string): Promise<[number, number] | undefined> {
+	if (isTauri() && !WEBVIEW_ONLY.has(extname(path))) {
+		try {
+			const { invoke } = await import('@tauri-apps/api/core');
+			return await invoke<[number, number]>('picture_size', { path });
+		} catch {
+			// Not a format read natively: load it below.
+		}
+	}
+	if (SHELL_ONLY.has(extname(path))) return undefined;
+	try {
+		const img = new Image();
+		img.src = await mediaUrl(path);
+		await img.decode();
+		return img.naturalWidth ? [img.naturalWidth, img.naturalHeight] : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 const cache = new Map<string, Promise<string | undefined>>();
@@ -81,6 +107,7 @@ async function make(path: string): Promise<string | undefined> {
 			// Not readable natively (or no FFmpeg): let the webview try.
 		}
 	}
+	if (SHELL_ONLY.has(extname(path))) return undefined;
 	const source = await mediaUrl(path);
 	const canvas = kind === 'image' ? await drawPicture(source) : await drawVideoFrame(source);
 	if (!canvas) return undefined;

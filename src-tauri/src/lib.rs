@@ -209,6 +209,7 @@ pub fn run() {
             commands::preview::html_preview_close,
             commands::file_types::launch_paths,
             commands::thumbnails::thumbnail,
+            commands::thumbnails::picture_size,
             commands::extensions::extensions_search,
             commands::extensions::extensions_details,
             commands::extensions::extensions_text,

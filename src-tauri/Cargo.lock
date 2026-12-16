@@ -838,6 +838,7 @@ dependencies = [
  "ureq",
  "webview2-com",
  "which",
+ "windows",
  "windows-core",
  "winreg 0.55.0",
  "zip 4.6.1",

@@ -23,3 +23,11 @@ pub async fn thumbnail(app: AppHandle, converter: State<'_, Arc<Converter>>, pat
     .map_err(|e| AppError::Internal(e.to_string()))??;
     Ok(Response::new(bytes))
 }
+
+/// Width and height of a picture, read from its header without decoding it.
+#[tauri::command]
+pub async fn picture_size(path: String) -> AppResult<(u32, u32)> {
+    tauri::async_runtime::spawn_blocking(move || image::image_dimensions(&path).map_err(|e| AppError::InvalidArgument(e.to_string())))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?
+}

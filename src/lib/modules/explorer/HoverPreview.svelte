@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { mediaUrl } from '#lib/app/media-url.ts';
-	import { thumbnailUrl, type ThumbnailKind } from '#lib/app/thumbnails.ts';
+	import { pictureSize, thumbnailUrl, type ThumbnailKind } from '#lib/app/thumbnails.ts';
 	import { extname } from '#lib/core/paths/paths.ts';
 
 	/**
@@ -42,14 +42,8 @@
 				.then((u) => current && (video = u))
 				.catch(() => undefined);
 		} else if (kind === 'image') {
-			// The real size, read from the file without drawing it.
-			void mediaUrl(path)
-				.then((u) => {
-					const img = new Image();
-					img.onload = () => current && img.naturalWidth && (dims = `${img.naturalWidth} × ${img.naturalHeight}`);
-					img.src = u;
-				})
-				.catch(() => undefined);
+			// The real size, from the file's header where the app can read it.
+			void pictureSize(path).then((size) => current && size && (dims = `${size[0]} × ${size[1]}`));
 		}
 		return () => {
 			current = false;
