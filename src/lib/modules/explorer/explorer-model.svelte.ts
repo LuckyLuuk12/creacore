@@ -190,6 +190,27 @@ export class ExplorerModel {
 		this.setExpanded(row, !this.expanded.has(row.id));
 	}
 
+	/**
+	 * Expands every folder and group, loading listings level by level.
+	 * Archives shown as folders stay closed, and it stops after `limit`
+	 * folders so a huge tree (node_modules) cannot freeze the app.
+	 */
+	async expandAll(limit = 3000): Promise<void> {
+		const root = this.root;
+		for (let round = 0; root && root === this.root && this.expanded.size < limit; round++) {
+			const closed = this.rows.filter((r): r is Row => r.kind !== 'input' && r.kind !== 'file' && !this.expanded.has(r.id) && !r.entry?.archive && !r.empty);
+			if (!closed.length) break;
+			const loads: string[] = [];
+			for (const row of closed.slice(0, limit - this.expanded.size)) {
+				this.expanded.add(row.id);
+				if (row.kind === 'folder' && !this.children.has(row.path)) loads.push(row.path);
+			}
+			// A few listings at a time keeps the file system responsive.
+			for (let i = 0; i < loads.length; i += 16) await Promise.all(loads.slice(i, i + 16).map((f) => this.load(f)));
+		}
+		this.#saveExpanded();
+	}
+
 	collapseAll(): void {
 		this.expanded.clear();
 		this.#saveExpanded();

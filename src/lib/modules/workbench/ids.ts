@@ -7,6 +7,7 @@ export const PanelIds = {
 
 export const EditorTypes = {
 	welcome: 'workbench.welcome',
+	newTab: 'workbench.newTab',
 	settings: 'workbench.settings',
 	keybindings: 'workbench.keybindings',
 	themeEditor: 'workbench.themeEditor',

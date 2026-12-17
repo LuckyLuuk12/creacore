@@ -81,8 +81,30 @@ export class WorkbenchService implements Disposable {
 			if (!this.#loading) this.#scheduleLayoutSave();
 			this.#syncShownPanels();
 		},
-		(group) => this.#isBottomPanel(group)
+		(group) => this.#isBottomPanel(group),
+		(group) => this.#isHeaderless(group)
 	);
+
+	/**
+	 * Side bar groups (full height at the left or right) have no tab strip
+	 * unless `workbench.sidePanelTabs` is on: the toolbar switches between
+	 * their panels. Stacked groups keep theirs to tell them apart.
+	 */
+	#isHeaderless(group: DockviewGroupPanel): boolean {
+		if (this.deps.settings.get('workbench.sidePanelTabs')) return false;
+		if (group.api.location.type !== 'grid' || group.panels.some((p) => p.id === EDITOR_AREA_ID)) return false;
+		return this.#collapse.axisOf(group) === 'width' && !this.#isBottomPanel(group);
+	}
+
+	#syncHeaders(): void {
+		const api = this.#api;
+		if (!api) return;
+		for (const group of api.groups) {
+			if (group.panels.some((p) => p.id === EDITOR_AREA_ID)) continue;
+			const hidden = this.#isHeaderless(group);
+			if (group.header.hidden !== hidden) group.header.hidden = hidden;
+		}
+	}
 	/** Panels that are the front tab of an expanded group (`panelShown.<id>` context keys). */
 	#shown = new Set<string>();
 
@@ -159,6 +181,7 @@ export class WorkbenchService implements Disposable {
 			api.onDidLayoutChange(() => {
 				if (!this.#loading) this.#scheduleLayoutSave();
 				this.#syncShownPanels();
+				this.#syncHeaders();
 			}),
 			api.onDidAddPanel((panel) => {
 				this.#syncOpenPanels();
@@ -177,6 +200,13 @@ export class WorkbenchService implements Disposable {
 		];
 		for (const s of subs) this.#disposables.add({ dispose: () => s.dispose() });
 		this.#disposables.add(wheelScrollsTabs(element));
+		this.#disposables.add(
+			deps.settings.onDidChange(({ keys }) => {
+				if (!keys.includes('workbench.sidePanelTabs')) return;
+				this.#syncHeaders();
+				this.#collapse.repin();
+			})
+		);
 
 		const target = initialWorkspace ?? this.#store.value.activeWorkspace ?? DEFAULT_WORKSPACE_ID;
 		this.#showWorkspace(this.#resolveWorkspaceId(target));

@@ -262,6 +262,7 @@ export const explorerModule: ModuleDefinition = {
 			{ id: 'explorer.reveal', title: 'Reveal in File Explorer' },
 			{ id: 'explorer.revealActiveFile', title: 'Reveal Active File in Explorer', enablement: 'projectOpen' },
 			{ id: 'explorer.collapseAll', title: 'Collapse Folders in Explorer', enablement: 'projectOpen' },
+			{ id: 'explorer.expandAll', title: 'Expand Folders in Explorer', enablement: 'projectOpen' },
 			{ id: 'explorer.refresh', title: 'Refresh Explorer', enablement: 'projectOpen' }
 		];
 		const hidden = new Set(['explorer.open', 'explorer.reveal']);
@@ -395,6 +396,7 @@ export const explorerModule: ModuleDefinition = {
 			await m.reveal(path);
 		});
 		set('explorer.collapseAll', () => m.collapseAll());
+		set('explorer.expandAll', () => m.expandAll());
 		set('explorer.refresh', () => m.reload());
 
 		// Follow the active editor.

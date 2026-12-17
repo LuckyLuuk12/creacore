@@ -7,6 +7,8 @@
 	import FolderPlus from '@lucide/svelte/icons/folder-plus';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import ListCollapse from '@lucide/svelte/icons/list-collapse';
+	import ListTree from '@lucide/svelte/icons/list-tree';
+	import FolderX from '@lucide/svelte/icons/folder-x';
 	import { getApp } from '#lib/app/app-context.ts';
 	import { copyInto, draggingFiles, droppedItems } from '#lib/app/external-files.ts';
 	import { basename, dirname } from '#lib/core/paths/paths.ts';
@@ -378,6 +380,12 @@
 					<Hideable id="explorer.collapseAll" label="Collapse All">
 						<IconButton icon={ListCollapse} size={14} label="Collapse All" onclick={() => model.collapseAll()} />
 					</Hideable>
+					<Hideable id="explorer.expandAll" label="Expand All">
+						<IconButton icon={ListTree} size={14} label="Expand All" onclick={() => model.expandAll()} />
+					</Hideable>
+					<Hideable id="explorer.closeFolder" label="Close Folder">
+						<span class="close-folder"><IconButton icon={FolderX} size={14} label="Close Folder" onclick={() => app.run('workspace.closeFolder')} /></span>
+					</Hideable>
 				</div>
 			</header>
 		</HideableGroup>
@@ -475,6 +483,12 @@
 		display: flex;
 		opacity: 0;
 		transition: opacity 0.1s;
+	}
+	.close-folder {
+		display: flex;
+		margin-left: var(--cc-space-2);
+		padding-left: var(--cc-space-1);
+		border-left: var(--cc-border-width) solid var(--cc-border);
 	}
 	.explorer:hover .actions,
 	.actions:focus-within {

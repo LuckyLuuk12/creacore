@@ -40,6 +40,8 @@ export interface EditorTypeDescriptor {
 	files?: EditorFileSupport;
 	/** Whether a second view of the same document can be opened. */
 	supportsDuplicate?: boolean;
+	/** A placeholder tab (New Tab): the next editor opened over it takes its place. */
+	replaceable?: boolean;
 	/**
 	 * Session persistence (restore after restart/crash). `save` returns
 	 * JSON-serialisable state, `restore` turns it back into a document. Editor

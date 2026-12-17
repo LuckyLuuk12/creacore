@@ -36,8 +36,27 @@ export class GroupCollapseController {
 		private readonly isToolGroup: (group: DockviewGroupPanel) => boolean,
 		private readonly onChange: () => void,
 		/** The full-width group at the bottom of the dock: it collapses into the status bar instead of to its tab strip. */
-		private readonly isBottomPanel: (group: DockviewGroupPanel) => boolean = () => false
+		private readonly isBottomPanel: (group: DockviewGroupPanel) => boolean = () => false,
+		/** Side bar groups shown without a tab strip: they collapse away completely. */
+		private readonly isHeaderless: (group: DockviewGroupPanel) => boolean = () => false
 	) {}
+
+	/** Whether a group collapses away completely instead of to its tab strip. */
+	#mergesAway(group: DockviewGroupPanel, axis: CollapseAxis): boolean {
+		return axis === 'height' ? this.isBottomPanel(group) : this.isHeaderless(group);
+	}
+
+	/** Re-pins collapsed groups after their tab strips were shown or hidden. */
+	repin(): void {
+		const api = this.getApi();
+		for (const [id, state] of this.#state) {
+			const group = api?.getGroup(id) as DockviewGroupPanel | undefined;
+			if (!group) continue;
+			state.merged = this.#mergesAway(group, state.axis);
+			this.#pin(group, state);
+			this.#refresh(group);
+		}
+	}
 
 	/** Header-action renderer factory for `createRightHeaderActionComponent`. */
 	createHeaderActions = (group: DockviewGroupPanel): IHeaderActionsRenderer => {
@@ -104,7 +123,7 @@ export class GroupCollapseController {
 			axis,
 			size: expandedSize ?? (axis === 'height' ? group.height : group.width),
 			headerPosition: group.api.getHeaderPosition(),
-			merged: axis === 'height' && this.isBottomPanel(group)
+			merged: this.#mergesAway(group, axis)
 		};
 		this.#state.set(group.id, state);
 		this.#pin(group, state);
@@ -144,7 +163,7 @@ export class GroupCollapseController {
 		for (const [id, state] of Object.entries(saved ?? {})) {
 			const group = api.getGroup(id) as DockviewGroupPanel | undefined;
 			if (!group || !this.isToolGroup(group)) continue;
-			state.merged ??= state.axis === 'height' && this.isBottomPanel(group);
+			state.merged = this.#mergesAway(group, state.axis);
 			this.#state.set(id, state);
 			this.#pin(group, state);
 		}
@@ -183,7 +202,7 @@ export class GroupCollapseController {
 			group.api.setSize({ height: size });
 		} else {
 			const edge = this.edgeOf(group);
-			group.api.setHeaderPosition(edge === 'right' ? 'right' : 'left');
+			if (!state.merged) group.api.setHeaderPosition(edge === 'right' ? 'right' : 'left');
 			group.api.setConstraints({ minimumWidth: size, maximumWidth: size });
 			group.api.setSize({ width: size });
 		}

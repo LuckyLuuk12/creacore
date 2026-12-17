@@ -8,6 +8,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'workbench.startupWorkspace': string;
 		'workbench.restoreEditors': boolean;
 		'workbench.statusBar.visible': boolean;
+		'workbench.sidePanelTabs': boolean;
 		'workbench.toolbar.visible': boolean;
 		'workbench.toolbar.position': 'left' | 'right' | 'top';
 		'window.titleBar': 'custom' | 'native';
@@ -29,6 +30,14 @@ export const workbenchSettings = (app: Application): AnySettingDefinition[] => [
 			{ value: 'system', label: 'System' },
 			...app.theme.themes().map((t) => ({ value: t.id, label: t.label }))
 		]
+	},
+	{
+		key: 'workbench.sidePanelTabs',
+		title: 'Show Tabs Above Side Panels',
+		description: 'Show the row of panel tabs (Explorer, Source Control, ...) above the side bars. Off: switch panels with the toolbar; a collapsed side bar hides completely.',
+		category: 'Appearance',
+		type: 'boolean',
+		default: false
 	},
 	{
 		key: 'workbench.statusBar.visible',

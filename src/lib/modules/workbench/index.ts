@@ -4,6 +4,7 @@ import Settings from '@lucide/svelte/icons/settings';
 import Puzzle from '@lucide/svelte/icons/puzzle';
 import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
 import ChevronUp from '@lucide/svelte/icons/chevron-up';
+import LayoutGrid from '@lucide/svelte/icons/layout-grid';
 import type { ModuleContext, ModuleDefinition } from '#lib/app/module.ts';
 import type { Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { setCustomTitleBar, setNativeTheme, setWindowTitle } from '#lib/app/native.ts';
@@ -71,6 +72,26 @@ export const workbenchModule: ModuleDefinition = {
 				owner: ctx.id,
 				component: () => import('./editors/SettingsEditor.svelte'),
 				session: singletonSession(EditorTypes.settings, 'Settings')
+			})
+		);
+		subs.add(
+			app.editors.register({
+				typeId: EditorTypes.newTab,
+				label: 'New Tab',
+				icon: LayoutGrid,
+				owner: ctx.id,
+				replaceable: true,
+				component: () => import('./editors/NewTabEditor.svelte'),
+				session: { save: () => ({}), restore: () => ({ typeId: EditorTypes.newTab, title: 'New Tab' }) }
+			})
+		);
+		subs.add(
+			app.commands.register({
+				id: 'workbench.newTab',
+				title: 'New Tab',
+				category: 'View',
+				owner: ctx.id,
+				handler: () => app.editorArea.open({ typeId: EditorTypes.newTab, title: 'New Tab' })
 			})
 		);
 		subs.add(

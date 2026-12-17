@@ -15,6 +15,7 @@ import EditorTab from './components/EditorTab.svelte';
 import EditorUnavailable from './components/EditorUnavailable.svelte';
 import { wheelScrollsTabs } from './dockview/tab-wheel';
 import EditorWatermark from './components/EditorWatermark.svelte';
+import NewTabButton from './components/NewTabButton.svelte';
 import EditorGroupMenu from './components/EditorGroupMenu.svelte';
 import { mount, unmount } from 'svelte';
 import './events';
@@ -123,6 +124,21 @@ export class EditorAreaService implements Disposable {
 					element,
 					init: () => {
 						instance = mount(EditorWatermark, { target: element, context: deps.svelteContext });
+					},
+					dispose: () => {
+						if (instance) void unmount(instance);
+					}
+				};
+			},
+			createLeftHeaderActionComponent: () => {
+				const element = document.createElement('div');
+				element.className = 'cc-editor-new-tab';
+				element.style.height = '100%';
+				let instance: ReturnType<typeof mount> | undefined;
+				return {
+					element,
+					init: () => {
+						instance = mount(NewTabButton, { target: element, context: deps.svelteContext });
 					},
 					dispose: () => {
 						if (instance) void unmount(instance);
@@ -435,13 +451,21 @@ export class EditorAreaService implements Disposable {
 		const api = this.api;
 		const viewId = `view-${nextViewId++}`;
 		const reference = api.activeGroup;
+		// Opening over a New Tab replaces it, as in a browser.
+		const current = !options.split && !options.background ? reference?.activePanel : undefined;
+		const placeholder =
+			current && !this.deps.editors.get(document.typeId)?.replaceable && this.deps.editors.get(this.#documentOfView(current.id)?.typeId ?? '')?.replaceable
+				? current
+				: undefined;
 		const position = options.split
 			? reference
 				? { referenceGroup: reference, direction: options.split === 'down' ? ('below' as const) : ('right' as const) }
 				: undefined
-			: reference
-				? { referenceGroup: reference, direction: 'within' as const }
-				: undefined;
+			: placeholder
+				? { referencePanel: placeholder, direction: 'within' as const, index: reference!.panels.indexOf(placeholder) + 1 }
+				: reference
+					? { referenceGroup: reference, direction: 'within' as const }
+					: undefined;
 		this.deps.documents.attachView(document.id, viewId);
 		api.addPanel<EditorParams>({
 			id: viewId,
@@ -452,6 +476,7 @@ export class EditorAreaService implements Disposable {
 			inactive: options.background,
 			...(position ? { position } : {})
 		});
+		if (placeholder) void this.closeView(placeholder.id, { force: true });
 		return viewId;
 	}
 
