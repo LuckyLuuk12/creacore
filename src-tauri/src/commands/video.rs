@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use tauri::{AppHandle, Emitter, State};
+use tauri::ipc::Response;
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::convert::Converter;
 use crate::error::{AppError, AppResult};
@@ -64,4 +65,30 @@ pub async fn video_export(
 #[tauri::command]
 pub fn video_export_cancel(exports: State<'_, Exports>, id: String) {
     exports.cancel(&id);
+}
+
+fn analysis(app: &AppHandle) -> AppResult<PathBuf> {
+    Ok(crate::video_analysis::cache_dir(app.path().app_cache_dir().map_err(|e| AppError::Internal(e.to_string()))?))
+}
+
+/// Bass, mids and treble of a file's sound over time (see `crate::video_analysis`).
+#[tauri::command]
+pub async fn video_sound_bands(app: AppHandle, converter: State<'_, Arc<Converter>>, path: String) -> AppResult<Response> {
+    let converter = converter.inner().clone();
+    let cache = analysis(&app)?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || crate::video_analysis::sound_bands(&ffmpeg(&converter)?, &PathBuf::from(path), &cache))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))??;
+    Ok(Response::new(bytes))
+}
+
+/// The most prominent colour of a video's picture, once a second.
+#[tauri::command]
+pub async fn video_frame_colors(app: AppHandle, converter: State<'_, Arc<Converter>>, path: String) -> AppResult<Response> {
+    let converter = converter.inner().clone();
+    let cache = analysis(&app)?;
+    let bytes = tauri::async_runtime::spawn_blocking(move || crate::video_analysis::frame_colors(&ffmpeg(&converter)?, &PathBuf::from(path), &cache))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))??;
+    Ok(Response::new(bytes))
 }

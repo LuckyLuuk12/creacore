@@ -24,6 +24,7 @@ pub mod extensions;
 pub mod node;
 pub mod spotify;
 pub mod video;
+pub mod video_analysis;
 pub mod accounts;
 pub mod discord;
 pub mod external_files;
@@ -80,16 +81,35 @@ pub fn run() {
     let result = builder
         .plugin(log_plugin)
         // Restores size, position, maximized and fullscreen state of every
-        // window on launch and saves it on exit.
+        // window on launch and saves it on exit. Windows start hidden
+        // (tauri.conf.json) and are moved while hidden; the page shows its
+        // window once it has drawn the workbench, so nothing flashes at the
+        // default size or in grey first.
         .plugin(
             tauri_plugin_window_state::Builder::default()
-                // Decorations follow the title bar setting, not the last session.
+                // Decorations follow the title bar setting; visibility is the page's to decide.
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::all()
-                        - tauri_plugin_window_state::StateFlags::DECORATIONS,
+                        - tauri_plugin_window_state::StateFlags::DECORATIONS
+                        - tauri_plugin_window_state::StateFlags::VISIBLE,
                 )
                 .build(),
         )
+        // Safety net: a window whose page never shows it (a script error
+        // before startup) still appears.
+        .on_page_load(|webview, payload| {
+            if payload.event() != tauri::webview::PageLoadEvent::Finished {
+                return;
+            }
+            let window = webview.window();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(4));
+                if !window.is_visible().unwrap_or(true) {
+                    log::warn!("window {} was not shown by its page; showing it", window.label());
+                    let _ = window.show();
+                }
+            });
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
@@ -205,6 +225,8 @@ pub fn run() {
             commands::video::video_probe,
             commands::video::video_export,
             commands::video::video_export_cancel,
+            commands::video::video_sound_bands,
+            commands::video::video_frame_colors,
             commands::preview::html_preview_set,
             commands::preview::html_preview_close,
             commands::file_types::launch_paths,

@@ -2,7 +2,8 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { nativeErrorMessage, officePreview, readBytes, writeBytes } from '#lib/app/native-project.ts';
 import { extname } from '#lib/core/paths/paths.ts';
 import { newId, type PdfObject } from './pdf/objects';
-import * as write from './pdf/pdf-write';
+/** PDF writing (pdf-lib), loaded with the first PDF that needs it instead of at startup. */
+const pdfWrite = () => import('./pdf/pdf-write');
 
 /** Opened directly with PDF.js. */
 export const PDF_EXTENSIONS = ['pdf'];
@@ -156,6 +157,7 @@ export class DocumentModel {
 			let stored: PdfObject[][] = [];
 			if (!this.converted) {
 				// Objects CreaCore drew into the file come back as objects.
+				const write = await pdfWrite();
 				const edits = await write.readEdits(bytes).catch((error) => {
 					this.editError = error instanceof write.PdfEditError ? error.message : undefined;
 					return undefined;
@@ -177,7 +179,7 @@ export class DocumentModel {
 			const info = meta?.info as { Title?: unknown } | undefined;
 			this.title = typeof info?.Title === 'string' && info.Title.trim() ? info.Title.trim() : undefined;
 			// Encrypted or damaged PDFs show, but cannot be edited.
-			if (!this.converted && !this.editError) void write.checkEditable(bytes).catch((error) => (this.editError = error instanceof Error ? error.message : String(error)));
+			if (!this.converted && !this.editError) void pdfWrite().then((write) => write.checkEditable(bytes)).catch((error) => (this.editError = error instanceof Error ? error.message : String(error)));
 			this.#changed();
 		} catch (error) {
 			this.error = error instanceof Error ? error.message : nativeErrorMessage(error);
@@ -332,20 +334,24 @@ export class DocumentModel {
 		});
 	}
 
-	rotatePage(index: number, delta: 90 | -90): Promise<void> {
+	async rotatePage(index: number, delta: 90 | -90): Promise<void> {
+		const write = await pdfWrite();
 		return this.#changePages(delta > 0 ? 'Rotate Page Right' : 'Rotate Page Left', (b) => write.rotatePage(b, index, delta), (ids) => ids);
 	}
 
-	deletePage(index: number): Promise<void> {
+	async deletePage(index: number): Promise<void> {
+		const write = await pdfWrite();
 		const id = this.pageIds[index];
 		return this.#changePages('Delete Page', (b) => write.deletePage(b, index), (ids) => ids.filter((_, i) => i !== index), (list) => list.filter((o) => o.page !== id));
 	}
 
-	insertBlankPage(at: number): Promise<void> {
+	async insertBlankPage(at: number): Promise<void> {
+		const write = await pdfWrite();
 		return this.#changePages('Insert Page', (b) => write.insertBlankPage(b, at), (ids) => [...ids.slice(0, at), newId(), ...ids.slice(at)]);
 	}
 
-	duplicatePage(index: number): Promise<void> {
+	async duplicatePage(index: number): Promise<void> {
+		const write = await pdfWrite();
 		const source = this.pageIds[index];
 		const copy = newId();
 		return this.#changePages(
@@ -356,7 +362,8 @@ export class DocumentModel {
 		);
 	}
 
-	movePage(from: number, to: number): Promise<void> {
+	async movePage(from: number, to: number): Promise<void> {
+		const write = await pdfWrite();
 		if (to < 0 || to >= this.pages || from === to) return Promise.resolve();
 		return this.#changePages(
 			to > from ? 'Move Page Down' : 'Move Page Up',
@@ -371,6 +378,7 @@ export class DocumentModel {
 
 	/** Inserts the pages of another PDF at `at`. */
 	async insertPdf(at: number, other: Uint8Array): Promise<number> {
+		const write = await pdfWrite();
 		let count = 0;
 		await this.#changePages(
 			'Insert PDF',
@@ -390,7 +398,7 @@ export class DocumentModel {
 	async encode(): Promise<Uint8Array> {
 		const bytes = this.formsChanged && this.pdf ? new Uint8Array(await this.pdf.saveDocument()) : this.#base!;
 		const perPage = this.pageIds.map((id) => this.objects.filter((o) => o.page === id));
-		return perPage.some((list) => list.length) ? write.applyEdits(bytes, perPage) : bytes;
+		return perPage.some((list) => list.length) ? (await pdfWrite()).applyEdits(bytes, perPage) : bytes;
 	}
 
 	/** Writes the PDF to `path` (this file, or a copy). */
@@ -404,7 +412,7 @@ export class DocumentModel {
 			if (path !== this.path) return;
 			if (fields || formsChanged) {
 				// New fields and typed values are part of the PDF now; the other objects stay objects.
-				const stripped = (await write.readEdits(bytes))?.bytes ?? bytes;
+				const stripped = (await (await pdfWrite()).readEdits(bytes))?.bytes ?? bytes;
 				const objects = this.objects.filter((o) => o.kind !== 'textfield' && o.kind !== 'checkbox');
 				await this.#open(stripped);
 				this.#history = [{ label: 'Save', base: stripped, pageIds: this.pageIds, objects }];

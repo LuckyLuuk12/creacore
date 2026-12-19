@@ -1,4 +1,5 @@
-import { PDFDocument, StandardFonts, type PDFFont } from 'pdf-lib';
+// Types only: pdf-lib itself loads with the first PDF that needs it.
+import type { PDFFont, StandardFonts } from 'pdf-lib';
 
 /**
  * Things added to a PDF page in the editor. They stay separate, movable
@@ -92,12 +93,13 @@ export const CSS_FONTS: Record<FontFamily, string> = {
 };
 
 export function standardFont(family: FontFamily, bold: boolean, italic: boolean): StandardFonts {
-	const names: Record<FontFamily, [StandardFonts, StandardFonts, StandardFonts, StandardFonts]> = {
-		helvetica: [StandardFonts.Helvetica, StandardFonts.HelveticaBold, StandardFonts.HelveticaOblique, StandardFonts.HelveticaBoldOblique],
-		times: [StandardFonts.TimesRoman, StandardFonts.TimesRomanBold, StandardFonts.TimesRomanItalic, StandardFonts.TimesRomanBoldItalic],
-		courier: [StandardFonts.Courier, StandardFonts.CourierBold, StandardFonts.CourierOblique, StandardFonts.CourierBoldOblique]
+	// The values of pdf-lib's StandardFonts.
+	const names: Record<FontFamily, [string, string, string, string]> = {
+		helvetica: ['Helvetica', 'Helvetica-Bold', 'Helvetica-Oblique', 'Helvetica-BoldOblique'],
+		times: ['Times-Roman', 'Times-Bold', 'Times-Italic', 'Times-BoldItalic'],
+		courier: ['Courier', 'Courier-Bold', 'Courier-Oblique', 'Courier-BoldOblique']
 	};
-	return names[family][(bold ? 1 : 0) + (italic ? 2 : 0)]!;
+	return names[family][(bold ? 1 : 0) + (italic ? 2 : 0)] as StandardFonts;
 }
 
 /** Measures text with the PDF's own font metrics, so the editor wraps lines as the saved file will. */
@@ -111,11 +113,12 @@ let measurer: Promise<Measurer> | undefined;
 
 export function loadMeasurer(): Promise<Measurer> {
 	measurer ??= (async () => {
+		const { PDFDocument } = await import('pdf-lib');
 		const doc = await PDFDocument.create();
 		const fonts = new Map<StandardFonts, PDFFont>();
 		for (const family of ['helvetica', 'times', 'courier'] as const)
 			for (const bold of [false, true]) for (const italic of [false, true]) fonts.set(standardFont(family, bold, italic), await doc.embedFont(standardFont(family, bold, italic)));
-		const helvetica = fonts.get(StandardFonts.Helvetica)!;
+		const helvetica = fonts.get(standardFont('helvetica', false, false))!;
 		const supported = new Set(helvetica.getCharacterSet());
 		const encodable = (text: string) => [...text].map((c) => (c === '\n' || supported.has(c.codePointAt(0)!) ? c : '?')).join('');
 		return {

@@ -6,6 +6,11 @@
 	import { effectsOf, framed, MAX_SCALE, NO_EFFECTS, transformOf, withCenter, withCrop, withScale, type Crop, type Effects, type Transform } from '../layout';
 	import { FONTS, textImage, type TextStyle } from '../text';
 	import {
+		BANDS,
+		EQ_MAX,
+		EQ_MIN,
+		eqOf,
+		setEq,
 		assetOf,
 		clipBase,
 		clipLength,
@@ -217,6 +222,32 @@
 			{#if sounds.some((c) => c.envelope.length)}
 				<button type="button" class="wide" onclick={clearPoints}>Clear Volume Points</button>
 			{/if}
+
+			{@const eq = eqOf(sound)}
+			<h3>Equalizer</h3>
+			{#each BANDS as b (b.key)}
+				<div class="row">
+					<span class="label" style:color={b.color}>{b.label}</span>
+					<input
+						type="range"
+						min={EQ_MIN}
+						max={EQ_MAX}
+						step="0.5"
+						value={eq[b.key]}
+						style:accent-color={b.color}
+						oninput={(e) => live(setEq(model!.project, sounds.map((c) => c.id), { [b.key]: num(e) }), 'Change Equalizer', false)}
+						onchange={(e) => live(setEq(model!.project, sounds.map((c) => c.id), { [b.key]: num(e) }), 'Change Equalizer', true)}
+						ondblclick={() => live(setEq(model!.project, sounds.map((c) => c.id), { [b.key]: 0 }), 'Reset Equalizer Band', true)}
+					/>
+					<span class="value">{eq[b.key] > 0 ? '+' : ''}{eq[b.key]} dB</span>
+				</div>
+			{/each}
+			<div class="chips">
+				<button type="button" onclick={() => live(setEq(model!.project, sounds.map((c) => c.id), { low: 6 }), 'Boost Bass', true)}>Bass Boost</button>
+				<button type="button" onclick={() => live(setEq(model!.project, sounds.map((c) => c.id), { low: -12, mid: 3, high: 2 }), 'Clear Voice', true)}>Clear Voice</button>
+				<button type="button" onclick={() => live(setEq(model!.project, sounds.map((c) => c.id), { low: 0, mid: 0, high: 0 }), 'Reset Equalizer', true)}>Reset</button>
+			</div>
+			<p class="hint">Bass below 250 Hz, mids, treble above 4 kHz. The coloured B, M and T chips on a sound clip change the same: drag them up or down, double-click to reset. The waves on the clip show the result.</p>
 		{/if}
 
 		{#if picture}

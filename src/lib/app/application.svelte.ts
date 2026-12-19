@@ -171,9 +171,12 @@ export class Application {
 			this.context.set(ContextKeys.isTauri, isTauri());
 			this.#trackInputFocus();
 
+			performance.mark('cc:logs');
 			await Promise.all([this.settings.load(), this.customization.load(), this.theme.load(), this.modules.load(), this.project.load()]);
+			performance.mark('cc:state');
 			for (const module of this.options.modules) this.modules.add(module);
 			this.modules.initializeAll();
+			performance.mark('cc:modules');
 			await Promise.all([this.workbench.load(), this.session.load()]);
 
 			this.#disposables.add(this.theme.onDidChange((change) => this.events.emit('theme:changed', change)));
@@ -197,8 +200,10 @@ export class Application {
 			const folder = this.options.window?.folder;
 			if (folder) await this.project.open(folder);
 			else if (!this.secondary) await this.project.restore();
+			performance.mark('cc:project');
 			this.#disposables.add(this.keybindings.attach(window));
 			await this.modules.activateStartupModules();
+			performance.mark('cc:activated');
 			await onCloseRequested(() => this.#confirmShutdown());
 
 			this.ready = true;
@@ -216,6 +221,7 @@ export class Application {
 		this.session.restoreEditors();
 		this.#openHandedDocuments(this.options.window?.documents ?? []);
 		this.events.emit('app:ready', {});
+		performance.mark('cc:workbench');
 	}
 
 	#moving = new Set<string>();

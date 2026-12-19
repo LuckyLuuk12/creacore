@@ -85,10 +85,12 @@ export class EditorAreaService implements Disposable {
 	constructor(private readonly deps: EditorAreaDeps) {
 		this.host = document.createElement('div');
 		this.host.className = 'cc-editor-area';
-		this.host.addEventListener('focusin', () => deps.context.set(ContextKeys.editorFocus, true));
-		this.host.addEventListener('focusout', (event) => {
-			if (!this.host.contains(event.relatedTarget as Node | null)) deps.context.set(ContextKeys.editorFocus, false);
-		});
+		// Removing a focused element fires focusout while Svelte is still
+		// updating the page, where state must not change: the context follows
+		// a moment later, from where focus is then.
+		const track = () => queueMicrotask(() => deps.context.set(ContextKeys.editorFocus, this.host.contains(document.activeElement)));
+		this.host.addEventListener('focusin', track);
+		this.host.addEventListener('focusout', track);
 	}
 
 	/** Creates the dockview instance (once). */

@@ -42,6 +42,25 @@ text and simple effects.
   transparent background, fades the alpha and overlays the result with its
   centre in place. Pictures whose size is unknown keep the old fitting.
 
+- Later additions to the timeline:
+  - Alternating shaded bands behind the tracks, each band a "nice" length
+    (1 s to 1 h) chosen so it is at least 240 px wide at the current zoom.
+  - Sound clips draw their bass (below 250 Hz), mids and treble (above
+    4 kHz) as coloured waves; video clips show the most prominent colour of
+    each second. FFmpeg reads these once per file (`video_analysis.rs`, only
+    key frames for colours) and they are cached on disk; without FFmpeg the
+    webview decodes what it can play.
+  - A three-band equalizer per sound clip (-24 to +24 dB), set with the B, M
+    and T chips on the clip or in the Clip panel. The preview uses Web Audio
+    shelf and bell filters, the export FFmpeg's `bass`, `equalizer` and
+    `treble` at the same frequencies.
+  - Tracks can be deleted (the last video and audio track stay) and the
+    track name column resized.
+  - Right-click cuts a clip at the pointer. The cut line follows the pointer
+    with the cut tool. Edges and the cut line stick to the playhead once
+    they reach or cross it and let go after 24 px more travel
+    (`snapping.ts`); there is no pull from afar.
+
 **Consequences.** Projects saved before keep working (no transform means
 fitted, as before). Very loud settings clip, as they would anywhere.
 Not done: keyframed motion, transitions between clips, text animation.

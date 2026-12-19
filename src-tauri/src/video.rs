@@ -229,6 +229,38 @@ pub struct ExportClip {
     /// Place and look of a picture; without it the picture is fitted into the frame.
     #[serde(default)]
     pub geometry: Option<Geometry>,
+    /// Sound: bass, mids and treble in decibels.
+    #[serde(default)]
+    pub eq: Option<Equalizer>,
+}
+
+/// Three bands with the editor's crossovers (`crate::video_analysis`): a low
+/// shelf, a bell in the middle and a high shelf, matching the preview's
+/// Web Audio filters.
+#[derive(Deserialize, Debug, Clone, Copy, Default)]
+pub struct Equalizer {
+    #[serde(default)]
+    pub low: f64,
+    #[serde(default)]
+    pub mid: f64,
+    #[serde(default)]
+    pub high: f64,
+}
+
+impl Equalizer {
+    pub fn filters(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.low.abs() > 0.05 {
+            out.push(format!("bass=g={}:f={}:t=s:w=1", num(self.low), crate::video_analysis::LOW));
+        }
+        if self.mid.abs() > 0.05 {
+            out.push(format!("equalizer=f=1000:t=o:w=2:g={}", num(self.mid)));
+        }
+        if self.high.abs() > 0.05 {
+            out.push(format!("treble=g={}:f={}:t=s:w=1", num(self.high), crate::video_analysis::HIGH));
+        }
+        out
+    }
 }
 
 impl ExportClip {
@@ -360,6 +392,9 @@ pub fn build_args(project: &ExportProject, output: &Path) -> AppResult<Vec<Strin
                 ];
                 chain.extend(atempo(clip.speed));
                 chain.push("aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo".into());
+                if let Some(eq) = clip.eq {
+                    chain.extend(eq.filters());
+                }
                 if (clip.volume - 1.0).abs() > 1e-6 {
                     chain.push(format!("volume={}", num(clip.volume)));
                 }
@@ -541,12 +576,16 @@ mod tests {
             volume: 1.0,
             envelope: vec![],
             geometry: None,
+            eq: None,
         };
-        let project = ExportProject { width: 1280, height: 720, fps: 30.0, duration: 8.0, clips: vec![clip("video", 0, 0.0, 2.0), clip("audio", 0, 0.0, 2.0), clip("image", 1, 2.0, 1.0)] };
+        let mut sound = clip("audio", 0, 0.0, 2.0);
+        sound.eq = Some(Equalizer { low: 6.0, mid: 0.0, high: -3.0 });
+        let project = ExportProject { width: 1280, height: 720, fps: 30.0, duration: 8.0, clips: vec![clip("video", 0, 0.0, 2.0), sound, clip("image", 1, 2.0, 1.0)] };
         let args = build_args(&project, Path::new("out.mp4")).unwrap();
         let graph = &args[args.iter().position(|a| a == "-filter_complex").unwrap() + 1];
         assert!(graph.contains("[0:v]trim=start=1:end=5,setpts=(PTS-STARTPTS)/2+0/TB"));
         assert!(graph.contains("[1:a]atrim=start=1:end=5,asetpts=PTS-STARTPTS,atempo=2"));
+        assert!(graph.contains("bass=g=6:f=250:t=s:w=1,treble=g=-3:f=4000:t=s:w=1"), "{graph}");
         assert!(graph.contains("[2:v]trim=duration=4,setpts=PTS-STARTPTS+2/TB"));
         assert!(graph.contains("overlay=eof_action=pass:enable='between(t,2,6)'"));
         assert!(args.contains(&"-loop".to_string()));

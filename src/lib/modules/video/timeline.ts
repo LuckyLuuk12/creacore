@@ -53,7 +53,28 @@ export interface Clip {
 	effects?: Partial<Effects>;
 	/** A text clip: no file, the text is drawn (`text.ts`). Its `assetId` is empty. */
 	text?: TextStyle;
+	/** Sound: bass, mids and treble in decibels (0 unchanged). */
+	eq?: Partial<Equalizer>;
 }
+
+/** Bass below 250 Hz, mids, treble above 4 kHz; in decibels. */
+export interface Equalizer {
+	low: number;
+	mid: number;
+	high: number;
+}
+
+export type Band = keyof Equalizer;
+export const BANDS: { key: Band; label: string; short: string; color: string }[] = [
+	{ key: 'low', label: 'Bass', short: 'B', color: '#ff7a45' },
+	{ key: 'mid', label: 'Mids', short: 'M', color: '#52c41a' },
+	{ key: 'high', label: 'Treble', short: 'T', color: '#40a9ff' }
+];
+export const EQ_MIN = -24;
+export const EQ_MAX = 24;
+export const NO_EQ: Equalizer = { low: 0, mid: 0, high: 0 };
+export const eqOf = (c: Clip): Equalizer => ({ ...NO_EQ, ...c.eq });
+export const dbToGain = (db: number) => 10 ** (db / 20);
 
 export interface Track {
 	id: string;
@@ -271,6 +292,40 @@ function ensureTrack(p: Project, kind: TrackKind, index: number): Project {
 
 export function addTrack(p: Project, kind: TrackKind): Project {
 	return ensureTrack(p, kind, p.tracks.filter((t) => t.kind === kind).length);
+}
+
+/**
+ * Removes a track and its clips; their linked partners stay, unlinked.
+ * The last video and the last audio track stay. Tracks still named
+ * "Video 3" and so on are renumbered.
+ */
+export function removeTrack(p: Project, trackId: string): Project {
+	const track = p.tracks.find((t) => t.id === trackId);
+	if (!track || p.tracks.filter((t) => t.kind === track.kind).length < 2) return p;
+	const gone = p.clips.filter((c) => c.trackId === trackId);
+	const links = new Set(gone.map((c) => c.link).filter(Boolean));
+	const clips = p.clips.filter((c) => c.trackId !== trackId).map((c) => (c.link && links.has(c.link) ? { ...c, link: undefined } : c));
+	const label = track.kind === 'video' ? 'Video' : 'Audio';
+	let n = 0;
+	const tracks = p.tracks
+		.filter((t) => t.id !== trackId)
+		.map((t) => (t.kind !== track.kind ? t : (n++, new RegExp(`^${label} \\d+$`).test(t.name) ? { ...t, name: `${label} ${n}` } : t)));
+	return { ...p, tracks, clips };
+}
+
+/** Changes the equalizer of sound clips; values are clamped to EQ_MIN..EQ_MAX. */
+export function setEq(p: Project, ids: Iterable<string>, changes: Partial<Equalizer>): Project {
+	const targets = new Set(ids);
+	const clamp = (v: number) => Math.round(Math.min(EQ_MAX, Math.max(EQ_MIN, v)) * 10) / 10;
+	return {
+		...p,
+		clips: p.clips.map((c) => {
+			if (!targets.has(c.id) || trackOf(p, c)?.kind !== 'audio') return c;
+			const eq = { ...eqOf(c) };
+			for (const [k, v] of Object.entries(changes) as [Band, number][]) eq[k] = clamp(v);
+			return { ...c, eq: eq.low || eq.mid || eq.high ? eq : undefined };
+		})
+	};
 }
 
 /**
@@ -524,6 +579,7 @@ export interface ExportClip {
 	volume: number;
 	envelope: VolumePoint[];
 	geometry?: ExportGeometry;
+	eq?: Equalizer;
 }
 
 /** Largest side the export scales a picture to, so a huge zoom cannot exhaust memory. */
@@ -583,7 +639,8 @@ export function flatten(
 			out: c.out,
 			speed: c.speed,
 			volume: c.volume,
-			envelope: c.envelope
+			envelope: c.envelope,
+			eq: track.kind === 'audio' && c.eq ? eqOf(c) : undefined
 		});
 	}
 	return { width: p.width, height: p.height, fps: p.fps, duration: projectLength(p), clips };

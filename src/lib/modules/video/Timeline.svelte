@@ -5,8 +5,16 @@
 	import Volume2 from '@lucide/svelte/icons/volume-2';
 	import VolumeX from '@lucide/svelte/icons/volume-x';
 	import Plus from '@lucide/svelte/icons/plus';
+	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import ClipVisual from './ClipVisual.svelte';
+	import { StickySnap } from './snapping';
 	import {
 		addTrack,
+		BANDS,
+		eqOf,
+		removeTrack,
+		setEq,
+		type Band,
 		assetOf,
 		clipEnd,
 		clipLength,
@@ -34,16 +42,23 @@
 	 * Tracks and clips. Drag a clip to move it (up or down to another track),
 	 * its edges to trim, the line on a sound clip to change its volume.
 	 * Double-click the line to add a volume point, which can be dragged;
-	 * double-click a point to remove it. Ctrl+wheel zooms.
+	 * double-click a point to remove it. Ctrl+wheel zooms. Right-click a
+	 * clip to cut it there. The coloured B, M and T chips on a sound clip
+	 * change its bass, mids and treble: drag them up or down. Edges and the
+	 * cut line stick to the playhead once they reach it (`StickySnap`).
 	 */
 	let { model }: { model: VideoModel } = $props();
 	const app = getApp();
 
-	const HEADER = 128;
+	const HEADER_KEY = 'creacore.video.headerWidth';
+	let header = $state(Math.min(360, Math.max(72, Number(globalThis.localStorage?.getItem(HEADER_KEY)) || 128)));
 	const RULER = 24;
 	const LANE = 56;
 	const EDGE = 6;
 	const SNAP_PX = 8;
+	/** How far past the playhead the pointer must go to let go of it. */
+	const RELEASE_PX = 24;
+	const TOUCH_PX = 1.5;
 
 	let scroller = $state<HTMLDivElement>();
 	let scrollLeft = $state(0);
@@ -55,10 +70,10 @@
 	const lanes = $derived([...model.project.tracks.filter((t) => t.kind === 'video')].reverse().concat(model.project.tracks.filter((t) => t.kind === 'audio')));
 	const laneIndex = $derived(new Map(lanes.map((t, i) => [t.id, i])));
 	const selected = $derived(withLinked(model.project, model.selection));
-	const contentWidth = $derived(Math.max(viewWidth - HEADER, (model.length + 30) * model.scale));
+	const contentWidth = $derived(Math.max(viewWidth - header, (model.length + 30) * model.scale));
 
 	$effect(() => {
-		model.viewWidth = viewWidth - HEADER;
+		model.viewWidth = viewWidth - header;
 	});
 
 	const STEPS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
@@ -81,7 +96,7 @@
 	/** Timeline time under a pointer. */
 	function timeAt(clientX: number): number {
 		const box = scroller!.getBoundingClientRect();
-		return Math.max(0, (clientX - box.left - HEADER + scroller!.scrollLeft) / model.scale);
+		return Math.max(0, (clientX - box.left - header + scroller!.scrollLeft) / model.scale);
 	}
 
 	function laneAt(clientY: number): Track | undefined {
@@ -90,7 +105,32 @@
 		return lanes[i];
 	}
 
-	const snapTo = (p: Project, t: number, exclude: Set<string>) => (model.snapping ? snap(p, t, SNAP_PX / model.scale, exclude, model.playing ? undefined : model.time) : t);
+	/** Snaps to clip edges and the start; the playhead has its own, sticky snapping. */
+	const snapTo = (p: Project, t: number, exclude: Set<string>) => (model.snapping ? snap(p, t, SNAP_PX / model.scale, exclude) : t);
+	const playhead = () => (model.snapping && !model.playing ? model.time : undefined);
+	const sticky = (s: StickySnap, t: number) => s.apply(t, playhead(), TOUCH_PX / model.scale, RELEASE_PX / model.scale);
+
+	const cutSnap = new StickySnap();
+	const startSnap = new StickySnap();
+	const endSnap = new StickySnap();
+	let cutAt = $state<number>();
+	let cutStuck = $state(false);
+
+	/** Where a cut under the pointer goes: stuck to the playhead, or snapped to an edge. */
+	function cutTime(clientX: number): number {
+		const raw = timeAt(clientX);
+		const held = sticky(cutSnap, raw);
+		cutStuck = cutSnap.stuck;
+		return cutSnap.stuck ? held : snapTo(model.project, raw, new Set());
+	}
+
+	function cutClip(clip: Clip, time: number) {
+		const result = split(model.project, withLinked(model.project, [clip.id]), time);
+		if (result.ids.length) {
+			model.apply(result.project, 'Cut');
+			model.selection = result.ids;
+		}
+	}
 
 	// ---- dragging ----------------------------------------------------------------
 
@@ -99,7 +139,8 @@
 		| { kind: 'move'; id: string; x: number; y: number; base: Project; moved: boolean }
 		| { kind: 'trim'; side: 'start' | 'end'; id: string; base: Project }
 		| { kind: 'volume'; id: string; y: number; base: Project; volume: number }
-		| { kind: 'point'; id: string; index: number; x: number; base: Project };
+		| { kind: 'point'; id: string; index: number; x: number; base: Project }
+		| { kind: 'eq'; id: string; band: Band; y: number; base: Project; value: number };
 	let drag: Drag | undefined;
 
 	/** Gain shown at a height inside a sound clip's lane. */
@@ -124,13 +165,14 @@
 			drag = { kind: 'scrub' };
 			return;
 		}
+		const band = target.closest<HTMLElement>('[data-eq]')?.dataset.eq as Band | undefined;
+		if (band) {
+			model.selection = [clip.id];
+			drag = { kind: 'eq', id: clip.id, band, y: event.clientY, base: model.project, value: eqOf(clip)[band] };
+			return;
+		}
 		if (model.tool === 'cut') {
-			const time = snapTo(model.project, timeAt(event.clientX), new Set());
-			const result = split(model.project, withLinked(model.project, [clip.id]), time);
-			if (result.ids.length) {
-				model.apply(result.project, 'Cut');
-				model.selection = result.ids;
-			}
+			cutClip(clip, cutTime(event.clientX));
 			return;
 		}
 		// Selection: Shift or Ctrl adds and removes, a plain click keeps a group that holds the clip.
@@ -149,15 +191,26 @@
 			return;
 		}
 		const box = clipEl!.getBoundingClientRect();
-		if (event.clientX - box.left < EDGE) drag = { kind: 'trim', side: 'start', id: clip.id, base: model.project };
-		else if (box.right - event.clientX < EDGE) drag = { kind: 'trim', side: 'end', id: clip.id, base: model.project };
-		else drag = { kind: 'move', id: clip.id, x: event.clientX, y: event.clientY, base: model.project, moved: false };
+		if (event.clientX - box.left < EDGE) {
+			drag = { kind: 'trim', side: 'start', id: clip.id, base: model.project };
+			startSnap.reset(clip.start);
+		} else if (box.right - event.clientX < EDGE) {
+			drag = { kind: 'trim', side: 'end', id: clip.id, base: model.project };
+			startSnap.reset(clipEnd(clip));
+		} else {
+			drag = { kind: 'move', id: clip.id, x: event.clientX, y: event.clientY, base: model.project, moved: false };
+			startSnap.reset(clip.start);
+			endSnap.reset(clipEnd(clip));
+		}
 	}
 
 	function onmove(event: PointerEvent) {
 		const clipEl = (event.target as HTMLElement).closest<HTMLElement>('[data-clip]');
 		hover = { x: event.clientX, clip: clipEl?.dataset.clip };
-		if (!drag) return;
+		if (!drag) {
+			cutAt = cutTime(event.clientX);
+			return;
+		}
 		if (drag.kind === 'scrub') {
 			model.time = timeAt(event.clientX);
 			return;
@@ -173,18 +226,31 @@
 			drag.moved = true;
 			const ids = withLinked(base, selected.has(clip.id) ? selected : [clip.id]);
 			let start = clip.start + dx / model.scale;
-			// Either edge of the dragged clip snaps.
-			const snapped = snapTo(base, start, ids);
-			if (snapped !== start) start = snapped;
-			else start = snapTo(base, start + clipLength(clip), ids) - clipLength(clip);
+			const length = clipLength(clip);
+			// Either edge sticks to the playhead, or else snaps to other clips.
+			const heldStart = sticky(startSnap, start);
+			const heldEnd = sticky(endSnap, start + length);
+			if (startSnap.stuck) start = heldStart;
+			else if (endSnap.stuck) start = heldEnd - length;
+			else {
+				const snapped = snapTo(base, start, ids);
+				if (snapped !== start) start = snapped;
+				else start = snapTo(base, start + length, ids) - length;
+			}
 			const lanesMoved = Math.round(dy / LANE);
 			const kind = base.tracks.find((t) => t.id === clip.trackId)?.kind;
 			// Video tracks are drawn top to bottom from the highest, audio tracks from the first.
 			const shift = kind === 'video' ? -lanesMoved : lanesMoved;
 			model.preview(move(base, ids, start - clip.start, shift));
 		} else if (drag.kind === 'trim') {
-			const time = snapTo(base, timeAt(event.clientX), withLinked(base, [clip.id]));
+			const raw = timeAt(event.clientX);
+			const held = sticky(startSnap, raw);
+			const time = startSnap.stuck ? held : snapTo(base, raw, withLinked(base, [clip.id]));
 			model.preview(drag.side === 'start' ? trimStart(base, clip.id, time) : trimEnd(base, clip.id, time));
+		} else if (drag.kind === 'eq') {
+			// A decibel for every 4 pixels; Shift for fine steps.
+			const step = event.shiftKey ? 0.05 : 0.25;
+			model.preview(setEq(base, [clip.id], { [drag.band]: Math.round((drag.value + (drag.y - event.clientY) * step) * 2) / 2 }));
 		} else if (drag.kind === 'volume') {
 			const level = gainToLevel(drag.volume) + (drag.y - event.clientY) / (LANE - 18);
 			// Rounded to whole percents.
@@ -200,7 +266,7 @@
 		}
 	}
 
-	const LABELS = { move: 'Move Clips', trim: 'Trim Clip', volume: 'Change Volume', point: 'Move Volume Point' } as const;
+	const LABELS = { move: 'Move Clips', trim: 'Trim Clip', volume: 'Change Volume', point: 'Move Volume Point', eq: 'Change Equalizer' } as const;
 
 	function onup() {
 		if (drag && drag.kind !== 'scrub') model.commit(LABELS[drag.kind]);
@@ -212,6 +278,11 @@
 		const target = (document.elementFromPoint(event.clientX, event.clientY) ?? event.target) as HTMLElement;
 		const id = target.closest<HTMLElement>('[data-clip]')?.dataset.clip;
 		const clip = model.project.clips.find((c) => c.id === id);
+		const band = target.closest<HTMLElement>('[data-eq]')?.dataset.eq as Band | undefined;
+		if (clip && band) {
+			model.apply(setEq(model.project, [clip.id], { [band]: 0 }), 'Reset Equalizer Band');
+			return;
+		}
 		if (!clip || model.tool !== 'select') return;
 		const point = target.closest<HTMLElement>('[data-point]');
 		if (point) {
@@ -231,7 +302,7 @@
 		if (!event.ctrlKey && !event.metaKey) return;
 		event.preventDefault();
 		const t = timeAt(event.clientX);
-		const offset = event.clientX - scroller!.getBoundingClientRect().left - HEADER;
+		const offset = event.clientX - scroller!.getBoundingClientRect().left - header;
 		model.scale = Math.min(800, Math.max(2, model.scale * (event.deltaY < 0 ? 1.2 : 1 / 1.2)));
 		queueMicrotask(() => scroller && (scroller.scrollLeft = t * model.scale - offset));
 	}
@@ -240,7 +311,7 @@
 	$effect(() => {
 		const x = model.time * model.scale;
 		if (!scroller || !model.playing) return;
-		const width = viewWidth - HEADER;
+		const width = viewWidth - header;
 		if (x > scroller.scrollLeft + width - 20 || x < scroller.scrollLeft) scroller.scrollLeft = x - 40;
 	});
 
@@ -275,7 +346,41 @@
 	}
 
 	const isSound = (clip: Clip) => model.project.tracks.find((t) => t.id === clip.trackId)?.kind === 'audio';
-	const cutX = $derived(model.tool === 'cut' && hover?.clip && scroller ? hover.x - scroller.getBoundingClientRect().left + scroller.scrollLeft - HEADER : undefined);
+	const cutX = $derived(model.tool === 'cut' && hover && cutAt !== undefined ? cutAt * model.scale : undefined);
+
+	/** Right-click on a clip cuts it there, with any tool. */
+	function oncontextmenu(event: MouseEvent) {
+		event.preventDefault();
+		const target = document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null;
+		const id = target?.closest<HTMLElement>('[data-clip]')?.dataset.clip;
+		const clip = model.project.clips.find((c) => c.id === id);
+		if (clip) cutClip(clip, cutTime(event.clientX));
+	}
+
+	// ---- background bands ------------------------------------------------------------
+
+	/** Alternating shades behind the tracks, a band wide enough to see at any zoom. */
+	const BANDS_S = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600];
+	const band = $derived((BANDS_S.find((b) => b * model.scale >= 240) ?? 3600) * model.scale);
+
+	// ---- track headers -----------------------------------------------------------------
+
+	function resizeHeader(event: PointerEvent) {
+		const handle = event.currentTarget as HTMLElement;
+		handle.setPointerCapture(event.pointerId);
+		const x = event.clientX;
+		const from = header;
+		const move = (e: PointerEvent) => (header = Math.round(Math.min(360, Math.max(72, from + e.clientX - x))));
+		const up = () => {
+			handle.removeEventListener('pointermove', move);
+			handle.removeEventListener('pointerup', up);
+			globalThis.localStorage?.setItem(HEADER_KEY, String(header));
+		};
+		handle.addEventListener('pointermove', move);
+		handle.addEventListener('pointerup', up);
+	}
+
+	const lastOfKind = (track: Track) => model.project.tracks.filter((t) => t.kind === track.kind).length < 2;
 </script>
 
 <div
@@ -291,14 +396,15 @@
 	role="application"
 	aria-label="Timeline"
 >
-	<div class="content" style:width="{contentWidth + HEADER}px" style:height="{RULER + lanes.length * LANE + 30}px">
+	<div class="content" style:width="{contentWidth + header}px" style:height="{RULER + lanes.length * LANE + 30}px">
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div class="surface" style:left="{HEADER}px" style:width="{contentWidth}px" onpointerdown={ondown} onpointermove={onmove} onpointerup={onup} onpointercancel={onup} ondblclick={ondblclick} onpointerleave={() => (hover = undefined)}>
+		<div class="surface" style:left="{header}px" style:width="{contentWidth}px" onpointerdown={ondown} onpointermove={onmove} onpointerup={onup} onpointercancel={onup} ondblclick={ondblclick} {oncontextmenu} onpointerleave={() => ((hover = undefined), (cutAt = undefined))}>
 			<div class="ruler">
 				{#each ticks as t (t)}
 					<span class="tick" style:left="{t * model.scale}px">{label(t)}</span>
 				{/each}
 			</div>
+			<div class="bands" style:top="{RULER}px" style:height="{lanes.length * LANE}px" style:--band="{band}px"></div>
 			{#each lanes as track, i (track.id)}
 				<div class="lane" class:off={track.off} class:audio={track.kind === 'audio'} style:top="{RULER + i * LANE}px"></div>
 			{/each}
@@ -317,6 +423,9 @@
 					style:height="{LANE - 6}px"
 					title={`${clipName(model.project, clip)}${clip.speed !== 1 ? ` (${clip.speed}×)` : ''}`}
 				>
+					{#if asset && (sound ? asset.hasAudio || asset.kind === 'audio' : asset.kind === 'video')}
+						<ClipVisual {clip} path={asset.path} {sound} scale={model.scale} {scrollLeft} viewWidth={viewWidth - header} height={LANE - 8} />
+					{/if}
 					<span class="name">{clip.text ? 'T · ' : ''}{clipName(model.project, clip)}{#if clip.speed !== 1}<b>{clip.speed}×</b>{/if}</span>
 					<!-- Trim handles under the volume line, so points at the ends can still be dragged. -->
 					<span class="edge start"></span>
@@ -330,22 +439,46 @@
 							{/each}
 						</svg>
 						<span class="level">{Math.round(clip.volume * 100)}%</span>
+						{#if clipLength(clip) * model.scale > 120}
+							{@const eq = eqOf(clip)}
+							<span class="eq">
+								{#each BANDS as b (b.key)}
+									<span
+										class="band"
+										class:changed={eq[b.key] !== 0}
+										data-eq={b.key}
+										style:--c={b.color}
+										title="{b.label}: {eq[b.key] > 0 ? '+' : ''}{eq[b.key]} dB. Drag up or down to change, Shift for fine steps, double-click to reset."
+										>{b.short}{#if eq[b.key] !== 0}<small>{eq[b.key] > 0 ? '+' : ''}{eq[b.key]}</small>{/if}</span
+									>
+								{/each}
+							</span>
+						{/if}
 					{/if}
 				</div>
 			{/each}
 			{#if cutX !== undefined}
-				<div class="cut-line" style:left="{cutX}px"></div>
+				<div class="cut-line" class:stuck={cutStuck} style:left="{cutX}px"></div>
 			{/if}
 			{#if dropAt !== undefined}
 				<div class="drop-line" style:left="{dropAt * model.scale}px"></div>
 			{/if}
 			<div class="playhead" style:left="{model.time * model.scale}px"></div>
 		</div>
-		<div class="headers" style:width="{HEADER}px">
+		<div class="headers" style:width="{header}px">
 			<div class="corner"></div>
 			{#each lanes as track (track.id)}
 				<div class="header" class:off={track.off}>
-					<span>{track.name}</span>
+					<span class="track-name">{track.name}</span>
+					<button
+						type="button"
+						class="toggle remove"
+						title={lastOfKind(track) ? `The last ${track.kind} track stays` : `Delete ${track.name} and its clips`}
+						disabled={lastOfKind(track)}
+						onclick={() => model.apply(removeTrack(model.project, track.id), 'Delete Track')}
+					>
+						<Trash2 size={13} />
+					</button>
 					<button
 						type="button"
 						class="toggle"
@@ -362,6 +495,8 @@
 				<button type="button" title="Add Video Track" onclick={() => model.apply(addTrack(model.project, 'video'), 'Add Track')}><Plus size={12} /> Video</button>
 				<button type="button" title="Add Audio Track" onclick={() => model.apply(addTrack(model.project, 'audio'), 'Add Track')}><Plus size={12} /> Audio</button>
 			</div>
+			<!-- svelte-ignore a11y_no_static_element_interactions -->
+			<div class="resize" title="Drag to resize the track names" onpointerdown={resizeHeader}></div>
 		</div>
 	</div>
 </div>
@@ -403,6 +538,7 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
+		gap: 2px;
 		height: 56px;
 		padding: 0 6px 0 10px;
 		border-bottom: var(--cc-border-width) solid var(--cc-border);
@@ -410,8 +546,84 @@
 		box-sizing: border-box;
 	}
 
-	.header.off span {
+	.header.off .track-name {
 		opacity: 0.5;
+	}
+
+	.track-name {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+
+	.remove {
+		opacity: 0;
+	}
+
+	.header:hover .remove:not(:disabled),
+	.remove:focus-visible {
+		opacity: 1;
+	}
+
+	.remove:disabled {
+		cursor: default;
+	}
+
+	.resize {
+		position: absolute;
+		top: 0;
+		right: -3px;
+		bottom: 0;
+		width: 6px;
+		cursor: col-resize;
+		z-index: 4;
+	}
+
+	.resize:hover {
+		background: color-mix(in srgb, var(--cc-accent) 50%, transparent);
+	}
+
+	.bands {
+		position: absolute;
+		left: 0;
+		right: 0;
+		pointer-events: none;
+		background: repeating-linear-gradient(90deg, transparent 0 var(--band), color-mix(in srgb, var(--cc-fg) 5%, transparent) var(--band) calc(var(--band) * 2));
+	}
+
+	.eq {
+		position: absolute;
+		left: 6px;
+		bottom: 3px;
+		display: flex;
+		gap: 3px;
+		z-index: 1;
+	}
+
+	.band {
+		display: inline-flex;
+		align-items: baseline;
+		gap: 2px;
+		padding: 0 4px;
+		border-radius: 3px;
+		border: 1px solid var(--c);
+		background: color-mix(in srgb, var(--c) 25%, rgb(0 0 0 / 55%));
+		color: #fff;
+		font-size: 10px;
+		font-weight: 600;
+		line-height: 13px;
+		cursor: ns-resize;
+	}
+
+	.band small {
+		font-size: 9px;
+		font-weight: 400;
+	}
+
+	.band.changed {
+		background: color-mix(in srgb, var(--c) 60%, rgb(0 0 0 / 40%));
 	}
 
 	.toggle,
@@ -526,6 +738,8 @@
 		white-space: nowrap;
 		text-overflow: ellipsis;
 		pointer-events: none;
+		text-shadow: 0 1px 2px rgb(0 0 0 / 70%);
+		z-index: 1;
 	}
 
 	.name b {
@@ -627,7 +841,14 @@
 	}
 
 	.cut-line {
+		top: 24px;
 		border-left: 1px dashed var(--cc-fg);
+		z-index: 3;
+	}
+
+	/* Held at the playhead. */
+	.cut-line.stuck {
+		border-left: 2px solid #ffd43b;
 	}
 
 	.drop-line {

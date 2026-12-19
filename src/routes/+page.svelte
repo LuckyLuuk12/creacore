@@ -3,17 +3,26 @@
 	import { Application } from '#lib/app/application.svelte.ts';
 	import { provideApp } from '#lib/app/app-context.ts';
 	import { builtinModules } from '#lib/app/modules.ts';
-	import { windowInfo } from '#lib/app/native.ts';
+	import { showWindow, windowInfo } from '#lib/app/native.ts';
 	import AppShell from '#lib/shell/AppShell.svelte';
 
 	const app = new Application({ modules: builtinModules, window: windowInfo() });
 	provideApp(app);
 
 	onMount(() => {
+		// The window appears once the workbench is drawn; a slow start shows
+		// the "Starting" screen after a moment rather than nothing.
+		const ready = app.events.on('app:ready', () => showWindow());
+		const late = setTimeout(showWindow, 1500);
 		app.start().catch(() => {
-			// Already recorded in app.startupError and the log.
+			// Already recorded in app.startupError and the log; the error needs a visible window.
+			showWindow();
 		});
-		return () => app.dispose();
+		return () => {
+			ready.dispose();
+			clearTimeout(late);
+			app.dispose();
+		};
 	});
 </script>
 

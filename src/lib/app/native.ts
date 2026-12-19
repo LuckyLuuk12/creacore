@@ -461,3 +461,27 @@ export async function openNewWindow(folder?: string, options: NewWindowOptions =
 		y: options.position?.y ?? null
 	});
 }
+
+/**
+ * Shows this window (it starts hidden, see lib.rs) once the page has drawn
+ * a frame, so it appears at its restored place with the workbench already
+ * there. Safe to call more than once.
+ */
+let shown = false;
+export function showWindow(): void {
+	if (shown || !isTauri()) return;
+	shown = true;
+	// Two frames: the first lays out, the second is on screen.
+	requestAnimationFrame(() =>
+		requestAnimationFrame(async () => {
+			try {
+				const { getCurrentWindow } = await import('@tauri-apps/api/window');
+				const current = getCurrentWindow();
+				await current.show();
+				await current.setFocus();
+			} catch {
+				// Not a Tauri window: nothing to show.
+			}
+		})
+	);
+}

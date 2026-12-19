@@ -3,7 +3,7 @@
 	import { cssFilter, effectsOf, fadeAt, place, transformOf, type Placement, type Transform } from './layout';
 	import { mediaUrl } from './media';
 	import { textImage } from './text';
-	import { activeAt, assetOf, clipBase, clipEnd, clipLength, gainAt, sourceTime, trackOf, type Clip } from './timeline';
+	import { activeAt, assetOf, clipBase, clipEnd, clipLength, eqOf, gainAt, sourceTime, trackOf, type Clip } from './timeline';
 	import Transformer from './Transformer.svelte';
 	import type { VideoModel } from './video-model.svelte';
 
@@ -82,7 +82,8 @@
 
 	// Sound through Web Audio, so it can be louder than the players allow.
 	let audio: AudioContext | undefined;
-	const gains = new Map<string, GainNode>();
+	/** Per sound clip: bass, mids and treble filters, then the volume. */
+	const gains = new Map<string, { gain: GainNode; low: BiquadFilterNode; mid: BiquadFilterNode; high: BiquadFilterNode }>();
 
 	function register(node: HTMLMediaElement | HTMLImageElement, id: string) {
 		elements.set(id, node);
@@ -90,8 +91,12 @@
 			try {
 				audio ??= new AudioContext();
 				const gain = audio.createGain();
-				audio.createMediaElementSource(node).connect(gain).connect(audio.destination);
-				gains.set(id, gain);
+				// The same crossovers as the export (video.rs) and the drawn waves.
+				const low = new BiquadFilterNode(audio, { type: 'lowshelf', frequency: 250, gain: 0 });
+				const mid = new BiquadFilterNode(audio, { type: 'peaking', frequency: 1000, Q: 0.7, gain: 0 });
+				const high = new BiquadFilterNode(audio, { type: 'highshelf', frequency: 4000, gain: 0 });
+				audio.createMediaElementSource(node).connect(low).connect(mid).connect(high).connect(gain).connect(audio.destination);
+				gains.set(id, { gain, low, mid, high });
 			} catch {
 				// Without Web Audio the player's own volume (up to 100%) is used.
 			}
@@ -99,7 +104,7 @@
 		return {
 			destroy: () => {
 				elements.delete(id);
-				gains.get(id)?.disconnect();
+				gains.get(id)?.gain.disconnect();
 				gains.delete(id);
 			}
 		};
@@ -127,11 +132,15 @@
 			}
 			if (track?.kind === 'audio') {
 				const level = Math.max(0, clip.volume * gainAt(clip.envelope, t - clip.start));
-				const gain = gains.get(clip.id);
+				const nodes = gains.get(clip.id);
 				element.muted = false;
-				if (gain) {
+				if (nodes) {
 					element.volume = 1;
-					gain.gain.value = level;
+					nodes.gain.gain.value = level;
+					const eq = eqOf(clip);
+					nodes.low.gain.value = eq.low;
+					nodes.mid.gain.value = eq.mid;
+					nodes.high.gain.value = eq.high;
 				} else element.volume = Math.min(1, level);
 			}
 			if (!playable(clip.speed)) {

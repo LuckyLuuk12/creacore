@@ -3,9 +3,10 @@ import manifest from './material-manifest.json';
 /**
  * Material file icons (material-icon-theme, MIT). The manifest is generated
  * by scripts/generate-icon-theme.ts; the SVG files are separate assets that
- * the webview loads on first use.
+ * the webview loads on first use (never inlined: as data URLs they made
+ * the startup script 1.3 MB larger).
  */
-const urls = import.meta.glob('/node_modules/material-icon-theme/icons/*.svg', { query: '?url', import: 'default', eager: true }) as Record<
+const urls = import.meta.glob('/node_modules/material-icon-theme/icons/*.svg', { query: '?url&no-inline', import: 'default', eager: true }) as Record<
 	string,
 	string
 >;
