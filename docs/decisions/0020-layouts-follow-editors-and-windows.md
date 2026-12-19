@@ -13,8 +13,10 @@ page and open one next to the current window.
   user chose otherwise. The switch is debounced so restoring a session or
   closing several tabs switches once.
 - The Layout Selector leaves the default toolbar. Layouts can still be
-  chosen from the title bar, the Layout menu, Quick Open and the Welcome
-  page.
+  chosen from the status bar, Quick Open and the Welcome page. The title
+  bar's Layout menu was removed later: opening or creating something picks
+  the layout, so choosing one is rarely needed. Reset Layout moved to
+  View > Appearance.
 - Placeholder panels are not registered. Graphics keeps a Properties panel
   that shows the active image's size, format, file size and pending edits.
 - **New Window** and **Open Folder in New Window** open another window

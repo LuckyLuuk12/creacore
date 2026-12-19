@@ -227,20 +227,8 @@ function generatedWorkspaceCommands(ctx: ModuleContext): Disposable {
 	const sync = () => {
 		current.forEach((d) => d.dispose());
 		current = [];
-		app.workspaces.all().forEach((w, index) => {
+		app.workspaces.all().forEach((w) => {
 			current.push(app.commands.register({ ...workspaceSwitchCommand(app, w.id, w.label), owner: ctx.id }));
-			current.push(
-				app.menus.registerItems([
-					{
-						menu: WorkbenchMenus.workspaceSwitch,
-						command: `workbench.workspace.${w.id}`,
-						title: w.label,
-						toggled: `workspace == '${w.id}'`,
-						group: w.custom ? '2_custom' : '1_builtin',
-						order: index
-					}
-				])
-			);
 		});
 	};
 	sync();

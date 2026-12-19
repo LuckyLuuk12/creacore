@@ -58,12 +58,12 @@
 	.toasts {
 		position: fixed;
 		right: var(--cc-space-4);
-		bottom: calc(var(--cc-size-statusbar) + var(--cc-space-4));
+		bottom: calc(var(--cc-size-statusbar) + var(--cc-bottom-bar, 0px) + var(--cc-space-4));
 		z-index: var(--cc-z-toast);
 		display: flex;
 		flex-direction: column-reverse;
 		gap: var(--cc-space-2);
-		width: 360px;
+		width: min(360px, calc(100vw - 2 * var(--cc-space-4)));
 		pointer-events: none;
 	}
 	.toast {

@@ -1,0 +1,8 @@
+{
+	"$schema": "../gen/schemas/desktop-schema.json",
+	"identifier": "desktop",
+	"description": "Permissions of plugins that exist on desktop systems only.",
+	"platforms": ["windows", "macOS", "linux"],
+	"windows": ["main", "window-*"],
+	"permissions": ["window-state:default"]
+}

@@ -88,7 +88,7 @@ export const spotifyModule: ModuleDefinition = {
 			{ id: 'spotify.newFolder', title: 'New Playlist Folder…' }
 		];
 		for (const c of commands) subs.add(app.commands.register({ ...c, category: 'Spotify', owner: id }));
-		subs.add(app.menus.registerItems([{ menu: 'file', command: 'spotify.openPlaylist', group: '1_new', order: 9 }]));
+		subs.add(app.menus.registerItems([{ menu: 'file/extra', command: 'spotify.openPlaylist', group: '1_media' }]));
 	},
 
 	async activate(ctx) {

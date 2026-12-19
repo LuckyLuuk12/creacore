@@ -66,7 +66,7 @@ export const scratchModule: ModuleDefinition = {
 				owner: ctx.id
 			})
 		);
-		subs.add(app.menus.registerItems([{ menu: 'file', command: 'scratch.new', group: '1_new' }]));
+		subs.add(app.menus.registerItems([{ menu: 'file/new', command: 'scratch.new', title: 'Scratch Buffer', group: '3_types', order: 2 }]));
 	},
 
 	activate(ctx) {

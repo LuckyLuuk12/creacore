@@ -9,6 +9,9 @@
  *                                          on the updater for this build
  *   bun scripts/release.ts set <version>   raise the base version by hand
  *                                          (same as apply, without the updater)
+ *   bun scripts/release.ts notes <tag> [file] the commits since the previous v* tag
+ *                                          as Markdown release notes (to file,
+ *                                          else printed)
  *   bun scripts/release.ts updater-json    write latest.json for the draft release
  *                                          RELEASE_ID (tag TAG, version VERSION)
  *                                          from its .sig assets and upload it
@@ -20,6 +23,7 @@ import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseLog, releaseNotes } from './release/notes.ts';
 import { updaterManifest } from './release/updater.ts';
 import { formatVersion, msiProblem, nextVersion, parseVersion } from './release/version.ts';
 
@@ -82,6 +86,28 @@ function apply(text: string | undefined, withUpdater: boolean) {
 }
 
 /** Runs the GitHub CLI (authenticated by GH_TOKEN) and returns its output. */
+/**
+ * Release notes for `tag` from the commits since the previous release tag:
+ * up to the tag when it exists (to redo old notes), else up to HEAD.
+ */
+function notes(tag: string | undefined, file: string | undefined) {
+	if (!tag) fail('usage: bun scripts/release.ts notes <tag> [file]');
+	const tagged = git('tag --list "v*"').split('\n').includes(tag);
+	const end = tagged ? tag : 'HEAD';
+	let previous: string | undefined;
+	try {
+		previous = git(`describe --tags --abbrev=0 --match "v*" ${tagged ? `${tag}~1` : 'HEAD'}`);
+	} catch {
+		previous = undefined; // The first release.
+	}
+	const range = previous ? `${previous}..${end}` : end;
+	const log = execFileSync('git', ['log', range, '--no-merges', '--format=%H%x1f%s%x1f%b%x1f%an%x1e'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+	const repository = process.env.GITHUB_REPOSITORY?.trim() || 'LuckyLuuk12/creacore';
+	const text = releaseNotes(parseLog(log), { repository, previous, tag });
+	if (file) writeFileSync(file, text);
+	else console.log(text);
+}
+
 function gh(args: string[]): string {
 	return execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 }
@@ -111,5 +137,6 @@ const [command, argument] = process.argv.slice(2);
 if (command === 'next') next();
 else if (command === 'apply') apply(argument, true);
 else if (command === 'set') apply(argument, false);
+else if (command === 'notes') notes(argument, process.argv[4]);
 else if (command === 'updater-json') updaterJson();
-else fail('usage: bun scripts/release.ts next | apply <version> | set <version> | updater-json');
+else fail('usage: bun scripts/release.ts next | apply <version> | set <version> | notes <tag> [file] | updater-json');

@@ -22,6 +22,7 @@ export const ContextKeys = {
 	activePanel: 'activePanel',
 	workspace: 'workspace',
 	isMac: 'isMac',
+	isWindows: 'isWindows',
 	isTauri: 'isTauri'
 } as const;
 

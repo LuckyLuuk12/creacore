@@ -3,6 +3,8 @@ node_modules/
 build/
 /src-tauri/target/
 /src-tauri/gen/schemas/
+# Android build output: bundled resources copied in by `tauri android build`.
+/src-tauri/gen/android/app/src/main/assets/resources/
 .DS_Store
 *.log
 .env

@@ -1,5 +1,6 @@
 import { createDockview, type DockviewApi, type DockviewGroupPanel, type SerializedDockview } from 'dockview-core';
 import { ContextKeys, type ContextKeyService } from '#lib/core/context/context-key-service.ts';
+import { compactLayout } from '#lib/core/platform/compact.svelte.ts';
 import type { DialogService } from '#lib/core/dialogs/dialog-service.ts';
 import type { EventBus } from '#lib/core/events/event-bus.ts';
 import { DisposableStore, type Disposable } from '#lib/core/lifecycle/disposable.ts';
@@ -182,6 +183,8 @@ export class WorkbenchService implements Disposable {
 				if (!this.#loading) this.#scheduleLayoutSave();
 				this.#syncShownPanels();
 				this.#syncHeaders();
+				// Phone layout: closing the full-screen view shows the editors again.
+				if (compactLayout.active && !api.hasMaximizedGroup()) queueMicrotask(() => this.#applyCompact());
 			}),
 			api.onDidAddPanel((panel) => {
 				this.#syncOpenPanels();
@@ -210,6 +213,45 @@ export class WorkbenchService implements Disposable {
 
 		const target = initialWorkspace ?? this.#store.value.activeWorkspace ?? DEFAULT_WORKSPACE_ID;
 		this.#showWorkspace(this.#resolveWorkspaceId(target));
+
+		// Phone layout: one view at a time, by maximizing its group.
+		this.#disposables.add({ dispose: compactLayout.onChange(() => this.#applyCompact()) });
+		this.#disposables.add(
+			deps.events.on('editor:activeChanged', ({ viewId }) => {
+				if (viewId && compactLayout.active) this.showEditors();
+			})
+		);
+		this.#applyCompact();
+	}
+
+	// ---- phone layout -------------------------------------------------------
+
+	/** Shows the editors; in the phone layout they fill the screen. */
+	showEditors(): void {
+		const area = this.#api?.getPanel(EDITOR_AREA_ID);
+		if (!area) return;
+		if (compactLayout.active) this.#maximize(area);
+		else area.group.api.setActive();
+	}
+
+	#maximize(panel: NonNullable<ReturnType<DockviewApi['getPanel']>>): void {
+		const api = this.#api;
+		if (!api) return;
+		if (api.hasMaximizedGroup() && panel.group.api.isMaximized()) return;
+		api.maximizeGroup(panel);
+		this.#syncShownPanels();
+	}
+
+	#applyCompact(): void {
+		const api = this.#api;
+		if (!api) return;
+		this.deps.context.set('compactLayout', compactLayout.active);
+		if (compactLayout.active) {
+			if (!api.hasMaximizedGroup()) this.showEditors();
+		} else if (api.hasMaximizedGroup()) {
+			api.exitMaximizedGroup();
+		}
+		this.#syncShownPanels();
 	}
 
 	get isAttached(): boolean {
@@ -347,6 +389,7 @@ export class WorkbenchService implements Disposable {
 		if (existing) {
 			if (this.#collapse.isCollapsed(existing.group.id)) this.#collapse.expand(existing.group);
 			existing.api.setActive();
+			if (compactLayout.active) this.#maximize(existing);
 			return;
 		}
 		const descriptor = this.deps.panels.get(panelId);
@@ -355,6 +398,7 @@ export class WorkbenchService implements Disposable {
 		// It may have joined a collapsed group (e.g. the collapsed bottom area).
 		const added = api.getPanel(panelId);
 		if (added && this.#collapse.isCollapsed(added.group.id)) this.#collapse.expand(added.group);
+		if (added && compactLayout.active) this.#maximize(added);
 	}
 
 	hidePanel(panelId: string): void {
@@ -368,6 +412,8 @@ export class WorkbenchService implements Disposable {
 	 * a closed panel is opened.
 	 */
 	togglePanel(panelId: string): void {
+		// Phone layout: a second press goes back to the editors.
+		if (compactLayout.active) return this.#shown.has(panelId) ? this.showEditors() : this.showPanel(panelId);
 		const panel = this.api.getPanel(panelId);
 		if (!panel) return this.showPanel(panelId);
 		if (!this.#shown.has(panelId)) return this.showPanel(panelId);
@@ -623,10 +669,14 @@ export class WorkbenchService implements Disposable {
 		const api = this.#api;
 		if (!api) return;
 		const shown = new Set<string>();
+		const maximized = compactLayout.active && api.hasMaximizedGroup();
 		for (const group of api.groups) {
+			if (maximized && !group.api.isMaximized()) continue;
 			const front = group.activePanel;
 			if (front && front.id !== EDITOR_AREA_ID && !this.#collapse.isCollapsed(group.id)) shown.add(front.id);
 		}
+		const editors = !maximized || !!api.getPanel(EDITOR_AREA_ID)?.group.api.isMaximized();
+		this.deps.context.set('editorsShown', editors);
 		for (const id of this.#shown) if (!shown.has(id)) this.deps.context.set(`panelShown.${id}`, false);
 		for (const id of shown) if (!this.#shown.has(id)) this.deps.context.set(`panelShown.${id}`, true);
 		this.#shown = shown;
@@ -640,6 +690,8 @@ export class WorkbenchService implements Disposable {
 	}
 
 	#scheduleLayoutSave(): void {
+		// The phone layout only maximizes groups: the saved (desktop) layout stays as it was.
+		if (compactLayout.active) return;
 		if (this.#saveTimer) clearTimeout(this.#saveTimer);
 		this.#saveTimer = setTimeout(() => {
 			this.#saveTimer = undefined;

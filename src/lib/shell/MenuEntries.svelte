@@ -35,7 +35,7 @@
 					<span class="cc-menu-label">{entry.title}</span>
 					<ChevronRight size={14} class="cc-menu-chevron" aria-hidden="true" />
 				</DropdownMenu.SubTrigger>
-				<DropdownMenu.SubContent class="cc-menu-content" sideOffset={2}>
+				<DropdownMenu.SubContent class="cc-menu-content" sideOffset={2} align="start" alignOffset={-5}>
 					<MenuEntries menu={entry.submenu} />
 				</DropdownMenu.SubContent>
 			</DropdownMenu.Sub>

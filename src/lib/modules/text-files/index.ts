@@ -61,7 +61,7 @@ export const textFilesModule: ModuleDefinition = {
 		);
 
 		const commands = [
-			{ id: 'file.open', title: 'Open File…', icon: FolderOpen, keybinding: 'Mod+O', handler: () => openFile(app) },
+			{ id: 'file.open', title: 'Open File…', icon: FolderOpen, handler: () => openFile(app) },
 			{ id: 'file.newTextFile', title: 'New Text File', icon: FilePlus, handler: () => newTextFile(app) },
 			{
 				id: 'file.saveAs',
@@ -96,10 +96,9 @@ export const textFilesModule: ModuleDefinition = {
 		subs.add(registerEditorCommands(ctx, CODE_EDITOR_TYPES));
 		subs.add(
 			app.menus.registerItems([
-				{ menu: 'file', command: 'file.newTextFile', group: '1_new', order: 0 },
-				{ menu: 'file', command: 'file.open', group: '1_new', order: 2 },
-				{ menu: 'file', command: 'file.saveAs', group: '2_save', order: 2 },
-				{ menu: 'file', command: 'file.revealInFileManager', group: '4_path' },
+				{ menu: 'file/new', command: 'file.newTextFile', title: 'Text File', group: '3_types', order: 0 },
+				{ menu: 'file', command: 'file.saveAs', group: '3_save', order: 2 },
+				{ menu: 'file', command: 'file.revealInFileManager', group: '3_save', order: 3 },
 				{ menu: 'editor/tab/context', command: 'file.copyPath', group: '4_path', order: 1 },
 				{ menu: 'editor/tab/context', command: 'file.revealInFileManager', group: '4_path', order: 2 }
 			])

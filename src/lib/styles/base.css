@@ -23,6 +23,11 @@ body {
 	cursor: default;
 }
 
+/* Phones: keep clear of the status bar, notch and gesture bar (0 on desktop). */
+body {
+	padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
 input,
 textarea,
 select,
@@ -80,4 +85,9 @@ kbd {
 	overflow: hidden;
 	clip: rect(0 0 0 0);
 	white-space: nowrap;
+}
+
+/* Phone layout: the toolbar is a tab bar at the bottom; floating things (toasts) stay above it. */
+html:has(.shell.compact) {
+	--cc-bottom-bar: 52px;
 }

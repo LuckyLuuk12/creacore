@@ -1,7 +1,10 @@
 import BookOpen from '@lucide/svelte/icons/book-open';
 import Globe from '@lucide/svelte/icons/globe';
 import type { ModuleDefinition } from '#lib/app/module.ts';
-import { textDocument, textSession } from '#lib/modules/text-files/index.ts';
+import FilePen from '@lucide/svelte/icons/file-pen';
+import { freePath } from '#lib/app/native-project.ts';
+import { fileDocument, textDocument, textSession } from '#lib/modules/text-files/index.ts';
+import { TextFileModel } from '#lib/modules/text-files/model.svelte.ts';
 
 declare module '#lib/core/settings/settings-service.ts' {
 	interface SettingValues {
@@ -71,6 +74,23 @@ export const markdownModule: ModuleDefinition = {
 				session: textSession(app, HTML_EDITOR)
 			})
 		);
+		subs.add(
+			app.commands.register({
+				id: 'markdown.newNote',
+				title: 'New Markdown Note',
+				category: 'File',
+				icon: FilePen,
+				owner: ctx.id,
+				handler: async () => {
+					const root = app.project.root;
+					if (!root) return void app.editorArea.open(fileDocument(app, undefined, new TextFileModel(''), 'Untitled.md', false, MARKDOWN_EDITOR));
+					const path = await freePath(root, 'Untitled.md');
+					await app.files.create(path, false);
+					await app.run('file.openPath', path, MARKDOWN_EDITOR);
+				}
+			})
+		);
+		subs.add(app.menus.registerItems([{ menu: 'file/new', command: 'markdown.newNote', title: 'Markdown Note', group: '3_types', order: 1 }]));
 	},
 
 	activate(ctx) {

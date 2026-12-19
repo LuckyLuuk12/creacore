@@ -8,9 +8,18 @@ with major and minor at most 255 and patch at most 65535.
 **Decision.**
 - `.github/workflows/release.yml` runs on every push to main or master
   (not for changes to docs or Markdown only) and by hand. Jobs: check and
-  test, then version and draft release, then builds (Windows, macOS on
-  Apple Silicon and Intel, Linux) with `tauri-action` uploading into the
-  draft, then publish. A failed build deletes the draft.
+  test, then version and draft release, then builds (`build.yml`, called
+  per platform) with `tauri-action` uploading into the release.
+  - Windows builds first on its own and the release is published as soon
+    as it is in, with a `latest.json` for Windows only: most users are on
+    Windows, and testers get the update without waiting for macOS.
+  - macOS (Apple Silicon and Intel) and Linux build alongside and upload
+    into the published release; a last job rewrites `latest.json` with every
+    platform that built, and fails the run if any did not.
+  - Until then the updater on macOS and Linux finds no entry for its
+    system; the app reads that as "no update yet", not as an error.
+  - A failed Windows build deletes the draft; a failed macOS or Linux build
+    leaves the release published without it.
 - The version is computed, not committed (`scripts/release.ts next`, logic
   and tests in `scripts/release/`):
   - the newest `v*` tag with its patch raised by one;
@@ -18,6 +27,13 @@ with major and minor at most 255 and patch at most 65535.
   - when package.json holds a higher version (raised by hand with
     `bun run release:set 1.0.0` and committed), that version is used.
   - Versions above the MSI limits stop the release with a message.
+- Release notes are the commits since the previous `v*` tag
+  (`bun scripts/release.ts notes <tag> [file]`, `scripts/release/notes.ts`):
+  grouped by Conventional Commit type (Features, Fixes, ...), each line
+  linking its commit, ending with a "Full Changelog" comparison link.
+  GitHub's own generated notes list merged pull requests only, which this
+  repository does not use. The title bar's CreaCore card shows these notes
+  and turns the "Full Changelog" line into a link beside "See Release".
 - `scripts/release.ts apply` writes the version into package.json,
   tauri.conf.json and Cargo.toml on the build machine only, so a release's
   app reports its own version.

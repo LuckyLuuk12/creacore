@@ -143,7 +143,7 @@ export const videoModule: ModuleDefinition = {
 				handler: () => void app.editorArea.open(videoDocument(app, undefined))
 			})
 		);
-		subs.add(app.menus.registerItems([{ menu: 'file', command: 'video.newEdit', group: '1_new', order: 2 }]));
+		subs.add(app.menus.registerItems([{ menu: 'file/new', command: 'video.newEdit', title: 'Video Edit', group: '3_types', order: 5 }]));
 		const active = () => {
 			const model = app.editorArea.activeDocument?.model;
 			return model instanceof VideoModel ? model : undefined;

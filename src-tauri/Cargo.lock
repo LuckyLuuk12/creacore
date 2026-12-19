@@ -812,6 +812,7 @@ dependencies = [
  "globset",
  "image",
  "keyring",
+ "libc",
  "log",
  "notify-debouncer-full",
  "portable-pty",

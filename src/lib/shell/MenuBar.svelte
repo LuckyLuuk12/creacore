@@ -7,8 +7,12 @@
 	import CustomizableZone from './customize/CustomizableZone.svelte';
 	import MenuEntries from './MenuEntries.svelte';
 	import BrandMenu from './BrandMenu.svelte';
+	import { HoverMenus } from './hover-menus.svelte.ts';
 
 	const app = getApp();
+	/** Shared with the CreaCore card, so hovering moves between all title bar menus. */
+	const menus = new HoverMenus();
+	const barValue = () => (menus.open.startsWith('menu.') ? menus.open : '');
 
 	// A top-level menu is shown only if it has at least one visible item.
 	function hasItems(menuId: string): boolean {
@@ -30,8 +34,14 @@
 </script>
 
 {#snippet menu(entry: Entry)}
-	<Menubar.Menu>
-		<Menubar.Trigger class="menubar-trigger">{entry.label}</Menubar.Trigger>
+	<Menubar.Menu value={entry.id}>
+		<Menubar.Trigger
+			class="menubar-trigger"
+			onpointerenter={(e: PointerEvent) => e.pointerType === 'mouse' && menus.enter(entry.id)}
+			onpointerleave={() => menus.leave()}
+			onpointerdowncapture={(e: PointerEvent) => menus.press(entry.id, e)}
+			onclickcapture={(e: MouseEvent) => menus.click(e)}>{entry.label}</Menubar.Trigger
+		>
 		<Menubar.Portal>
 			<Menubar.Content class="cc-menu-content" align="start" sideOffset={2}>
 				<MenuEntries menu={entry.id.slice('menu.'.length)} />
@@ -42,8 +52,8 @@
 
 <ContainerMenu group="menubar" label="Menu Bar" {arrangement}>
 	<div class="menubar-area">
-		<BrandMenu />
-		<Menubar.Root class="menubar" aria-label="Application menu">
+		<BrandMenu {menus} />
+		<Menubar.Root class="menubar" aria-label="Application menu" bind:value={barValue, (v) => menus.change(barValue(), v)}>
 			<CustomizableZone zone="menubar" group="menubar" items={visible} item={menu} />
 		</Menubar.Root>
 	</div>

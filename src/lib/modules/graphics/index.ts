@@ -263,7 +263,7 @@ export const graphicsModule: ModuleDefinition = {
 				handler: () => newImage(app)
 			})
 		);
-		subs.add(app.menus.registerItems([{ menu: 'file', command: 'graphics.newImage', group: '1_new', order: 1 }]));
+		subs.add(app.menus.registerItems([{ menu: 'file/new', command: 'graphics.newImage', title: 'Image', group: '3_types', order: 4 }]));
 		subs.add(
 			app.commands.register({
 				id: 'graphics.newLayer',

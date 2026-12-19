@@ -10,6 +10,8 @@ pub mod convert;
 pub mod extensions;
 pub mod file_types;
 pub mod node;
+pub mod open_dialog;
+pub mod places;
 pub mod preview;
 pub mod spotify;
 pub mod thumbnails;

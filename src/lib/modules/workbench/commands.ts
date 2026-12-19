@@ -1,3 +1,4 @@
+import Layers from '@lucide/svelte/icons/layers';
 import Command from '@lucide/svelte/icons/command';
 import Search from '@lucide/svelte/icons/search';
 import SunMoon from '@lucide/svelte/icons/sun-moon';
@@ -134,6 +135,13 @@ export function workbenchCommands(app: Application): CommandDescriptor[] {
 			category: 'Preferences',
 			icon: SunMoon,
 			handler: () => app.settings.set('workbench.colorTheme', app.theme.current.kind === 'dark' ? 'light' : 'dark')
+		},
+		{
+			id: 'workbench.showEditors',
+			title: 'Show Editors',
+			category: 'View',
+			icon: Layers,
+			handler: () => app.workbench.showEditors()
 		},
 		{
 			id: 'workbench.toggleStatusBar',

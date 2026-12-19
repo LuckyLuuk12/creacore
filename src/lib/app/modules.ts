@@ -22,6 +22,7 @@ import { externalFilesModule } from '#lib/modules/external-files/index.ts';
 import { vscodeModule } from '#lib/modules/vscode/index.ts';
 import { spotifyModule } from '#lib/modules/spotify/index.ts';
 import { blockbenchModule } from '#lib/modules/blockbench/index.ts';
+import { filesModule } from '#lib/modules/files/index.ts';
 
 /**
  * Internal modules compiled into the application. Every module except the
@@ -32,6 +33,7 @@ import { blockbenchModule } from '#lib/modules/blockbench/index.ts';
 export const builtinModules: ModuleDefinition[] = [
 	workbenchModule,
 	explorerModule,
+	filesModule,
 	accountsModule,
 	gitModule,
 	converterModule,

@@ -10,7 +10,7 @@ import { CustomizationService } from '#lib/core/customization/customization-serv
 import { MenuRegistry } from '#lib/core/menus/menu-registry.ts';
 import { NotificationService, OperationCancelledError } from '#lib/core/notifications/notification-service.ts';
 import { BrowserStateStorage, TauriStateStorage, WindowScopedStorage, type StateStorage } from '#lib/core/persistence/state-storage.ts';
-import { isMac, isTauri } from '#lib/core/platform/platform.ts';
+import { isMac, isTauri, os } from '#lib/core/platform/platform.ts';
 import { QuickInputService } from '#lib/core/quickinput/quick-input-service.ts';
 import { ServiceRegistry } from '#lib/core/services/service-registry.ts';
 import { SettingsService } from '#lib/core/settings/settings-service.ts';
@@ -168,6 +168,7 @@ export class Application {
 			this.log.info(`Starting ${this.info?.name ?? 'CreaCore'} ${this.info?.version ?? ''} (${this.info?.platform ?? 'unknown'})`);
 
 			this.context.set(ContextKeys.isMac, isMac);
+			this.context.set(ContextKeys.isWindows, os === 'windows');
 			this.context.set(ContextKeys.isTauri, isTauri());
 			this.#trackInputFocus();
 

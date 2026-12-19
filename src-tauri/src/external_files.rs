@@ -13,6 +13,7 @@
 //!   it, else falls back to the file contents.
 
 use std::collections::HashSet;
+#[cfg(desktop)]
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -40,6 +41,7 @@ pub struct DropBridge {
     hooked: Mutex<HashSet<String>>,
     /// Kept for the app's lifetime: on Linux the clipboard owner must stay alive
     /// for what it set to remain pasteable.
+    #[cfg(desktop)]
     clipboard: Mutex<Option<arboard::Clipboard>>,
 }
 
@@ -65,6 +67,7 @@ impl DropBridge {
         }
     }
 
+    #[cfg(desktop)]
     fn with_clipboard<T>(&self, f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>) -> Result<T, String> {
         let mut slot = self.clipboard.lock().map_err(|e| e.to_string())?;
         if slot.is_none() {
@@ -74,6 +77,7 @@ impl DropBridge {
     }
 
     /// Paths of files copied in the file manager (or with `set_clipboard_paths`); empty when there are none.
+    #[cfg(desktop)]
     pub fn clipboard_paths(&self) -> Vec<String> {
         self.with_clipboard(|c| c.get().file_list())
             .map(|list| list.into_iter().map(|p| p.display().to_string()).collect())
@@ -81,9 +85,21 @@ impl DropBridge {
     }
 
     /// Puts files on the clipboard so the file manager (or the app) can paste them.
+    #[cfg(desktop)]
     pub fn set_clipboard_paths(&self, paths: &[String]) -> Result<(), String> {
         let list: Vec<PathBuf> = paths.iter().map(PathBuf::from).collect();
         self.with_clipboard(|c| c.set().file_list(&list))
+    }
+
+    /// Phones have no file lists on their clipboard.
+    #[cfg(mobile)]
+    pub fn clipboard_paths(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    #[cfg(mobile)]
+    pub fn set_clipboard_paths(&self, _paths: &[String]) -> Result<(), String> {
+        Err("copying files is not available on this system".into())
     }
 }
 

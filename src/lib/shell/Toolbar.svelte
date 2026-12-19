@@ -2,6 +2,7 @@
 	import Command from '@lucide/svelte/icons/command';
 	import { ContextMenu } from 'bits-ui';
 	import { getApp } from '#lib/app/app-context.ts';
+	import { compactLayout } from '#lib/core/platform/compact.svelte.ts';
 	import { evaluateWhen } from '#lib/core/context/when.ts';
 	import type { ToolbarItem } from '#lib/core/toolbar/toolbar-registry.ts';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
@@ -12,7 +13,8 @@
 	const app = getApp();
 
 	const position = $derived(app.settings.get('workbench.toolbar.position'));
-	const orientation = $derived(position === 'top' ? 'horizontal' : 'vertical');
+	// The phone layout shows the toolbar as a tab bar at the bottom.
+	const orientation = $derived(position === 'top' || compactLayout.active ? 'horizontal' : 'vertical');
 	setToolbarOrientation(() => orientation);
 
 	const items = $derived(
@@ -101,6 +103,21 @@
 		justify-content: center;
 		min-width: 0;
 		overflow: hidden;
+	}
+	/* Phone tab bar: big, evenly spread buttons. */
+	:global(.shell.compact) .toolbar {
+		gap: var(--cc-space-2);
+		padding: 4px var(--cc-space-2);
+		overflow-x: auto;
+		scrollbar-width: none;
+	}
+	:global(.shell.compact) .toolbar :global(.zone-center) {
+		flex: 1 0 0;
+	}
+	:global(.shell.compact) .toolbar :global(.cc-icon-button) {
+		width: 44px;
+		height: 44px;
+		border-radius: var(--cc-radius-md);
 	}
 	.toolbar.vertical {
 		flex-direction: column;

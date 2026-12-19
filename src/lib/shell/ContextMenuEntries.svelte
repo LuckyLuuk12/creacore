@@ -34,7 +34,7 @@
 					<span class="cc-menu-label">{entry.title}</span>
 					<ChevronRight size={14} class="cc-menu-chevron" aria-hidden="true" />
 				</ContextMenu.SubTrigger>
-				<ContextMenu.SubContent class="cc-menu-content" sideOffset={2}>
+				<ContextMenu.SubContent class="cc-menu-content" sideOffset={2} align="start" alignOffset={-5}>
 					<ContextMenuEntries menu={entry.submenu} {args} />
 				</ContextMenu.SubContent>
 			</ContextMenu.Sub>

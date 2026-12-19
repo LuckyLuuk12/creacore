@@ -24,7 +24,6 @@
 		"core:window:allow-start-dragging",
 		"core:window:allow-internal-toggle-maximize",
 		"log:default",
-		"window-state:default",
 		"dialog:allow-open",
 		"dialog:allow-save",
 		"dialog:allow-message",

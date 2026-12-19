@@ -9,8 +9,8 @@ export const WorkbenchMenus = {
 	view: 'view',
 	viewAppearance: 'view/appearance',
 	viewPanels: 'view/panels',
-	workspace: 'workspace',
-	workspaceSwitch: 'workspace/switch',
+	fileNew: 'file/new',
+	fileExtra: 'file/extra',
 	preferences: 'file/preferences',
 	help: 'help'
 } as const;
@@ -20,27 +20,31 @@ export const workbenchMenuDefinitions: MenuDefinition[] = [
 	{ id: WorkbenchMenus.file, title: 'File', order: 10 },
 	{ id: WorkbenchMenus.edit, title: 'Edit', order: 20 },
 	{ id: WorkbenchMenus.view, title: 'View', order: 30 },
-	{ id: WorkbenchMenus.workspace, title: 'Layout', order: 40 },
 	{ id: WorkbenchMenus.help, title: 'Help', order: 90 },
+	{ id: WorkbenchMenus.fileNew, title: 'New', order: 0, parent: WorkbenchMenus.file },
+	{ id: WorkbenchMenus.fileExtra, title: 'Extra', order: 0, parent: WorkbenchMenus.file },
 	{ id: WorkbenchMenus.preferences, title: 'Preferences', order: 0, parent: WorkbenchMenus.file },
 	{ id: WorkbenchMenus.viewAppearance, title: 'Appearance', order: 0, parent: WorkbenchMenus.view },
-	{ id: WorkbenchMenus.viewPanels, title: 'Panels', order: 0, parent: WorkbenchMenus.view },
-	{ id: WorkbenchMenus.workspaceSwitch, title: 'Switch Layout', order: 0, parent: WorkbenchMenus.workspace }
+	{ id: WorkbenchMenus.viewPanels, title: 'Panels', order: 0, parent: WorkbenchMenus.view }
 ];
 
 const M = WorkbenchMenus;
 
 export const workbenchMenuItems: MenuEntry[] = [
-	// File
-	{ menu: M.file, command: 'editor.save', group: '2_save' },
-	{ menu: M.file, command: 'editor.close', group: '3_close' },
-	{ menu: M.file, command: 'editor.closeAll', group: '3_close' },
-	{ menu: M.file, submenu: M.preferences, title: 'Preferences', group: '8_prefs' },
+	// File: Open; New and Extra; save; close; Preferences and Exit. Modules
+	// put their "new" commands in File > New (group 3_types) and other
+	// actions in File > Extra.
+	{ menu: M.file, submenu: M.fileNew, title: 'New', group: '2_new', order: 0 },
+	{ menu: M.file, submenu: M.fileExtra, title: 'Extra', group: '2_new', order: 1 },
+	{ menu: M.file, command: 'editor.save', group: '3_save' },
+	{ menu: M.file, command: 'editor.close', group: '4_close' },
+	{ menu: M.file, command: 'editor.closeAll', group: '4_close' },
+	{ menu: M.file, submenu: M.preferences, title: 'Preferences', group: '9_app', order: 0 },
 	{ menu: M.preferences, command: 'preferences.openSettings', title: 'Settings', order: 1 },
 	{ menu: M.preferences, command: 'preferences.openKeybindings', title: 'Keyboard Shortcuts', order: 2 },
 	{ menu: M.preferences, command: 'preferences.selectTheme', order: 3 },
 	{ menu: M.preferences, command: 'preferences.openPlugins', title: 'Plugins', order: 7 },
-	{ menu: M.file, command: 'app.quit', group: '9_exit' },
+	{ menu: M.file, command: 'app.quit', group: '9_app', order: 1 },
 
 	// View
 	{ menu: M.view, command: 'workbench.showCommands', title: 'Command Palette…', group: '1_palette' },
@@ -52,15 +56,14 @@ export const workbenchMenuItems: MenuEntry[] = [
 	{ menu: M.viewAppearance, command: 'preferences.toggleTheme', order: 4 },
 	{ menu: M.viewAppearance, command: 'workbench.toggleBottomCollapse', order: 5 },
 	{ menu: M.viewAppearance, command: 'workbench.resetCustomization', title: 'Reset Bars to Default', order: 6 },
+	{ menu: M.viewAppearance, command: 'workbench.resetLayout', order: 7 },
 	{ menu: M.view, submenu: M.viewPanels, title: 'Panels', group: '2_appearance' },
 	{ menu: M.view, command: 'editor.splitRight', group: '4_editor' },
 	{ menu: M.view, command: 'editor.splitDown', group: '4_editor' },
 
-	// Workspace
-	{ menu: M.workspace, submenu: M.workspaceSwitch, title: 'Switch Layout', group: '1_switch' },
-	{ menu: M.workspace, command: 'workbench.saveLayoutAs', group: '2_layout' },
-	{ menu: M.workspace, command: 'workbench.resetLayout', group: '2_layout' },
-	{ menu: M.workspace, command: 'workbench.deleteWorkspace', group: '2_layout' },
+	// Layouts follow the open editor (ADR 0020), so they have no menu of their
+	// own; switching, saving and deleting them stay in the command palette and
+	// the status bar.
 
 	// Help
 	{ menu: M.help, command: 'workbench.showCommands', title: 'Show All Commands', group: '1_start' },
@@ -86,6 +89,8 @@ export const workbenchMenuItems: MenuEntry[] = [
 
 /** Default toolbar. Users can reorder, move, hide and show every item; the default keeps only the essentials visible. */
 export const workbenchToolbarItems: ToolbarItem[] = [
+	// Phone layout: the way back from a full-screen side panel to the open editors.
+	{ id: 'workbench.editors', label: 'Editors', zone: ToolbarZones.start, order: 0, command: 'workbench.showEditors', when: 'compactLayout', toggled: 'editorsShown' },
 	{ id: 'workbench.commandPalette', label: 'Command Palette', zone: ToolbarZones.end, order: 10, command: 'workbench.showCommands', hiddenByDefault: true },
 	{ id: 'workbench.toggleBottomPanel', label: 'Toggle Bottom Panel', zone: ToolbarZones.end, order: 15, command: 'workbench.toggleBottomCollapse', hiddenByDefault: true },
 	// Toggles light and dark; a theme list once custom themes exist.

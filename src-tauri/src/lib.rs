@@ -25,17 +25,22 @@ pub mod node;
 pub mod spotify;
 pub mod video;
 pub mod video_analysis;
+pub mod open_dialog;
+pub mod places;
 pub mod accounts;
 pub mod discord;
 pub mod external_files;
 
-use tauri::{Emitter, Manager};
+#[cfg(desktop)]
+use tauri::Emitter;
+use tauri::Manager;
 
 /// State shared with command handlers.
 pub struct AppState {
     pub store: storage::StateStore,
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let log_plugin = tauri_plugin_log::Builder::new()
         .level(if cfg!(debug_assertions) {
@@ -58,6 +63,8 @@ pub fn run() {
     let cwd = std::env::current_dir().unwrap_or_default();
     let launch = file_types::paths_from_args(std::env::args().skip(1), &cwd);
 
+    // Desktop systems add their own plugins below.
+    #[cfg_attr(mobile, allow(unused_mut))]
     let mut builder = tauri::Builder::default();
 
     // Must be registered first: a second launch focuses the running instance
@@ -78,14 +85,14 @@ pub fn run() {
         }));
     }
 
-    let result = builder
-        .plugin(log_plugin)
-        // Restores size, position, maximized and fullscreen state of every
-        // window on launch and saves it on exit. Windows start hidden
-        // (tauri.conf.json) and are moved while hidden; the page shows its
-        // window once it has drawn the workbench, so nothing flashes at the
-        // default size or in grey first.
-        .plugin(
+    // Restores size, position, maximized and fullscreen state of every
+    // window on launch and saves it on exit. Windows start hidden
+    // (tauri.conf.json) and are moved while hidden; the page shows its
+    // window once it has drawn the workbench, so nothing flashes at the
+    // default size or in grey first. Phones have one full-screen window.
+    #[cfg(desktop)]
+    {
+        builder = builder.plugin(
             tauri_plugin_window_state::Builder::default()
                 // Decorations follow the title bar setting; visibility is the page's to decide.
                 .with_state_flags(
@@ -94,7 +101,11 @@ pub fn run() {
                         - tauri_plugin_window_state::StateFlags::VISIBLE,
                 )
                 .build(),
-        )
+        );
+    }
+
+    let result = builder
+        .plugin(log_plugin)
         // Safety net: a window whose page never shows it (a script error
         // before startup) still appears.
         .on_page_load(|webview, payload| {
@@ -232,6 +243,8 @@ pub fn run() {
             commands::file_types::launch_paths,
             commands::thumbnails::thumbnail,
             commands::thumbnails::picture_size,
+            commands::open_dialog::pick_file_or_folder,
+            commands::places::fs_places,
             commands::extensions::extensions_search,
             commands::extensions::extensions_details,
             commands::extensions::extensions_text,

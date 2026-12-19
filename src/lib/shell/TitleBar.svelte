@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getApp } from '#lib/app/app-context.ts';
+	import { compactLayout } from '#lib/core/platform/compact.svelte.ts';
 	import { isTauri } from '#lib/core/platform/platform.ts';
 	import { isMacPlatform, revealInFileManager } from '#lib/app/native.ts';
 	import { basename, dirname } from '#lib/core/paths/paths.ts';
@@ -38,9 +39,9 @@
 	}
 </script>
 
-<header class="titlebar" class:custom class:mac={desktop && custom && mac} data-tauri-drag-region={custom || undefined}>
+<header class="titlebar" class:compact={compactLayout.active} class:custom class:mac={desktop && custom && mac} data-tauri-drag-region={custom || undefined}>
 	<MenuBar />
-	<div class="title" data-tauri-drag-region={custom || undefined} title={activeDocument?.resource}>
+	<div class="title" class:hidden={compactLayout.active} data-tauri-drag-region={custom || undefined} title={activeDocument?.resource}>
 		{#if custom}
 			{#if path}
 				<button type="button" class="path" title={desktop ? 'Show in file manager' : path} onclick={reveal}>
@@ -73,6 +74,10 @@
 	.titlebar :global(.menubar-area) {
 		grid-column: 1;
 		min-width: 0;
+	}
+	/* Phones: no room for the document title next to the menus. */
+	.title.hidden {
+		display: none;
 	}
 	.titlebar.mac {
 		padding-left: 72px;

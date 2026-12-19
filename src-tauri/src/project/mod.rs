@@ -274,7 +274,11 @@ pub fn delete(paths: &[PathBuf], permanent: bool) -> AppResult<()> {
         }
         Ok(())
     } else {
-        trash::delete_all(paths).map_err(|e| AppError::Internal(format!("could not move to the trash: {e}")))
+        #[cfg(desktop)]
+        return trash::delete_all(paths).map_err(|e| AppError::Internal(format!("could not move to the trash: {e}")));
+        // Phones have no trash to move files to.
+        #[cfg(mobile)]
+        return Err(AppError::Command("this system has no trash; delete permanently instead".into()));
     }
 }
 

@@ -5,19 +5,34 @@ import AppWindow from '@lucide/svelte/icons/app-window';
 import type { Application } from '#lib/app/application.svelte.ts';
 import type { ModuleContext } from '#lib/app/module.ts';
 import { openFile, openFileWith } from '#lib/app/editor-resolver.ts';
-import { openNewWindow } from '#lib/app/native.ts';
+import { openNewWindow, pickFileOrFolder } from '#lib/app/native.ts';
 import { openInDefaultApp, pickFolder, statPath } from '#lib/app/native-project.ts';
 import { basename, dirname } from '#lib/core/paths/paths.ts';
 import { DisposableStore, type Disposable } from '#lib/core/lifecycle/disposable.ts';
+import { isTauri } from '#lib/core/platform/platform.ts';
 
 /**
- * Opening a folder as the workspace: Open Folder, Open Recent, Close Folder,
- * and the recent folders in the File menu.
+ * Opening a folder as the workspace: Open (a file or a folder), Open Folder,
+ * Open Recent, Close Folder, and the recent folders in the File menu.
  */
 export function registerProjectCommands(ctx: ModuleContext): Disposable {
 	const { app } = ctx;
 	const store = new DisposableStore();
 	const commands = [
+		{
+			// One dialog for both: a folder opens as the workspace, a file in its editor.
+			id: 'workbench.open',
+			title: 'Open…',
+			icon: FolderOpen,
+			keybinding: 'Mod+O',
+			handler: async () => {
+				if (!isTauri()) return app.run('file.open');
+				const picked = await pickFileOrFolder('Open');
+				if (!picked) return;
+				if (picked.folder) await openFolder(app, picked.path);
+				else await openFile(app, picked.path);
+			}
+		},
 		{
 			id: 'workspace.openFolder',
 			title: 'Open Folder…',
@@ -90,10 +105,12 @@ export function registerProjectCommands(ctx: ModuleContext): Disposable {
 	for (const c of commands) store.add(app.commands.register({ ...c, category: 'Workspace', owner: ctx.id }));
 	store.add(
 		app.menus.registerItems([
-			{ menu: 'file', command: 'workspace.openFolder', group: '1_new', order: 3 },
-			{ menu: 'file', command: 'workspace.openRecent', group: '1_new', order: 4 },
-			{ menu: 'file', command: 'workbench.newWindow', group: '1_new', order: 5 },
-			{ menu: 'file', command: 'workspace.closeFolder', group: '3_close', order: 9 },
+			{ menu: 'file', command: 'workbench.open', group: '1_open', order: 0 },
+			// Open covers folders on Windows only (the native dialogs elsewhere pick one or the other).
+			{ menu: 'file', command: 'workspace.openFolder', group: '1_open', order: 1, when: '!isWindows || !isTauri' },
+			{ menu: 'file', command: 'workspace.openRecent', group: '1_open', order: 2 },
+			{ menu: 'file/new', command: 'workbench.newWindow', title: 'Window', group: '1_window' },
+			{ menu: 'file', command: 'workspace.closeFolder', group: '4_close', order: 9 },
 			{ menu: 'explorer/context', command: 'file.openWith', group: '2_open', order: 2, when: 'explorerIsFile && !explorerMulti' },
 			{ menu: 'editor/tab/context', command: 'file.openWith', group: '4_path', order: 0, when: 'activeEditorHasPath' },
 			{ menu: 'explorer/context', command: 'file.openInDefaultApp', group: '2_open', order: 3, when: 'explorerIsFile && !explorerMulti && !explorerInArchive' },

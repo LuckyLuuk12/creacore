@@ -11,6 +11,7 @@ use crate::file_types::{self, FileType};
 pub struct LaunchPaths(pub Mutex<Vec<String>>);
 
 /// Event to the main window when a second launch passes files.
+#[cfg_attr(mobile, allow(dead_code))]
 pub const OPEN_PATHS_EVENT: &str = "creacore://open-paths";
 
 #[tauri::command]

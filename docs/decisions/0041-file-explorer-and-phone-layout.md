@@ -1,0 +1,46 @@
+# 0041: File explorer mode, Android and the phone layout
+
+**Context.** The Explorer shows one project folder. Users want the app to
+stand in for the system file manager (standard folders, drives, folder
+windows with details and icons), and the app now builds for Android, where
+a desktop layout with side panels, hover menus and window controls does not
+fit a phone.
+
+**Decision.**
+- A `files` module adds a File Explorer button to the toolbar. It shows a
+  Places panel on the left (standard folders such as Desktop and Downloads,
+  the open project, drives with their free space) and opens folder windows
+  as editors, so several folders can be open as tabs and split like files.
+- Places come from the `fs_places` command: Tauri's path resolver for the
+  standard folders, `GetLogicalDrives` and `GetDiskFreeSpaceExW` on
+  Windows, `/`, `/Volumes`, `/media` and `/run/media` with `statvfs`
+  elsewhere, and `/storage/emulated/0` plus `/storage/*` cards on Android.
+  Listing uses the existing `fs_list_dir`.
+- A folder window keeps back and forward history and shows its entries as
+  details (sortable columns), list, medium or large icons (`files.view`).
+  Pictures and videos get thumbnails once scrolled into view. Double-click
+  (one tap on touch screens) opens folders in place and files in their
+  editor; Enter, Backspace, Alt+arrows, F2, F5 and Delete work like a file
+  manager. The context menu offers open in a new tab, open as project,
+  open with, copy path, rename, delete and new folder.
+- Android: the main activity pads the page by the system bar, cutout and
+  keyboard insets (edge to edge left the title bar under the status bar)
+  and exposes `CreaCoreAndroid` to the page, so the file explorer can ask
+  for "All files access" (`MANAGE_EXTERNAL_STORAGE`), which shared
+  storage needs. Phones have no trash: deleting there is permanent, after
+  a confirmation that says so. The frontend skips the window API
+  (`isMobile`), which Android does not have.
+- The phone layout (`compactLayout`: on phones, and in windows narrower
+  than 700px) shows one view at a time by maximizing its dock group: a
+  side panel or the editors. The toolbar becomes a tab bar at the bottom
+  with an Editors button; opening an editor returns to the editors. The
+  saved desktop layout is not changed while it is active. The title bar
+  drops the document title, menus and rows get finger-sized on touch
+  screens, and editors such as Settings and the folder window rearrange
+  with container queries.
+
+**Consequences.** The file explorer works the same on desktop and phones.
+Shared storage on Android needs the user to allow "All files access" once.
+Desktop-only features (terminal, Node extensions, FFmpeg export, Discord,
+the native open dialog) still report errors on phones when used; hiding
+them there is future work.

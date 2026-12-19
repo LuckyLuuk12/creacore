@@ -3,7 +3,10 @@
  * degrades gracefully in the plain-browser development mode, so the UI can
  * be developed and tested with `bun run dev` alone.
  */
-import { isTauri } from '#lib/core/platform/platform.ts';
+import { isMobile, isTauri, os } from '#lib/core/platform/platform.ts';
+
+/** Desktop windows: phones have one window that the system manages, without the window API. */
+const hasWindows = () => isTauri() && !isMobile;
 import type { LogEntry } from '#lib/core/logging/log-service.ts';
 
 export interface AppInfo {
@@ -25,20 +28,20 @@ export async function getAppInfo(): Promise<AppInfo> {
 
 export async function setWindowTitle(title: string): Promise<void> {
 	if (typeof document !== 'undefined') document.title = title;
-	if (!isTauri()) return;
+	if (!hasWindows()) return;
 	const { getCurrentWindow } = await import('@tauri-apps/api/window');
 	await getCurrentWindow().setTitle(title);
 }
 
 /** Keeps the native title bar in sync with the application theme. */
 export async function setNativeTheme(scheme: 'light' | 'dark'): Promise<void> {
-	if (!isTauri()) return;
+	if (!hasWindows()) return;
 	const { getCurrentWindow } = await import('@tauri-apps/api/window');
 	await getCurrentWindow().setTheme(scheme);
 }
 
 export async function toggleFullscreen(): Promise<void> {
-	if (!isTauri()) {
+	if (!hasWindows()) {
 		if (document.fullscreenElement) await document.exitFullscreen();
 		else await document.documentElement.requestFullscreen();
 		return;
@@ -60,7 +63,7 @@ export async function openDevtools(): Promise<void> {
  * state, asking about unsaved changes) can complete first.
  */
 export async function onCloseRequested(handler: () => Promise<boolean>): Promise<void> {
-	if (!isTauri()) {
+	if (!hasWindows()) {
 		window.addEventListener('beforeunload', () => void handler());
 		return;
 	}
@@ -79,7 +82,7 @@ export async function onCloseRequested(handler: () => Promise<boolean>): Promise
 }
 
 export async function closeWindow(): Promise<void> {
-	if (!isTauri()) return;
+	if (!hasWindows()) return;
 	const { getCurrentWindow } = await import('@tauri-apps/api/window');
 	await getCurrentWindow().close();
 }
@@ -130,7 +133,15 @@ export async function isUpdaterAvailable(): Promise<boolean> {
 /** Checks the update endpoint. Resolves to undefined when up to date. */
 export async function checkForUpdate(): Promise<AvailableUpdate | undefined> {
 	const { check } = await import('@tauri-apps/plugin-updater');
-	const update = await check();
+	let update: Awaited<ReturnType<typeof check>>;
+	try {
+		update = await check();
+	} catch (error) {
+		// A new release goes out once its Windows build is ready; until the
+		// other systems' builds are in, it has none for this one.
+		if (/was not found in the response|None of the fallback platforms/i.test(String(error))) return undefined;
+		throw error;
+	}
 	if (!update) return undefined;
 	return {
 		version: update.version,
@@ -232,6 +243,20 @@ export async function openFolder(path: string): Promise<void> {
 	await openPath(path);
 }
 
+/**
+ * Picks a file, or on Windows also a folder (the Open dialog gets an "Open
+ * Folder" button, `open_dialog.rs`). Desktop only.
+ */
+export async function pickFileOrFolder(title: string): Promise<{ path: string; folder: boolean } | undefined> {
+	if (!isTauri()) return undefined;
+	if (os === 'windows') {
+		const { invoke } = await import('@tauri-apps/api/core');
+		return (await invoke<{ path: string; folder: boolean } | null>('pick_file_or_folder', { title })) ?? undefined;
+	}
+	const path = await pickOpenPath({ title });
+	return path ? { path, folder: false } : undefined;
+}
+
 /** Picks a file to open; returns its path (desktop only). */
 export async function pickOpenPath(options: { title: string; filters?: FileFilter[] }): Promise<string | undefined> {
 	if (!isTauri()) return undefined;
@@ -299,7 +324,7 @@ export interface WindowControls {
 }
 
 export async function getWindowControls(): Promise<WindowControls | undefined> {
-	if (!isTauri()) return undefined;
+	if (!hasWindows()) return undefined;
 	const { getCurrentWindow } = await import('@tauri-apps/api/window');
 	const w = getCurrentWindow();
 	return {
@@ -317,7 +342,7 @@ export async function getWindowControls(): Promise<WindowControls | undefined> {
  * content extends under an overlay title bar.
  */
 export async function setCustomTitleBar(custom: boolean): Promise<void> {
-	if (!isTauri()) return;
+	if (!hasWindows()) return;
 	const { getCurrentWindow } = await import('@tauri-apps/api/window');
 	const w = getCurrentWindow();
 	if (isMacPlatform()) {
@@ -469,7 +494,7 @@ export async function openNewWindow(folder?: string, options: NewWindowOptions =
  */
 let shown = false;
 export function showWindow(): void {
-	if (shown || !isTauri()) return;
+	if (shown || !hasWindows()) return;
 	shown = true;
 	// Two frames: the first lays out, the second is on screen.
 	requestAnimationFrame(() =>

@@ -3,11 +3,14 @@
  * and in the plain-browser development mode.
  */
 
-export type OperatingSystem = 'windows' | 'macos' | 'linux' | 'unknown';
+export type OperatingSystem = 'windows' | 'macos' | 'linux' | 'android' | 'ios' | 'unknown';
 
 function detectOs(): OperatingSystem {
 	if (typeof navigator === 'undefined') return 'unknown';
 	const ua = navigator.userAgent.toLowerCase();
+	// Phones first: Android says "Linux" and iOS "Mac OS X" as well.
+	if (ua.includes('android')) return 'android';
+	if (/iphone|ipad|ipod/.test(ua)) return 'ios';
 	if (ua.includes('windows')) return 'windows';
 	if (ua.includes('mac os') || ua.includes('macintosh')) return 'macos';
 	if (ua.includes('linux')) return 'linux';
@@ -16,6 +19,8 @@ function detectOs(): OperatingSystem {
 
 export const os: OperatingSystem = detectOs();
 export const isMac = os === 'macos';
+/** Android or iOS: one full-screen window, no window controls, no menus on hover. */
+export const isMobile = os === 'android' || os === 'ios';
 
 /** True when running inside the Tauri webview (as opposed to a plain browser). */
 export function isTauri(): boolean {

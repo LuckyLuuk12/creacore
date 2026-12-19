@@ -124,7 +124,7 @@ export const blockbenchModule: ModuleDefinition = {
 			subs.add(app.commands.register({ ...command, category: 'Blockbench', owner: ctx.id }));
 		subs.add(
 			app.menus.registerItems([
-				{ menu: 'file', command: 'blockbench.newModel', group: '1_new', order: 2 },
+				{ menu: 'file/new', command: 'blockbench.newModel', title: 'Blockbench Model', group: '3_types', order: 6 },
 				{ menu: 'explorer/context', command: 'blockbench.openAsModel', group: '2_open', order: 1, when: 'explorerIsFile && !explorerMulti && explorerExt == json' },
 				{ menu: 'editor/tab/context', command: 'blockbench.openAsModel', group: '4_path', order: 0, when: `activeEditorExt == json && activeEditorType != ${MODEL_EDITOR}` }
 			])

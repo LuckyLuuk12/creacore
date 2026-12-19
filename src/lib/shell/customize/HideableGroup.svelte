@@ -52,7 +52,7 @@
 					<span class="cc-menu-label">Show in {label}</span>
 					<ChevronRight size={14} class="cc-menu-chevron" aria-hidden="true" />
 				</ContextMenu.SubTrigger>
-				<ContextMenu.SubContent class="cc-menu-content" sideOffset={2}>
+				<ContextMenu.SubContent class="cc-menu-content" sideOffset={2} align="start" alignOffset={-5}>
 					{#each items as item (item.id)}
 						<ContextMenu.CheckboxItem
 							class="cc-menu-item"

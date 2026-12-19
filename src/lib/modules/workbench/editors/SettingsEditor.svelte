@@ -280,6 +280,37 @@
 		flex-direction: column;
 		height: 100%;
 		background: var(--cc-bg-editor);
+		container-type: inline-size;
+	}
+	/* Narrow windows and phones: the categories become a scrolling row above the settings. */
+	@container (max-width: 560px) {
+		.header {
+			padding: var(--cc-space-3) var(--cc-space-3) 0;
+		}
+		.row {
+			flex-wrap: wrap;
+		}
+		.layout {
+			flex-direction: column;
+		}
+		.toc {
+			width: auto;
+			flex-direction: row;
+			padding: var(--cc-space-2);
+			border-right: none;
+			border-bottom: var(--cc-border-width) solid var(--cc-border);
+			overflow-x: auto;
+			overflow-y: hidden;
+			scrollbar-width: none;
+		}
+		.toc :global(ul) {
+			display: flex;
+			gap: var(--cc-space-1);
+			white-space: nowrap;
+		}
+		.toc .links {
+			display: none;
+		}
 	}
 	.header {
 		padding: var(--cc-space-4) var(--cc-space-5) 0;

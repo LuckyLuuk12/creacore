@@ -283,8 +283,8 @@ export const explorerModule: ModuleDefinition = {
 				{ menu: M, command: 'explorer.reveal', title: 'Reveal in File Explorer', group: '4_path', order: 3 },
 				{ menu: M, command: 'explorer.rename', group: '7_edit', order: 1, when: 'explorerItem && !explorerMulti && !explorerInArchive' },
 				{ menu: M, command: 'explorer.delete', group: '7_edit', order: 2, when: 'explorerItem && !explorerInArchive' },
-				{ menu: 'file', command: 'explorer.newFile', group: '1_new', order: 0 },
-				{ menu: 'file', command: 'explorer.newFolder', group: '1_new', order: 1 }
+				{ menu: 'file/new', command: 'explorer.newFolder', title: 'Folder…', group: '2_basic', order: 0 },
+				{ menu: 'file/new', command: 'explorer.newFile', title: 'File…', group: '2_basic', order: 1 }
 			])
 		);
 	},
