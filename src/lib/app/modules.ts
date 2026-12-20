@@ -23,6 +23,7 @@ import { vscodeModule } from '#lib/modules/vscode/index.ts';
 import { spotifyModule } from '#lib/modules/spotify/index.ts';
 import { blockbenchModule } from '#lib/modules/blockbench/index.ts';
 import { filesModule } from '#lib/modules/files/index.ts';
+import { syncModule } from '#lib/modules/sync/index.ts';
 
 /**
  * Internal modules compiled into the application. Every module except the
@@ -34,6 +35,7 @@ export const builtinModules: ModuleDefinition[] = [
 	workbenchModule,
 	explorerModule,
 	filesModule,
+	syncModule,
 	accountsModule,
 	gitModule,
 	converterModule,

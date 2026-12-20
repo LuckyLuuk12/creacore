@@ -3,6 +3,7 @@
 	import { ContextMenu } from 'bits-ui';
 	import { getApp } from '#lib/app/app-context.ts';
 	import { compactLayout } from '#lib/core/platform/compact.svelte.ts';
+	import { ContextKeys } from '#lib/core/context/context-key-service.ts';
 	import { evaluateWhen } from '#lib/core/context/when.ts';
 	import type { ToolbarItem } from '#lib/core/toolbar/toolbar-registry.ts';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
@@ -20,7 +21,8 @@
 	const items = $derived(
 		app.toolbar
 			.items()
-			.filter((i) => evaluateWhen(i.when, app.context) && (!i.command || app.commands.isAvailable(i.command)))
+			// The phone's simple mode keeps only the file explorer, viewer and app essentials.
+			.filter((i) => (i.simple || app.context.get(ContextKeys.simpleMode) !== true) && evaluateWhen(i.when, app.context) && (!i.command || app.commands.isAvailable(i.command)))
 	);
 	const arrangement = $derived(app.customization.arrange('toolbar', items));
 	const zone = (id: string) => arrangement.find((a) => a.zone.id === id);

@@ -73,6 +73,7 @@
 		"codemirror": "^6.0.2",
 		"dockview-core": "^8.11.1",
 		"dompurify": "^3.5.1",
+		"jsqr": "^1.4.0",
 		"katex": "^0.19.1",
 		"markdown-it": "^15.0.3",
 		"markdown-it-footnote": "^4.0.0",

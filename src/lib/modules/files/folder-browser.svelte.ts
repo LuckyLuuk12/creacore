@@ -40,7 +40,7 @@ export class FolderBrowser {
 
 	/** The folder name; places use their own name ("Internal Storage" rather than "0"). */
 	get title(): string {
-		return filesState.placeNames[this.path] ?? storageRootName(this.path) ?? (basename(this.path) || this.path);
+		return filesState.placeNames[this.path] ?? filesState.deviceNames[this.path] ?? storageRootName(this.path) ?? (basename(this.path) || this.path);
 	}
 
 	get view(): FolderView {

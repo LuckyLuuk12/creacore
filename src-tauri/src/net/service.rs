@@ -1,0 +1,1108 @@
+//! The network service behind device sync (docs/decisions/0043).
+//!
+//! Safety rules this file keeps:
+//! - Off until turned on. While off nothing listens and nothing dials.
+//! - Every connection is Noise-encrypted and mutually authenticated. A device
+//!   whose key is not paired is dropped right after the handshake, before it
+//!   can send a single request.
+//! - Pairing needs a one-time invitation (secret in the QR code or copied
+//!   code, valid for 5 minutes, used once) AND the user's approval on both
+//!   devices, with a matching six-digit code.
+//! - A paired device can only call the methods in `handle_request`, each
+//!   checked against the access the user gave it, on the shared folders only
+//!   (`fs_api`). Nothing runs programs or reaches other app commands.
+//! - Failed handshakes are counted per address; too many in a minute and
+//!   that address is ignored for a while.
+
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tauri::async_runtime::JoinHandle;
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{mpsc, oneshot, Semaphore};
+
+use super::channel::{self, Mode, Transport};
+use super::config::{NetConfig, Peer};
+use super::fs_api;
+use super::identity::{device_id, from_hex, to_hex, Identity};
+use crate::error::{AppError, AppResult};
+
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const DIAL_TIMEOUT: Duration = Duration::from_secs(4);
+const IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+const PING_EVERY: Duration = Duration::from_secs(30);
+const CALL_TIMEOUT: Duration = Duration::from_secs(120);
+const APPROVAL_TIMEOUT: Duration = Duration::from_secs(180);
+const INVITE_LIFETIME: Duration = Duration::from_secs(300);
+const RECONNECT_EVERY: Duration = Duration::from_secs(20);
+const MAX_HANDSHAKES: usize = 16;
+const MAX_FAILURES: usize = 10;
+const FAILURE_WINDOW: Duration = Duration::from_secs(60);
+const INVITE_PREFIX: &str = "creacore-pair:";
+
+pub const CHANGED_EVENT: &str = "net://changed";
+pub const PROMPT_EVENT: &str = "net://prompt";
+pub const PAIRING_EVENT: &str = "net://pairing";
+
+/// Sends an event to the app's windows (or a test).
+pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
+
+/// Messages between two connected devices.
+#[derive(Serialize, Deserialize, Debug)]
+#[serde(tag = "t", rename_all = "camelCase")]
+enum Wire {
+    Hello { name: String, platform: String, port: Option<u16>, addresses: Vec<String> },
+    Paired { accepted: bool },
+    /// What the sender lets the receiver do.
+    Access { read: bool, write: bool, shares: Vec<String> },
+    Req { id: u64, m: String, p: Value },
+    Res { id: u64, ok: bool, #[serde(default)] v: Value, #[serde(default)] e: String },
+    Ping,
+}
+
+/// The user's answer to a pairing or access request.
+#[derive(Deserialize, Clone, Copy, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Answer {
+    pub accept: bool,
+    pub allow_read: bool,
+    pub allow_write: bool,
+}
+
+#[derive(Serialize, Clone, Default, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteAccess {
+    pub read: bool,
+    pub write: bool,
+    pub shares: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+struct InviteCode {
+    v: u8,
+    id: String,
+    name: String,
+    /// The inviting device's public key (hex): the scanning device accepts no other.
+    k: String,
+    a: Vec<String>,
+    p: u16,
+    /// The one-time secret (hex).
+    s: String,
+}
+
+struct Invite {
+    secret: [u8; 32],
+    expires: Instant,
+    expires_at: u64,
+    failures: u32,
+}
+
+struct Conn {
+    peer_id: String,
+    /// The device that dialed: when two connections meet, the one dialed by the
+    /// device with the smaller id stays, on both sides.
+    dialer: String,
+    out: mpsc::Sender<Vec<u8>>,
+    pending: Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>,
+    remote: Mutex<RemoteAccess>,
+    tasks: Mutex<Vec<JoinHandle<()>>>,
+    closed: AtomicBool,
+}
+
+impl Conn {
+    fn close(&self) {
+        if self.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        for task in self.tasks.lock().unwrap().drain(..) {
+            task.abort();
+        }
+        for (_, waiter) in self.pending.lock().unwrap().drain() {
+            let _ = waiter.send(Err("the device disconnected".into()));
+        }
+    }
+}
+
+struct ListenerState {
+    port: u16,
+    task: JoinHandle<()>,
+}
+
+struct Inner {
+    dir: PathBuf,
+    identity: Identity,
+    config: Mutex<NetConfig>,
+    emit: Emit,
+    listener: Mutex<Option<ListenerState>>,
+    reconnect: Mutex<Option<JoinHandle<()>>>,
+    conns: Mutex<HashMap<String, Arc<Conn>>>,
+    invite: Mutex<Option<Invite>>,
+    prompts: Mutex<HashMap<u64, oneshot::Sender<Answer>>>,
+    /// Peers with an access request waiting, so one device cannot pile them up.
+    asking: Mutex<HashMap<String, Instant>>,
+    next_id: AtomicU64,
+    failures: Mutex<HashMap<IpAddr, Vec<Instant>>>,
+    handshakes: Arc<Semaphore>,
+}
+
+#[derive(Clone)]
+pub struct NetService {
+    inner: Arc<Inner>,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerStatus {
+    pub id: String,
+    pub name: String,
+    pub platform: String,
+    pub connected: bool,
+    pub allow_read: bool,
+    pub allow_write: bool,
+    /// What it lets this device do (while connected).
+    pub remote: RemoteAccess,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NetStatus {
+    pub enabled: bool,
+    pub listening: bool,
+    pub device_id: String,
+    pub device_name: String,
+    pub platform: String,
+    pub port: Option<u16>,
+    pub addresses: Vec<String>,
+    pub shares: Vec<super::config::Share>,
+    pub peers: Vec<PeerStatus>,
+    pub invite_expires_at: Option<u64>,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteInfo {
+    pub code: String,
+    pub expires_at: u64,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+fn random32() -> [u8; 32] {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).expect("system randomness");
+    bytes
+}
+
+fn default_name() -> String {
+    if cfg!(target_os = "android") {
+        return "Android device".into();
+    }
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .ok()
+        .or_else(|| std::fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_string()))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "CreaCore device".into())
+}
+
+/// This device's addresses others can dial: IPv4 on the local network, no loopback.
+pub fn local_addresses() -> Vec<String> {
+    let mut out: Vec<String> = if_addrs::get_if_addrs()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|i| !i.is_loopback())
+        .filter_map(|i| match i.ip() {
+            IpAddr::V4(v4) if !v4.is_link_local() => Some(v4.to_string()),
+            _ => None,
+        })
+        .collect();
+    out.sort();
+    out.dedup();
+    // Last, for another CreaCore on this same machine.
+    out.push("127.0.0.1".into());
+    out
+}
+
+fn encode(wire: &Wire) -> Vec<u8> {
+    serde_json::to_vec(wire).expect("serializable message")
+}
+
+fn decode(bytes: &[u8]) -> AppResult<Wire> {
+    serde_json::from_slice(bytes).map_err(|_| AppError::Command("malformed message from the other device".into()))
+}
+
+fn str_param<'a>(p: &'a Value, key: &str) -> AppResult<&'a str> {
+    p.get(key).and_then(Value::as_str).ok_or_else(|| AppError::InvalidArgument(format!("missing {key}")))
+}
+
+impl NetService {
+    /// Loads the identity and settings from `dir` (the app's private config folder).
+    pub fn new(dir: PathBuf, emit: Emit) -> AppResult<Self> {
+        let identity = Identity::load_or_create(&dir)?;
+        let mut config = NetConfig::load(&dir);
+        if config.device_name.trim().is_empty() {
+            config.device_name = default_name();
+        }
+        Ok(Self {
+            inner: Arc::new(Inner {
+                dir,
+                identity,
+                config: Mutex::new(config),
+                emit,
+                listener: Mutex::new(None),
+                reconnect: Mutex::new(None),
+                conns: Mutex::new(HashMap::new()),
+                invite: Mutex::new(None),
+                prompts: Mutex::new(HashMap::new()),
+                asking: Mutex::new(HashMap::new()),
+                next_id: AtomicU64::new(1),
+                failures: Mutex::new(HashMap::new()),
+                handshakes: Arc::new(Semaphore::new(MAX_HANDSHAKES)),
+            }),
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn peer_key(&self, id: &str) -> Option<[u8; 32]> {
+        self.inner.config.lock().unwrap().peer(id).and_then(|p| from_hex(&p.public_key))
+    }
+
+    pub fn device_id(&self) -> String {
+        self.inner.identity.id()
+    }
+
+    fn changed(&self) {
+        (self.inner.emit)(CHANGED_EVENT, Value::Null);
+    }
+
+    fn save(&self) -> AppResult<()> {
+        self.inner.config.lock().unwrap().save(&self.inner.dir)
+    }
+
+    pub fn status(&self) -> NetStatus {
+        let config = self.inner.config.lock().unwrap().clone();
+        let conns = self.inner.conns.lock().unwrap();
+        let listener = self.inner.listener.lock().unwrap();
+        let invite = self.inner.invite.lock().unwrap();
+        NetStatus {
+            enabled: config.enabled,
+            listening: listener.is_some(),
+            device_id: self.device_id(),
+            device_name: config.device_name.clone(),
+            platform: std::env::consts::OS.into(),
+            port: listener.as_ref().map(|l| l.port),
+            addresses: if config.enabled { local_addresses() } else { Vec::new() },
+            shares: config.shares.clone(),
+            peers: config
+                .peers
+                .iter()
+                .map(|p| {
+                    let conn = conns.get(&p.id);
+                    PeerStatus {
+                        id: p.id.clone(),
+                        name: p.name.clone(),
+                        platform: p.platform.clone(),
+                        connected: conn.is_some(),
+                        allow_read: p.allow_read,
+                        allow_write: p.allow_write,
+                        remote: conn.map(|c| c.remote.lock().unwrap().clone()).unwrap_or_default(),
+                    }
+                })
+                .collect(),
+            invite_expires_at: invite.as_ref().filter(|i| i.expires > Instant::now()).map(|i| i.expires_at),
+        }
+    }
+
+    // ---- switching on and off ---------------------------------------------------
+
+    /// Turns the network on (listening and reconnecting) or off (everything closed).
+    pub async fn set_enabled(&self, enabled: bool) -> AppResult<()> {
+        self.inner.config.lock().unwrap().enabled = enabled;
+        self.save()?;
+        if enabled {
+            self.start().await?;
+        } else {
+            self.stop();
+        }
+        self.changed();
+        Ok(())
+    }
+
+    /// Starts listening and reconnecting, when turned on (at app start too).
+    pub async fn start(&self) -> AppResult<()> {
+        if !self.inner.config.lock().unwrap().enabled || self.inner.listener.lock().unwrap().is_some() {
+            return Ok(());
+        }
+        let port = self.inner.config.lock().unwrap().port;
+        let this = self.clone();
+        let listener = tauri::async_runtime::spawn(async move {
+            match TcpListener::bind(("0.0.0.0", port)).await {
+                Ok(l) => Ok(l),
+                Err(_) => TcpListener::bind(("0.0.0.0", 0)).await,
+            }
+        })
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))??;
+        let bound = listener.local_addr()?.port();
+        if bound != port {
+            this.inner.config.lock().unwrap().port = bound;
+            this.save()?;
+        }
+        let accept = this.clone();
+        let task = tauri::async_runtime::spawn(async move { accept.accept_loop(listener).await });
+        *self.inner.listener.lock().unwrap() = Some(ListenerState { port: bound, task });
+        let again = self.clone();
+        let reconnect = tauri::async_runtime::spawn(async move {
+            loop {
+                again.reconnect_all().await;
+                tokio::time::sleep(RECONNECT_EVERY).await;
+            }
+        });
+        *self.inner.reconnect.lock().unwrap() = Some(reconnect);
+        Ok(())
+    }
+
+    /// Closes everything: listener, connections, invitation and open questions.
+    pub fn stop(&self) {
+        if let Some(l) = self.inner.listener.lock().unwrap().take() {
+            l.task.abort();
+        }
+        if let Some(r) = self.inner.reconnect.lock().unwrap().take() {
+            r.abort();
+        }
+        let conns: Vec<_> = self.inner.conns.lock().unwrap().drain().map(|(_, c)| c).collect();
+        for conn in conns {
+            conn.close();
+        }
+        *self.inner.invite.lock().unwrap() = None;
+        self.inner.prompts.lock().unwrap().clear();
+        self.changed();
+    }
+
+    // ---- settings -------------------------------------------------------------
+
+    pub fn set_device_name(&self, name: &str) -> AppResult<()> {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 64 {
+            return Err(AppError::InvalidArgument("enter a name of up to 64 characters".into()));
+        }
+        self.inner.config.lock().unwrap().device_name = name.into();
+        self.save()?;
+        self.changed();
+        Ok(())
+    }
+
+    pub fn add_share(&self, name: &str, path: &str) -> AppResult<()> {
+        let name = name.trim();
+        if name.is_empty() || name.len() > 64 || name.contains(['/', '\\', ':']) {
+            return Err(AppError::InvalidArgument("enter a name without / \\ or :".into()));
+        }
+        let real = std::fs::canonicalize(path).map_err(|_| AppError::InvalidArgument("that folder does not exist".into()))?;
+        if !real.is_dir() {
+            return Err(AppError::InvalidArgument("only folders can be shared".into()));
+        }
+        {
+            let mut config = self.inner.config.lock().unwrap();
+            if config.shares.iter().any(|s| s.name.eq_ignore_ascii_case(name)) {
+                return Err(AppError::InvalidArgument("a shared folder has that name already".into()));
+            }
+            config.shares.push(super::config::Share { name: name.into(), path: path.into() });
+        }
+        self.save()?;
+        self.broadcast_access();
+        self.changed();
+        Ok(())
+    }
+
+    pub fn remove_share(&self, name: &str) -> AppResult<()> {
+        self.inner.config.lock().unwrap().shares.retain(|s| s.name != name);
+        self.save()?;
+        self.broadcast_access();
+        self.changed();
+        Ok(())
+    }
+
+    /// Changes what a paired device may do here; takes effect on its next request.
+    pub fn set_peer_access(&self, id: &str, allow_read: bool, allow_write: bool) -> AppResult<()> {
+        {
+            let mut config = self.inner.config.lock().unwrap();
+            let peer = config.peer_mut(id).ok_or_else(|| AppError::InvalidArgument("unknown device".into()))?;
+            peer.allow_read = allow_read || allow_write;
+            peer.allow_write = allow_write;
+        }
+        self.save()?;
+        self.send_access(id);
+        self.changed();
+        Ok(())
+    }
+
+    pub fn forget_peer(&self, id: &str) -> AppResult<()> {
+        self.inner.config.lock().unwrap().peers.retain(|p| p.id != id);
+        self.save()?;
+        self.disconnect(id);
+        Ok(())
+    }
+
+    pub fn disconnect(&self, id: &str) {
+        if let Some(conn) = self.inner.conns.lock().unwrap().remove(id) {
+            conn.close();
+        }
+        self.changed();
+    }
+
+    /// The user's answer to a question from `PROMPT_EVENT`.
+    pub fn answer(&self, prompt: u64, answer: Answer) {
+        if let Some(waiter) = self.inner.prompts.lock().unwrap().remove(&prompt) {
+            let _ = waiter.send(answer);
+        }
+    }
+
+    async fn ask(&self, mut payload: Value) -> Option<Answer> {
+        let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        self.inner.prompts.lock().unwrap().insert(id, tx);
+        payload["id"] = json!(id);
+        (self.inner.emit)(PROMPT_EVENT, payload);
+        let answer = tokio::time::timeout(APPROVAL_TIMEOUT, rx).await.ok().and_then(Result::ok);
+        self.inner.prompts.lock().unwrap().remove(&id);
+        (self.inner.emit)(PROMPT_EVENT, json!({ "id": id, "done": true }));
+        answer
+    }
+
+    // ---- access messages ----------------------------------------------------------
+
+    fn access_for(&self, peer_id: &str) -> Wire {
+        let config = self.inner.config.lock().unwrap();
+        match config.peer(peer_id) {
+            Some(p) if p.allow_read || p.allow_write => Wire::Access {
+                read: true,
+                write: p.allow_write,
+                shares: config.shares.iter().map(|s| s.name.clone()).collect(),
+            },
+            _ => Wire::Access { read: false, write: false, shares: Vec::new() },
+        }
+    }
+
+    fn send_access(&self, peer_id: &str) {
+        let conn = self.inner.conns.lock().unwrap().get(peer_id).cloned();
+        if let Some(conn) = conn {
+            let _ = conn.out.try_send(encode(&self.access_for(peer_id)));
+        }
+    }
+
+    fn broadcast_access(&self) {
+        let ids: Vec<String> = self.inner.conns.lock().unwrap().keys().cloned().collect();
+        for id in ids {
+            self.send_access(&id);
+        }
+    }
+
+    // ---- failures and limits ----------------------------------------------------------
+
+    fn blocked(&self, ip: IpAddr) -> bool {
+        let mut failures = self.inner.failures.lock().unwrap();
+        let list = failures.entry(ip).or_default();
+        list.retain(|t| t.elapsed() < FAILURE_WINDOW);
+        list.len() >= MAX_FAILURES
+    }
+
+    fn failed(&self, ip: IpAddr) {
+        self.inner.failures.lock().unwrap().entry(ip).or_default().push(Instant::now());
+    }
+
+    // ---- listening ----------------------------------------------------------------
+
+    async fn accept_loop(self, listener: TcpListener) {
+        loop {
+            let Ok((stream, address)) = listener.accept().await else { continue };
+            if self.blocked(address.ip()) {
+                continue;
+            }
+            let Ok(permit) = self.inner.handshakes.clone().try_acquire_owned() else { continue };
+            let this = self.clone();
+            tauri::async_runtime::spawn(async move {
+                let result = this.accept(stream, address, permit).await;
+                if result.is_err() {
+                    this.failed(address.ip());
+                }
+            });
+        }
+    }
+
+    async fn accept(&self, mut stream: TcpStream, address: SocketAddr, permit: tokio::sync::OwnedSemaphorePermit) -> AppResult<()> {
+        let _ = stream.set_nodelay(true);
+        let private = self.inner.identity.private;
+        let established = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
+            let mode = channel::read_mode(&mut stream).await?;
+            let psk = if mode == Mode::Pair {
+                let invite = self.inner.invite.lock().unwrap();
+                match invite.as_ref().filter(|i| i.expires > Instant::now()) {
+                    Some(i) => Some(i.secret),
+                    None => return Err(AppError::Command("no pairing invitation is open".into())),
+                }
+            } else {
+                None
+            };
+            let result = channel::respond(&mut stream, mode, &private, psk.as_ref()).await;
+            if mode == Mode::Pair {
+                let mut invite = self.inner.invite.lock().unwrap();
+                match &result {
+                    // Used once: nobody else can pair with the same invitation.
+                    Ok(_) => *invite = None,
+                    Err(_) => {
+                        if let Some(i) = invite.as_mut() {
+                            i.failures += 1;
+                            if i.failures >= 5 {
+                                *invite = None;
+                            }
+                        }
+                    }
+                }
+            }
+            result.map(|e| (mode, e))
+        })
+        .await
+        .map_err(|_| AppError::Command("handshake timed out".into()))??;
+        drop(permit);
+        let (mode, established) = established;
+        let peer_key = to_hex(&established.remote_static);
+        match mode {
+            Mode::Connect => {
+                let known = self.inner.config.lock().unwrap().peers.iter().any(|p| p.public_key == peer_key);
+                if !known {
+                    return Err(AppError::Command("unknown device".into()));
+                }
+                self.run(stream, established, Some(address), false, None).await
+            }
+            Mode::Pair => self.accept_pairing(stream, established, address).await,
+        }
+    }
+
+    async fn accept_pairing(&self, stream: TcpStream, established: channel::Established, address: SocketAddr) -> AppResult<()> {
+        let (mut read, mut write) = stream.into_split();
+        let transport: Transport = Arc::new(Mutex::new(established.transport));
+        let hello = self.hello();
+        channel::send(&mut write, &transport, &encode(&hello)).await?;
+        let Wire::Hello { name, platform, port, .. } = tokio::time::timeout(HANDSHAKE_TIMEOUT, async { decode(&channel::recv(&mut read, &transport).await?) })
+            .await
+            .map_err(|_| AppError::Command("pairing timed out".into()))??
+        else {
+            return Err(AppError::Command("unexpected message".into()));
+        };
+        let peer_id = device_id(&established.remote_static);
+        let code = channel::verification_code(&established.hash);
+        let name = clean_name(&name);
+        let answer = self
+            .ask(json!({
+                "kind": "pair",
+                "peerId": peer_id,
+                "peerName": name,
+                "platform": platform,
+                "code": code,
+            }))
+            .await;
+        let accepted = answer.is_some_and(|a| a.accept);
+        channel::send(&mut write, &transport, &encode(&Wire::Paired { accepted })).await?;
+        if !accepted {
+            return Ok(());
+        }
+        let answer = answer.unwrap();
+        let addresses = port.map(|p| vec![SocketAddr::new(address.ip(), p).to_string()]).unwrap_or_default();
+        self.remember(Peer {
+            id: peer_id.clone(),
+            name,
+            public_key: to_hex(&established.remote_static),
+            platform,
+            addresses,
+            allow_read: answer.allow_read || answer.allow_write,
+            allow_write: answer.allow_write,
+            paired_at: now_ms(),
+        })?;
+        self.start_session(read, write, transport, peer_id, Some(address), false).await;
+        Ok(())
+    }
+
+    pub(crate) fn remember(&self, peer: Peer) -> AppResult<()> {
+        {
+            let mut config = self.inner.config.lock().unwrap();
+            config.peers.retain(|p| p.id != peer.id);
+            config.peers.push(peer);
+        }
+        self.save()?;
+        self.changed();
+        Ok(())
+    }
+
+    fn hello(&self) -> Wire {
+        let config = self.inner.config.lock().unwrap();
+        Wire::Hello {
+            name: config.device_name.clone(),
+            platform: std::env::consts::OS.into(),
+            port: self.inner.listener.lock().unwrap().as_ref().map(|l| l.port),
+            addresses: local_addresses(),
+        }
+    }
+
+    // ---- inviting and pairing -------------------------------------------------------
+
+    /// Opens a pairing invitation for 5 minutes (replacing an open one).
+    pub fn create_invite(&self) -> AppResult<InviteInfo> {
+        let port = self
+            .inner
+            .listener
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|l| l.port)
+            .ok_or_else(|| AppError::Command("turn on sync first".into()))?;
+        let secret = random32();
+        let expires_at = now_ms() + INVITE_LIFETIME.as_millis() as u64;
+        *self.inner.invite.lock().unwrap() = Some(Invite { secret, expires: Instant::now() + INVITE_LIFETIME, expires_at, failures: 0 });
+        let code = InviteCode {
+            v: 1,
+            id: self.device_id(),
+            name: self.inner.config.lock().unwrap().device_name.clone(),
+            k: to_hex(&self.inner.identity.public),
+            a: local_addresses(),
+            p: port,
+            s: to_hex(&secret),
+        };
+        let json = serde_json::to_vec(&code).expect("serializable invitation");
+        self.changed();
+        Ok(InviteInfo { code: format!("{INVITE_PREFIX}{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json)), expires_at })
+    }
+
+    pub fn cancel_invite(&self) {
+        *self.inner.invite.lock().unwrap() = None;
+        self.changed();
+    }
+
+    /// The device an invitation code comes from, to show before pairing.
+    pub fn inspect_invite(code: &str) -> AppResult<(String, String)> {
+        let code = parse_invite(code)?;
+        Ok((code.id, clean_name(&code.name)))
+    }
+
+    /// Pairs with the device that made `code`. Waits for its user's approval.
+    /// `allow_read`/`allow_write` are what that device may then do here.
+    pub async fn pair(&self, code: &str, allow_read: bool, allow_write: bool) -> AppResult<String> {
+        if !self.inner.config.lock().unwrap().enabled {
+            return Err(AppError::Command("turn on sync first".into()));
+        }
+        let code = parse_invite(code)?;
+        let this = self.clone();
+        tauri::async_runtime::spawn(async move { this.pair_inner(code, allow_read, allow_write).await })
+            .await
+            .map_err(|e| AppError::Internal(e.to_string()))?
+    }
+
+    async fn pair_inner(&self, code: InviteCode, allow_read: bool, allow_write: bool) -> AppResult<String> {
+        let expected: [u8; 32] = from_hex(&code.k).ok_or_else(|| AppError::InvalidArgument("the code is damaged".into()))?;
+        let secret: [u8; 32] = from_hex(&code.s).ok_or_else(|| AppError::InvalidArgument("the code is damaged".into()))?;
+        if code.id == self.device_id() {
+            return Err(AppError::InvalidArgument("that code is from this device".into()));
+        }
+        let addresses: Vec<SocketAddr> = code.a.iter().filter_map(|a| a.parse::<IpAddr>().ok()).map(|ip| SocketAddr::new(ip, code.p)).collect();
+        let (mut stream, address) = dial_any(&addresses).await?;
+        let private = self.inner.identity.private;
+        let established = tokio::time::timeout(HANDSHAKE_TIMEOUT, channel::initiate(&mut stream, Mode::Pair, &private, Some(&secret)))
+            .await
+            .map_err(|_| AppError::Command("the other device did not answer".into()))?
+            .map_err(|_| AppError::Command("the invitation is no longer valid (it expired, was used, or was replaced)".into()))?;
+        // Only the device that made the invitation: someone in between cannot pose as it.
+        if established.remote_static != expected {
+            return Err(AppError::Command("the device that answered is not the one that made the invitation".into()));
+        }
+        let (mut read, mut write) = stream.into_split();
+        let transport: Transport = Arc::new(Mutex::new(established.transport));
+        let hello = self.hello();
+        channel::send(&mut write, &transport, &encode(&hello)).await?;
+        // A wrong or used secret only shows here: the other device hangs up.
+        let invalid = || AppError::Command("the invitation is no longer valid (it expired, was used, or was replaced)".into());
+        let hello = tokio::time::timeout(HANDSHAKE_TIMEOUT, channel::recv(&mut read, &transport)).await.map_err(|_| invalid())?.map_err(|_| invalid())?;
+        let Wire::Hello { name, platform, port, .. } = decode(&hello)? else {
+            return Err(AppError::Command("unexpected message".into()));
+        };
+        let peer_id = device_id(&established.remote_static);
+        (self.inner.emit)(PAIRING_EVENT, json!({ "peerName": clean_name(&name), "code": channel::verification_code(&established.hash) }));
+        let reply = tokio::time::timeout(APPROVAL_TIMEOUT, async { decode(&channel::recv(&mut read, &transport).await?) })
+            .await
+            .map_err(|_| AppError::Command("the other device did not approve in time".into()))??;
+        (self.inner.emit)(PAIRING_EVENT, json!({ "done": true }));
+        if !matches!(reply, Wire::Paired { accepted: true }) {
+            return Err(AppError::Command("the other device declined".into()));
+        }
+        let mut known: Vec<String> = vec![address.to_string()];
+        if let Some(p) = port {
+            known.extend(code.a.iter().map(|a| format!("{a}:{p}")));
+        }
+        known.dedup();
+        self.remember(Peer {
+            id: peer_id.clone(),
+            name: clean_name(&name),
+            public_key: to_hex(&established.remote_static),
+            platform,
+            addresses: known,
+            allow_read: allow_read || allow_write,
+            allow_write,
+            paired_at: now_ms(),
+        })?;
+        self.start_session(read, write, transport, peer_id.clone(), Some(address), true).await;
+        Ok(peer_id)
+    }
+
+    // ---- dialing paired devices ---------------------------------------------------------
+
+    async fn reconnect_all(&self) {
+        let peers: Vec<Peer> = {
+            let config = self.inner.config.lock().unwrap();
+            let conns = self.inner.conns.lock().unwrap();
+            config.peers.iter().filter(|p| !conns.contains_key(&p.id) && !p.addresses.is_empty()).cloned().collect()
+        };
+        for peer in peers {
+            let this = self.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = this.dial(peer).await;
+            });
+        }
+    }
+
+    /// Connects to a paired device now.
+    pub async fn connect(&self, id: &str) -> AppResult<()> {
+        let peer = self.inner.config.lock().unwrap().peer(id).cloned().ok_or_else(|| AppError::InvalidArgument("unknown device".into()))?;
+        let this = self.clone();
+        tauri::async_runtime::spawn(async move { this.dial(peer).await }).await.map_err(|e| AppError::Internal(e.to_string()))?
+    }
+
+    async fn dial(&self, peer: Peer) -> AppResult<()> {
+        let expected: [u8; 32] = from_hex(&peer.public_key).ok_or_else(|| AppError::Internal("bad stored key".into()))?;
+        let addresses: Vec<SocketAddr> = peer.addresses.iter().filter_map(|a| a.parse().ok()).collect();
+        let (mut stream, address) = dial_any(&addresses).await?;
+        let private = self.inner.identity.private;
+        let established = tokio::time::timeout(HANDSHAKE_TIMEOUT, channel::initiate(&mut stream, Mode::Connect, &private, None))
+            .await
+            .map_err(|_| AppError::Command("the device did not answer".into()))??;
+        if established.remote_static != expected {
+            return Err(AppError::Command("a different device answered at that address".into()));
+        }
+        self.run(stream, established, Some(address), true, Some(peer.id)).await
+    }
+
+    // ---- a connected session --------------------------------------------------------------
+
+    /// After a `Connect` handshake: hello both ways, then the session.
+    async fn run(&self, stream: TcpStream, established: channel::Established, address: Option<SocketAddr>, dialed: bool, expected: Option<String>) -> AppResult<()> {
+        let (mut read, mut write) = stream.into_split();
+        let transport: Transport = Arc::new(Mutex::new(established.transport));
+        channel::send(&mut write, &transport, &encode(&self.hello())).await?;
+        let Wire::Hello { name, port, platform, .. } = tokio::time::timeout(HANDSHAKE_TIMEOUT, async { decode(&channel::recv(&mut read, &transport).await?) })
+            .await
+            .map_err(|_| AppError::Command("the device did not say hello".into()))??
+        else {
+            return Err(AppError::Command("unexpected message".into()));
+        };
+        let peer_id = device_id(&established.remote_static);
+        if expected.is_some_and(|e| e != peer_id) {
+            return Err(AppError::Command("unexpected device".into()));
+        }
+        // Keep the device's name and where it listens up to date.
+        {
+            let mut config = self.inner.config.lock().unwrap();
+            if let Some(peer) = config.peer_mut(&peer_id) {
+                peer.name = clean_name(&name);
+                peer.platform = platform;
+                if let (Some(addr), Some(p)) = (address, port) {
+                    let at = SocketAddr::new(addr.ip(), p).to_string();
+                    peer.addresses.retain(|a| a != &at);
+                    peer.addresses.insert(0, at);
+                    peer.addresses.truncate(6);
+                }
+            }
+        }
+        let _ = self.save();
+        self.start_session(read, write, transport, peer_id, address, dialed).await;
+        Ok(())
+    }
+
+    async fn start_session(
+        &self,
+        mut read: tokio::net::tcp::OwnedReadHalf,
+        mut write: tokio::net::tcp::OwnedWriteHalf,
+        transport: Transport,
+        peer_id: String,
+        address: Option<SocketAddr>,
+        dialed: bool,
+    ) {
+        let (out, mut outgoing) = mpsc::channel::<Vec<u8>>(64);
+        let me = self.device_id();
+        let conn = Arc::new(Conn {
+            peer_id: peer_id.clone(),
+            dialer: if dialed { me.clone() } else { peer_id.clone() },
+            out,
+            pending: Mutex::new(HashMap::new()),
+            remote: Mutex::new(RemoteAccess::default()),
+            tasks: Mutex::new(Vec::new()),
+            closed: AtomicBool::new(false),
+        });
+        let _ = address;
+        // Two connections to the same device: both sides keep the one dialed by the smaller id.
+        {
+            let mut conns = self.inner.conns.lock().unwrap();
+            let preferred = std::cmp::min(me.clone(), peer_id.clone());
+            if let Some(existing) = conns.get(&peer_id) {
+                if existing.dialer == preferred || conn.dialer != preferred {
+                    drop(conns);
+                    conn.close();
+                    return;
+                }
+                existing.close();
+            }
+            conns.insert(peer_id.clone(), conn.clone());
+        }
+        let writer_transport = transport.clone();
+        let writer = tauri::async_runtime::spawn(async move {
+            while let Some(message) = outgoing.recv().await {
+                if channel::send(&mut write, &writer_transport, &message).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let pinger_out = conn.out.clone();
+        let pinger = tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(PING_EVERY).await;
+                if pinger_out.send(encode(&Wire::Ping)).await.is_err() {
+                    break;
+                }
+            }
+        });
+        let this = self.clone();
+        let reader_conn = conn.clone();
+        let reader = tauri::async_runtime::spawn(async move {
+            loop {
+                let message = match tokio::time::timeout(IDLE_TIMEOUT, channel::recv(&mut read, &transport)).await {
+                    Ok(Ok(m)) => m,
+                    _ => break,
+                };
+                let Ok(wire) = decode(&message) else { break };
+                match wire {
+                    Wire::Req { id, m, p } => {
+                        let this = this.clone();
+                        let conn = reader_conn.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let result = this.handle_request(&conn.peer_id, &m, p).await;
+                            let reply = match result {
+                                Ok(v) => Wire::Res { id, ok: true, v, e: String::new() },
+                                Err(e) => Wire::Res { id, ok: false, v: Value::Null, e: e.to_string() },
+                            };
+                            let _ = conn.out.send(encode(&reply)).await;
+                        });
+                    }
+                    Wire::Res { id, ok, v, e } => {
+                        if let Some(waiter) = reader_conn.pending.lock().unwrap().remove(&id) {
+                            let _ = waiter.send(if ok { Ok(v) } else { Err(e) });
+                        }
+                    }
+                    Wire::Access { read, write, shares } => {
+                        *reader_conn.remote.lock().unwrap() = RemoteAccess { read, write, shares };
+                        this.changed();
+                    }
+                    Wire::Ping => {}
+                    Wire::Hello { .. } | Wire::Paired { .. } => break,
+                }
+            }
+            this.ended(&reader_conn);
+        });
+        conn.tasks.lock().unwrap().extend([writer, pinger, reader]);
+        if conn.closed.load(Ordering::SeqCst) {
+            conn.close();
+        }
+        let _ = conn.out.send(encode(&self.access_for(&peer_id))).await;
+        self.changed();
+    }
+
+    fn ended(&self, conn: &Arc<Conn>) {
+        {
+            let mut conns = self.inner.conns.lock().unwrap();
+            if conns.get(&conn.peer_id).is_some_and(|c| Arc::ptr_eq(c, conn)) {
+                conns.remove(&conn.peer_id);
+            }
+        }
+        conn.close();
+        self.changed();
+    }
+
+    // ---- requests -----------------------------------------------------------------------
+
+    /// Calls `method` on a connected device. Only file and access methods exist.
+    pub async fn call(&self, peer_id: &str, method: &str, params: Value) -> AppResult<Value> {
+        let conn = self
+            .inner
+            .conns
+            .lock()
+            .unwrap()
+            .get(peer_id)
+            .cloned()
+            .ok_or_else(|| AppError::Command("the device is not connected".into()))?;
+        let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        conn.pending.lock().unwrap().insert(id, tx);
+        let message = encode(&Wire::Req { id, m: method.into(), p: params });
+        if message.len() > channel::MAX_MESSAGE {
+            conn.pending.lock().unwrap().remove(&id);
+            return Err(AppError::InvalidArgument("request too large".into()));
+        }
+        conn.out.send(message).await.map_err(|_| AppError::Command("the device disconnected".into()))?;
+        let timeout = if method == "access.request" { APPROVAL_TIMEOUT } else { CALL_TIMEOUT };
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(Ok(v))) => Ok(v),
+            Ok(Ok(Err(e))) => Err(AppError::Command(e)),
+            Ok(Err(_)) => Err(AppError::Command("the device disconnected".into())),
+            Err(_) => {
+                conn.pending.lock().unwrap().remove(&id);
+                Err(AppError::Command("the device did not answer in time".into()))
+            }
+        }
+    }
+
+    /// A request from a paired device: checked against the access it has now.
+    async fn handle_request(&self, peer_id: &str, method: &str, p: Value) -> AppResult<Value> {
+        let (peer, shares) = {
+            let config = self.inner.config.lock().unwrap();
+            let peer = config.peer(peer_id).cloned().ok_or_else(|| AppError::Command("this device is no longer paired".into()))?;
+            (peer, config.shares.clone())
+        };
+        let can_read = peer.allow_read || peer.allow_write;
+        let need = |ok: bool, what: &str| if ok { Ok(()) } else { Err(AppError::Command(format!("{} has no {what} access here", self_name(&peer)))) };
+        let blocking = |f: Box<dyn FnOnce() -> AppResult<Value> + Send>| async move {
+            tauri::async_runtime::spawn_blocking(f).await.map_err(|e| AppError::Internal(e.to_string()))?
+        };
+        match method {
+            "fs.shares" => {
+                need(can_read, "read")?;
+                Ok(json!(shares.iter().map(|s| s.name.clone()).collect::<Vec<_>>()))
+            }
+            "fs.list" => {
+                need(can_read, "read")?;
+                let (share, path) = (str_param(&p, "share")?.to_string(), str_param(&p, "path")?.to_string());
+                let hidden = p.get("showHidden").and_then(Value::as_bool).unwrap_or(false);
+                blocking(Box::new(move || Ok(json!(fs_api::list(&shares, &share, &path, hidden)?)))).await
+            }
+            "fs.stat" => {
+                need(can_read, "read")?;
+                let (share, path) = (str_param(&p, "share")?.to_string(), str_param(&p, "path")?.to_string());
+                blocking(Box::new(move || Ok(json!(fs_api::stat(&shares, &share, &path)?)))).await
+            }
+            "fs.read" => {
+                need(can_read, "read")?;
+                let (share, path) = (str_param(&p, "share")?.to_string(), str_param(&p, "path")?.to_string());
+                let offset = p.get("offset").and_then(Value::as_u64).unwrap_or(0);
+                let length = p.get("length").and_then(Value::as_u64).unwrap_or(fs_api::MAX_READ);
+                blocking(Box::new(move || {
+                    let bytes = fs_api::read(&shares, &share, &path, offset, length)?;
+                    Ok(json!({ "data": base64::engine::general_purpose::STANDARD.encode(bytes) }))
+                }))
+                .await
+            }
+            "fs.write" => {
+                need(peer.allow_write, "write")?;
+                let (share, path) = (str_param(&p, "share")?.to_string(), str_param(&p, "path")?.to_string());
+                let data = base64::engine::general_purpose::STANDARD
+                    .decode(str_param(&p, "data")?)
+                    .map_err(|_| AppError::InvalidArgument("bad data".into()))?;
+                let first = p.get("first").and_then(Value::as_bool).unwrap_or(true);
+                let last = p.get("last").and_then(Value::as_bool).unwrap_or(true);
+                blocking(Box::new(move || {
+                    fs_api::write(&shares, &share, &path, &data, first, last)?;
+                    Ok(Value::Null)
+                }))
+                .await
+            }
+            "fs.mkdir" => {
+                need(peer.allow_write, "write")?;
+                let (share, path) = (str_param(&p, "share")?.to_string(), str_param(&p, "path")?.to_string());
+                blocking(Box::new(move || fs_api::mkdir(&shares, &share, &path).map(|_| Value::Null))).await
+            }
+            "fs.rename" => {
+                need(peer.allow_write, "write")?;
+                let (share, from, to) = (str_param(&p, "share")?.to_string(), str_param(&p, "from")?.to_string(), str_param(&p, "to")?.to_string());
+                blocking(Box::new(move || fs_api::rename(&shares, &share, &from, &to).map(|_| Value::Null))).await
+            }
+            "fs.delete" => {
+                need(peer.allow_write, "write")?;
+                let share = str_param(&p, "share")?.to_string();
+                let paths: Vec<String> = p
+                    .get("paths")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default();
+                blocking(Box::new(move || fs_api::delete(&shares, &share, &paths).map(|_| Value::Null))).await
+            }
+            "access.request" => self.access_request(&peer, p.get("write").and_then(Value::as_bool).unwrap_or(false)).await,
+            _ => Err(AppError::Command(format!("unknown request: {method}"))),
+        }
+    }
+
+    /// A paired device asks for (more) access: the user decides here.
+    async fn access_request(&self, peer: &Peer, write: bool) -> AppResult<Value> {
+        if (write && peer.allow_write) || (!write && peer.allow_read) {
+            return Ok(json!({ "granted": true }));
+        }
+        {
+            let mut asking = self.inner.asking.lock().unwrap();
+            // One question at a time, and not again within a minute of the last.
+            if asking.get(&peer.id).is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+                return Err(AppError::Command("wait a minute before asking again".into()));
+            }
+            asking.insert(peer.id.clone(), Instant::now());
+        }
+        let answer = self
+            .ask(json!({ "kind": "access", "peerId": peer.id, "peerName": peer.name, "platform": peer.platform, "write": write }))
+            .await;
+        let granted = answer.is_some_and(|a| a.accept);
+        if granted {
+            self.set_peer_access(&peer.id, true, write || peer.allow_write)?;
+        }
+        Ok(json!({ "granted": granted }))
+    }
+}
+
+fn self_name(peer: &Peer) -> String {
+    format!("\"{}\"", peer.name)
+}
+
+/// Names come from the other device: plain text of reasonable length only.
+fn clean_name(name: &str) -> String {
+    let cleaned: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
+    if cleaned.trim().is_empty() { "Unnamed device".into() } else { cleaned.trim().to_string() }
+}
+
+fn parse_invite(code: &str) -> AppResult<InviteCode> {
+    let damaged = || AppError::InvalidArgument("that is not a CreaCore pairing code".into());
+    let body = code.trim().strip_prefix(INVITE_PREFIX).ok_or_else(damaged)?;
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(body.trim()).map_err(|_| damaged())?;
+    let code: InviteCode = serde_json::from_slice(&bytes).map_err(|_| damaged())?;
+    if code.v != 1 || code.a.is_empty() || code.a.len() > 16 {
+        return Err(damaged());
+    }
+    Ok(code)
+}
+
+async fn dial_any(addresses: &[SocketAddr]) -> AppResult<(TcpStream, SocketAddr)> {
+    for address in addresses.iter().take(16) {
+        if let Ok(Ok(stream)) = tokio::time::timeout(DIAL_TIMEOUT, TcpStream::connect(address)).await {
+            let _ = stream.set_nodelay(true);
+            return Ok((stream, *address));
+        }
+    }
+    Err(AppError::Command("cannot reach the device (are both on the same network, with sync turned on?)".into()))
+}

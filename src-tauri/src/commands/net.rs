@@ -1,0 +1,141 @@
+//! Commands for the Sync module's own UI (docs/decisions/0043). Only this
+//! app's windows reach these; other devices reach `net::service` requests.
+
+use serde::Serialize;
+use serde_json::Value;
+use tauri::{AppHandle, State};
+
+use crate::error::{AppError, AppResult};
+use crate::net::service::{Answer, InviteInfo, NetStatus};
+use crate::net::NetService;
+
+#[tauri::command]
+pub fn net_status(net: State<'_, NetService>) -> NetStatus {
+    net.status()
+}
+
+#[tauri::command]
+pub async fn net_set_enabled(net: State<'_, NetService>, enabled: bool) -> AppResult<()> {
+    net.set_enabled(enabled).await
+}
+
+#[tauri::command]
+pub fn net_set_device_name(net: State<'_, NetService>, name: String) -> AppResult<()> {
+    net.set_device_name(&name)
+}
+
+#[tauri::command]
+pub fn net_add_share(net: State<'_, NetService>, name: String, path: String) -> AppResult<()> {
+    net.add_share(&name, &path)
+}
+
+#[tauri::command]
+pub fn net_remove_share(net: State<'_, NetService>, name: String) -> AppResult<()> {
+    net.remove_share(&name)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteWithQr {
+    #[serde(flatten)]
+    invite: InviteInfo,
+    /// The code as a QR code (SVG markup made here, from the code only).
+    qr_svg: String,
+}
+
+#[tauri::command]
+pub fn net_create_invite(net: State<'_, NetService>) -> AppResult<InviteWithQr> {
+    let invite = net.create_invite()?;
+    let qr = qrcode::QrCode::with_error_correction_level(invite.code.as_bytes(), qrcode::EcLevel::M)
+        .map_err(|e| AppError::Internal(format!("cannot make the QR code: {e}")))?;
+    let qr_svg = qr
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(240, 240)
+        .quiet_zone(true)
+        .dark_color(qrcode::render::svg::Color("#000000"))
+        .light_color(qrcode::render::svg::Color("#ffffff"))
+        .build();
+    Ok(InviteWithQr { invite, qr_svg })
+}
+
+#[tauri::command]
+pub fn net_cancel_invite(net: State<'_, NetService>) {
+    net.cancel_invite();
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteSummary {
+    device_id: String,
+    device_name: String,
+}
+
+/// Who a pairing code is from, to show before pairing.
+#[tauri::command]
+pub fn net_inspect_invite(code: String) -> AppResult<InviteSummary> {
+    let (device_id, device_name) = NetService::inspect_invite(&code)?;
+    Ok(InviteSummary { device_id, device_name })
+}
+
+#[tauri::command]
+pub async fn net_pair(net: State<'_, NetService>, code: String, allow_read: bool, allow_write: bool) -> AppResult<String> {
+    net.pair(&code, allow_read, allow_write).await
+}
+
+#[tauri::command]
+pub fn net_answer(net: State<'_, NetService>, prompt: u64, answer: Answer) {
+    net.answer(prompt, answer);
+}
+
+#[tauri::command]
+pub fn net_set_peer_access(net: State<'_, NetService>, id: String, allow_read: bool, allow_write: bool) -> AppResult<()> {
+    net.set_peer_access(&id, allow_read, allow_write)
+}
+
+#[tauri::command]
+pub fn net_forget_peer(net: State<'_, NetService>, id: String) -> AppResult<()> {
+    net.forget_peer(&id)
+}
+
+#[tauri::command]
+pub async fn net_connect(net: State<'_, NetService>, id: String) -> AppResult<()> {
+    net.connect(&id).await
+}
+
+#[tauri::command]
+pub fn net_disconnect(net: State<'_, NetService>, id: String) {
+    net.disconnect(&id);
+}
+
+/// A file request (`fs.*`) or access request to a connected device.
+#[tauri::command]
+pub async fn net_remote(net: State<'_, NetService>, id: String, method: String, params: Value) -> AppResult<Value> {
+    if !(method.starts_with("fs.") || method == "access.request") {
+        return Err(AppError::InvalidArgument(format!("unknown request: {method}")));
+    }
+    net.call(&id, &method, params).await
+}
+
+/// Starts listening and reconnecting when sync was left on. The Sync module
+/// calls this when it loads, so a disabled module means no networking at all.
+#[tauri::command]
+pub async fn net_start(net: State<'_, NetService>) -> AppResult<()> {
+    net.start().await
+}
+
+/// Closes everything without changing whether sync is on (the module unloads).
+#[tauri::command]
+pub fn net_stop(net: State<'_, NetService>) {
+    net.stop();
+}
+
+/// The service, idle: nothing listens until `net_start` with sync turned on.
+pub fn setup(app: &AppHandle) -> AppResult<NetService> {
+    use tauri::{Emitter, Manager};
+    let dir = app.path().app_config_dir().map_err(|e| AppError::Internal(e.to_string()))?.join("net");
+    let handle = app.clone();
+    let service = NetService::new(dir, std::sync::Arc::new(move |event: &str, payload: Value| {
+        let _ = handle.emit(event, payload);
+    }))?;
+    Ok(service)
+}

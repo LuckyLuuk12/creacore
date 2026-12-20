@@ -90,11 +90,13 @@ export const workbenchMenuItems: MenuEntry[] = [
 /** Default toolbar. Users can reorder, move, hide and show every item; the default keeps only the essentials visible. */
 export const workbenchToolbarItems: ToolbarItem[] = [
 	// Phone layout: the way back from a full-screen side panel to the open editors.
-	{ id: 'workbench.editors', label: 'Editors', zone: ToolbarZones.start, order: 0, command: 'workbench.showEditors', when: 'compactLayout', toggled: 'editorsShown' },
+	{ id: 'workbench.editors', label: 'Editors', zone: ToolbarZones.start, order: 0, command: 'workbench.showEditors', when: 'compactLayout', toggled: 'editorsShown', simple: true },
 	{ id: 'workbench.commandPalette', label: 'Command Palette', zone: ToolbarZones.end, order: 10, command: 'workbench.showCommands', hiddenByDefault: true },
 	{ id: 'workbench.toggleBottomPanel', label: 'Toggle Bottom Panel', zone: ToolbarZones.end, order: 15, command: 'workbench.toggleBottomCollapse', hiddenByDefault: true },
 	// Toggles light and dark; a theme list once custom themes exist.
-	{ id: 'workbench.toggleTheme', label: 'Color Theme', zone: ToolbarZones.end, order: 20, component: ThemeButton },
+	{ id: 'workbench.toggleTheme', label: 'Color Theme', zone: ToolbarZones.end, order: 20, component: ThemeButton, simple: true },
+	// Phones: one tap between the simple file explorer and viewer, and every editor.
+	{ id: 'workbench.phoneEditing', label: 'Editing Tools', zone: ToolbarZones.end, order: 27, command: 'workbench.togglePhoneEditing', toggled: 'phoneEditing', simple: true },
 	{ id: 'workbench.plugins', label: 'Plugins', zone: ToolbarZones.end, order: 28, command: 'preferences.openPlugins', hiddenByDefault: true },
-	{ id: 'workbench.settings', label: 'Settings', zone: ToolbarZones.end, order: 30, command: 'preferences.openSettings' }
+	{ id: 'workbench.settings', label: 'Settings', zone: ToolbarZones.end, order: 30, command: 'preferences.openSettings', simple: true }
 ];

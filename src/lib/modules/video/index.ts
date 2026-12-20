@@ -94,6 +94,7 @@ export const videoModule: ModuleDefinition = {
 				files: {
 					extensions: [...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS, PROJECT_EXTENSION],
 					priority: 'default',
+					simpleMode: 'advanced',
 					open: async (path) => videoDocument(app, path),
 					// `.ts` and `.mts` are TypeScript unless the file is a transport stream.
 					shared: { extensions: SHARED_VIDEO_EXTENSIONS, matches: async (path) => isTransportStream(await readHead(path, 1024)) }
@@ -138,6 +139,7 @@ export const videoModule: ModuleDefinition = {
 				id: 'video.newEdit',
 				title: 'New Video Edit',
 				category: 'File',
+				when: '!simpleMode',
 				icon: Clapperboard,
 				owner: ctx.id,
 				handler: () => void app.editorArea.open(videoDocument(app, undefined))

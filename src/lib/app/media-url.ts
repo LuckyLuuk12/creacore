@@ -1,5 +1,6 @@
 import { readBytes } from '#lib/app/native-project.ts';
 import { isTauri } from '#lib/core/platform/platform.ts';
+import { isRemotePath } from './remote-fs';
 
 /**
  * URLs for local files the webview shows (videos, sounds, pictures in notes).
@@ -33,7 +34,8 @@ export function mediaUrl(path: string): Promise<string> {
 	let url = urls.get(path);
 	if (!url) {
 		url = (async () => {
-			if (isTauri()) {
+			// Files on another device arrive over sync, so they play from memory.
+			if (isTauri() && !isRemotePath(path)) {
 				const { invoke, convertFileSrc } = await import('@tauri-apps/api/core');
 				await invoke('media_allow', { paths: [path] });
 				return convertFileSrc(path, 'media');

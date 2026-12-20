@@ -5,6 +5,7 @@ import SunMoon from '@lucide/svelte/icons/sun-moon';
 import Settings from '@lucide/svelte/icons/settings';
 import Puzzle from '@lucide/svelte/icons/puzzle';
 import PanelBottom from '@lucide/svelte/icons/panel-bottom';
+import PencilRuler from '@lucide/svelte/icons/pencil-ruler';
 import type { CommandDescriptor } from '#lib/core/commands/command-registry.ts';
 import { ContextKeys } from '#lib/core/context/context-key-service.ts';
 import { SYSTEM_THEME } from '#lib/core/theme/theme-service.ts';
@@ -142,6 +143,23 @@ export function workbenchCommands(app: Application): CommandDescriptor[] {
 			category: 'View',
 			icon: Layers,
 			handler: () => app.workbench.showEditors()
+		},
+		{
+			id: 'workbench.togglePhoneEditing',
+			title: 'Toggle Editing Tools',
+			category: 'View',
+			icon: PencilRuler,
+			when: ContextKeys.isMobile,
+			handler: () => {
+				const on = !app.settings.get('workbench.phoneEditing');
+				app.settings.set('workbench.phoneEditing', on);
+				app.notifications.info(
+					on ? 'Editing tools are on' : 'Editing tools are off',
+					on
+						? 'Pictures, videos and models open in their editors, and every editing command is back.'
+						: 'Pictures and videos open in the viewer. Text, Markdown and HTML can still be edited.'
+				);
+			}
 		},
 		{
 			id: 'workbench.toggleStatusBar',

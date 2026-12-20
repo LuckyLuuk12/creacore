@@ -1,10 +1,13 @@
 import FolderOpen from '@lucide/svelte/icons/folder-open';
+import Eye from '@lucide/svelte/icons/eye';
 import HardDrive from '@lucide/svelte/icons/hard-drive';
 import type { Application } from '#lib/app/application.svelte.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import { compactLayout } from '#lib/core/platform/compact.svelte.ts';
+import { basename } from '#lib/core/paths/paths.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
 import { FolderBrowser, type FolderView } from './folder-browser.svelte';
+import { VIEWER_AUDIO, VIEWER_IMAGES, VIEWER_VIDEOS } from './media';
 import { loadPlaces } from './places';
 import { filesState } from './state.svelte';
 
@@ -18,6 +21,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 
 export const PLACES_PANEL = 'files.places';
 export const FOLDER_EDITOR = 'files.folder';
+export const MEDIA_VIEWER = 'files.viewer';
 
 /** The open folder window that `model` belongs to. */
 function documentOf(app: Application, model: FolderBrowser) {
@@ -87,6 +91,30 @@ export const filesModule: ModuleDefinition = {
 					default: true
 				}
 			])
+		);
+		// Pictures, videos and audio: an "Open With" choice, and the phone's default in simple mode.
+		const viewerDocument = (path: string) => ({ typeId: MEDIA_VIEWER, title: basename(path), resource: path });
+		subs.add(
+			app.editors.register({
+				typeId: MEDIA_VIEWER,
+				label: 'Viewer',
+				icon: Eye,
+				owner: id,
+				component: () => import('./MediaViewer.svelte'),
+				files: {
+					extensions: [...VIEWER_IMAGES, ...VIEWER_VIDEOS, ...VIEWER_AUDIO],
+					priority: 'option',
+					simpleMode: 'viewer',
+					open: async (path) => viewerDocument(path)
+				},
+				session: {
+					save: (document) => ({ path: document.resource }),
+					restore: (state) => {
+						const path = (state as { path?: unknown })?.path;
+						return typeof path === 'string' ? viewerDocument(path) : undefined;
+					}
+				}
+			})
 		);
 		subs.add(
 			app.panels.register({
@@ -188,6 +216,7 @@ export const filesModule: ModuleDefinition = {
 				icon: HardDrive,
 				command: 'files.show',
 				toggled: `panelShown.${PLACES_PANEL}`,
+				simple: true,
 				owner: id
 			})
 		);

@@ -27,6 +27,7 @@ pub mod video;
 pub mod video_analysis;
 pub mod open_dialog;
 pub mod places;
+pub mod net;
 pub mod accounts;
 pub mod discord;
 pub mod external_files;
@@ -156,6 +157,7 @@ pub fn run() {
             app.manage(video::Exports::default());
             app.manage(node::NodeHosts::default());
             app.manage(spotify::Spotify::default());
+            app.manage(commands::net::setup(app.handle())?);
 
             // The updater needs a signing public key and an endpoint in
             // `plugins.updater` (see docs/decisions/0008). Builds without
@@ -180,6 +182,23 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::app::app_info,
             commands::mobile_update::mobile_update_available,
+            commands::net::net_status,
+            commands::net::net_start,
+            commands::net::net_stop,
+            commands::net::net_set_enabled,
+            commands::net::net_set_device_name,
+            commands::net::net_add_share,
+            commands::net::net_remove_share,
+            commands::net::net_create_invite,
+            commands::net::net_cancel_invite,
+            commands::net::net_inspect_invite,
+            commands::net::net_pair,
+            commands::net::net_answer,
+            commands::net::net_set_peer_access,
+            commands::net::net_forget_peer,
+            commands::net::net_connect,
+            commands::net::net_disconnect,
+            commands::net::net_remote,
             commands::mobile_update::mobile_update_check,
             commands::mobile_update::mobile_update_download,
             commands::app::open_devtools,

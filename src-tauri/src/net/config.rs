@@ -1,0 +1,100 @@
+//! Sync settings kept by the native side (not the webview's settings), since
+//! they decide what other devices may do: whether the network is on, the
+//! shared folders, and each paired device with the access it has here.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::AppResult;
+
+/// The default port; another one is used when it is taken.
+pub const DEFAULT_PORT: u16 = 47821;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Share {
+    /// What other devices see; unique.
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct Peer {
+    pub id: String,
+    pub name: String,
+    /// Hex of its long-term public key: the only thing that identifies it.
+    pub public_key: String,
+    #[serde(default)]
+    pub platform: String,
+    /// Where it was last reachable (`ip:port`), to reconnect.
+    #[serde(default)]
+    pub addresses: Vec<String>,
+    /// It may list and read the shared folders of this device.
+    pub allow_read: bool,
+    /// It may change files in the shared folders of this device.
+    pub allow_write: bool,
+    pub paired_at: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct NetConfig {
+    /// Off by default: nothing listens and nothing connects until turned on.
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub device_name: String,
+    #[serde(default)]
+    pub shares: Vec<Share>,
+    #[serde(default)]
+    pub peers: Vec<Peer>,
+}
+
+fn default_port() -> u16 {
+    DEFAULT_PORT
+}
+
+impl NetConfig {
+    fn file(dir: &Path) -> PathBuf {
+        dir.join("sync.json")
+    }
+
+    pub fn load(dir: &Path) -> Self {
+        std::fs::read(Self::file(dir))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_else(Self::first_run)
+    }
+
+    /// Phones share their internal storage from the start (still with no
+    /// device allowed in); computers share nothing until a folder is added.
+    fn first_run() -> Self {
+        let shares = if cfg!(target_os = "android") {
+            vec![Share { name: "Internal storage".into(), path: "/storage/emulated/0".into() }]
+        } else {
+            Vec::new()
+        };
+        Self { enabled: false, port: DEFAULT_PORT, device_name: String::new(), shares, peers: Vec::new() }
+    }
+
+    pub fn save(&self, dir: &Path) -> AppResult<()> {
+        std::fs::create_dir_all(dir)?;
+        let file = Self::file(dir);
+        let temp = file.with_extension("json.tmp");
+        std::fs::write(&temp, serde_json::to_vec_pretty(self).map_err(|e| crate::error::AppError::Internal(e.to_string()))?)?;
+        std::fs::rename(temp, file)?;
+        Ok(())
+    }
+
+    pub fn peer(&self, id: &str) -> Option<&Peer> {
+        self.peers.iter().find(|p| p.id == id)
+    }
+
+    pub fn peer_mut(&mut self, id: &str) -> Option<&mut Peer> {
+        self.peers.iter_mut().find(|p| p.id == id)
+    }
+}

@@ -31,6 +31,8 @@ export interface ToolbarItem {
 	toggled?: string;
 	/** Not shown until the user turns it on in the toolbar's context menu. */
 	hiddenByDefault?: boolean;
+	/** Kept in the phone's simple mode (`simpleMode`), which shows only these. */
+	simple?: boolean;
 	owner?: string;
 }
 

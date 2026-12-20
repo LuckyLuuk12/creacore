@@ -1,4 +1,5 @@
 import type { Application } from './application.svelte';
+import { ContextKeys } from '#lib/core/context/context-key-service.ts';
 import { basename, extname, samePath } from '#lib/core/paths/paths.ts';
 import type { EditorTypeDescriptor } from '#lib/workspace/registry/editor-registry.ts';
 
@@ -42,6 +43,7 @@ export function editorsFor(app: Application, path: string): EditorChoice[] {
 	const ext = extname(path);
 	const associated = associatedEditor(app.settings.get('workbench.editorAssociations') ?? {}, path);
 	const rank = { default: 1, option: 2, fallback: 3 };
+	const simple = app.context.get(ContextKeys.simpleMode) === true;
 	const sharedOnly = (c: EditorChoice) => (c.editor.files!.extensions.includes(ext) || c.editor.files!.extensions.includes('*') ? 0 : 10);
 	return app.editors
 		.all()
@@ -49,7 +51,9 @@ export function editorsFor(app: Application, path: string): EditorChoice[] {
 		.map((editor) => {
 			const files = editor.files!;
 			const specific = files.extensions.includes(ext);
-			const priority = files.priority ?? 'default';
+			let priority = files.priority ?? 'default';
+			if (simple && files.simpleMode === 'advanced') priority = 'option';
+			if (simple && files.simpleMode === 'viewer') priority = 'default';
 			return { editor, associated: editor.typeId === associated, priority: priority === 'default' && !specific ? 'option' : priority };
 		})
 		// An editor that only shares the extension comes last: its turn is when it recognises the content (see `recognised`).

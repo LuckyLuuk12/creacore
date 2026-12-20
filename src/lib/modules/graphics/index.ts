@@ -206,7 +206,7 @@ export const graphicsModule: ModuleDefinition = {
 				icon: ImageIcon,
 				owner: ctx.id,
 				component: () => import('./image/ImageEditor.svelte'),
-				files: { extensions: IMAGE_EXTENSIONS, priority: 'default', open: async (path) => imageDocument(app, path) },
+				files: { extensions: IMAGE_EXTENSIONS, priority: 'default', simpleMode: 'advanced', open: async (path) => imageDocument(app, path) },
 				session: {
 					save: (document) => ({ path: document.resource }),
 					restore: (state) => {
@@ -258,6 +258,7 @@ export const graphicsModule: ModuleDefinition = {
 				id: 'graphics.newImage',
 				title: 'New Image',
 				category: 'File',
+				when: '!simpleMode',
 				icon: ImagePlus,
 				owner: ctx.id,
 				handler: () => newImage(app)

@@ -14,11 +14,21 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'window.titleBar': 'custom' | 'native';
 		'workbench.iconTheme': 'material' | 'minimal' | 'none';
 		'workbench.keybindings': UserKeybinding[];
+		'workbench.phoneEditing': boolean;
 	}
 }
 
 /** Settings of the workbench. Some option lists are dynamic and read from the app. */
 export const workbenchSettings = (app: Application): AnySettingDefinition[] => [
+	{
+		key: 'workbench.phoneEditing',
+		title: 'Editing Tools on This Phone',
+		description:
+			'Phones start as a file explorer and viewer: pictures and videos open in a viewer, and the image, video and model editors are hidden. Text, Markdown and HTML can still be edited. Turn this on to use every editor here. Has no effect on computers.',
+		category: 'Appearance',
+		type: 'boolean',
+		default: false
+	},
 	{
 		key: 'workbench.colorTheme',
 		title: 'Color Theme',

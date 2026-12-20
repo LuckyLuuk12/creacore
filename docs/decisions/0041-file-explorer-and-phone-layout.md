@@ -50,3 +50,18 @@ them there is future work.
 `core/platform/back.ts` keeps one list of "go back" handlers, by priority: an open dialog or menu closes first, then a full-screen panel returns to the editors, then the visible folder window goes back a folder (its history, then its parent). Android's `MainActivity` sends the system back button and gesture there, and leaves the app only when no handler takes it; on desktop the mouse's back button does the same. Android storage roots (`/storage/emulated/0`, SD cards) count as top folders, so back from them leaves the app instead of reaching folders the app cannot read.
 
 On touch, a tap opens an entry; a long press enters selection mode, where taps add or remove entries until the selection is empty (or back is pressed). Without "All files access" Android lists shared folders as empty rather than failing, so the folder window shows an "Allow access" banner until it is granted.
+
+## Simple mode on phones
+
+Phones start as a file explorer and viewer (`simpleMode` context key, from
+the `workbench.phoneEditing` setting, off by default; never on computers):
+- Pictures, videos and audio open in the media viewer (`files.viewer`:
+  pinch, double tap or wheel to zoom, swipe or arrow keys for the next file
+  of the folder). Editors marked `simpleMode: 'advanced'` (image, video,
+  Blockbench) are then only offered by "Open With".
+- The toolbar shows only items marked `simple` (editors, file explorer,
+  devices, theme, settings and the Editing Tools toggle), and commands that
+  only create or edit those files (`when: '!simpleMode'`) are hidden.
+- Text, Markdown and HTML are edited as usual. The Editing Tools button in
+  the toolbar switches simple mode off and on in one tap; on computers the
+  viewer is an "Open With" choice.

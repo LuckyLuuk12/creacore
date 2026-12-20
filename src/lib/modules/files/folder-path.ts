@@ -1,3 +1,5 @@
+import { filesState } from './state.svelte';
+
 /**
  * Path helpers for the file explorer: parent folders and address bar
  * segments, for Windows (`C:\Users`) and POSIX (`/home/me`) paths.
@@ -16,10 +18,13 @@ export function storageRootName(path: string): string | undefined {
 	return trimmed.startsWith('/storage/emulated/') ? 'Internal storage' : trimmed.slice('/storage/'.length);
 }
 
-/** The folder containing `path`, or undefined at a drive, file system or Android storage root. */
+/** Another device's top (`/@device/<id>`): its shared folders. */
+const DEVICE_TOP = /^\/@device\/[^/]+$/;
+
+/** The folder containing `path`, or undefined at a drive, file system, Android storage or other device's root. */
 export function parentFolder(path: string): string | undefined {
 	const trimmed = path.replace(/[\\/]+$/, '');
-	if (!trimmed || /^[a-zA-Z]:$/.test(trimmed) || STORAGE_ROOT.test(trimmed)) return undefined;
+	if (!trimmed || /^[a-zA-Z]:$/.test(trimmed) || STORAGE_ROOT.test(trimmed) || DEVICE_TOP.test(trimmed)) return undefined;
 	const index = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
 	if (index < 0) return undefined;
 	const head = trimmed.slice(0, index);
@@ -37,7 +42,7 @@ export function crumbs(path: string): Crumb[] {
 	const out: Crumb[] = [];
 	for (let current: string | undefined = path; current; current = parentFolder(current)) {
 		const trimmed = current.replace(/[\\/]+$/, '');
-		const label = storageRootName(current) ?? (trimmed.slice(Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\')) + 1) || trimmed || '/');
+		const label = filesState.deviceNames[current] ?? storageRootName(current) ?? (trimmed.slice(Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\')) + 1) || trimmed || '/');
 		out.unshift({ label, path: current });
 	}
 	return out;

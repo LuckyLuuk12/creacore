@@ -62,6 +62,12 @@ export interface EditorFileSupport {
 	 * - `fallback`: used when no other editor matches.
 	 */
 	priority?: 'default' | 'option' | 'fallback';
+	/**
+	 * The phone's simple mode (`simpleMode`): an `advanced` editor (pictures,
+	 * video, models) is then only offered by "Open With", and a `viewer`
+	 * opens these files by default instead.
+	 */
+	simpleMode?: 'advanced' | 'viewer';
 	/** Creates the document for a file; returns undefined (after telling the user why) when it cannot. */
 	open(path: string): Promise<DocumentInit | undefined>;
 	/**

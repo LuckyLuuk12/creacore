@@ -44,6 +44,12 @@ sha2 = "0.11"
 # The Android updater (docs/decisions/0042): checks downloaded APKs against the updater key, and compares versions.
 minisign-verify = "0.3"
 semver = "1"
+# Device sync (docs/decisions/0043): Noise-encrypted, mutually authenticated connections,
+# QR codes for pairing invitations, and this device's network addresses.
+snow = "0.10"
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
+if-addrs = "0.14"
+tokio = { version = "1", features = ["net", "io-util", "sync", "time", "macros", "rt"] }
 # Spotify sign-in (docs/decisions/0034): refresh tokens in the system's credential store, PKCE randomness.
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 getrandom = "0.3"

@@ -92,6 +92,7 @@ export const blockbenchModule: ModuleDefinition = {
 				files: {
 					extensions: ['bbmodel', 'jem', 'jpm'],
 					priority: 'default',
+					simpleMode: 'advanced',
 					open: async (path) => modelDocument(app, path),
 					// JSON files are offered, never opened here unasked.
 					shared: { extensions: ['json'], matches: async () => false }
@@ -118,8 +119,8 @@ export const blockbenchModule: ModuleDefinition = {
 		for (const command of [
 			{ id: 'blockbench.undo', title: 'Undo Model Edit', keybinding: 'Mod+Z', when: keys, handler: () => activeModel()?.undo() },
 			{ id: 'blockbench.redo', title: 'Redo Model Edit', keybinding: ['Mod+Y', 'Mod+Shift+Z'], when: keys, handler: () => activeModel()?.redo() },
-			{ id: 'blockbench.openAsModel', title: 'Open as Blockbench Model', handler: open },
-			{ id: 'blockbench.newModel', title: 'New Blockbench Model', handler: () => newModel(app) }
+			{ id: 'blockbench.openAsModel', title: 'Open as Blockbench Model', when: '!simpleMode', handler: open },
+			{ id: 'blockbench.newModel', title: 'New Blockbench Model', when: '!simpleMode', handler: () => newModel(app) }
 		])
 			subs.add(app.commands.register({ ...command, category: 'Blockbench', owner: ctx.id }));
 		subs.add(

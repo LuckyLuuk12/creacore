@@ -242,7 +242,10 @@ export class NotificationService {
 		if (index < 0) return;
 		const copy = { ...this.#items[index]! };
 		fn(copy);
-		this.#items = this.#items.with(index, copy);
+		// Not Array.with: older Android WebViews (before Chrome 110) lack it.
+		const items = this.#items.slice();
+		items[index] = copy;
+		this.#items = items;
 		this.#changed();
 	}
 

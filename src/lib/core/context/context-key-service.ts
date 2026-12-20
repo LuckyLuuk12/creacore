@@ -23,7 +23,15 @@ export const ContextKeys = {
 	workspace: 'workspace',
 	isMac: 'isMac',
 	isWindows: 'isWindows',
-	isTauri: 'isTauri'
+	isTauri: 'isTauri',
+	/** A phone or tablet (Android, iOS). */
+	isMobile: 'isMobile',
+	/**
+	 * The phone's simple mode: a file explorer and viewer, with the editing
+	 * tools for pictures, video and models hidden until the user turns them
+	 * on (`workbench.phoneEditing`). Never true on computers.
+	 */
+	simpleMode: 'simpleMode'
 } as const;
 
 /**

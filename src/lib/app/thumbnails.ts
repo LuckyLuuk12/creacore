@@ -1,4 +1,5 @@
 import { mediaUrl } from '#lib/app/media-url.ts';
+import { isRemotePath } from '#lib/app/remote-fs.ts';
 import { extname } from '#lib/core/paths/paths.ts';
 import { isTauri, os } from '#lib/core/platform/platform.ts';
 
@@ -26,13 +27,15 @@ const PARALLEL = Math.min(8, Math.max(3, (globalThis.navigator?.hardwareConcurre
 const KEEP = 400;
 
 export function thumbnailKind(path: string): ThumbnailKind | undefined {
+	// A folder of another device would download every picture whole: icons instead.
+	if (isRemotePath(path)) return undefined;
 	const ext = extname(path);
 	return IMAGES.has(ext) || (SHELL && SHELL_ONLY.has(ext)) ? 'image' : VIDEOS.has(ext) ? 'video' : undefined;
 }
 
 /** Width and height of a picture, read from its header (desktop app) or by loading it. */
 export async function pictureSize(path: string): Promise<[number, number] | undefined> {
-	if (isTauri() && !WEBVIEW_ONLY.has(extname(path))) {
+	if (isTauri() && !WEBVIEW_ONLY.has(extname(path)) && !isRemotePath(path)) {
 		try {
 			const { invoke } = await import('@tauri-apps/api/core');
 			return await invoke<[number, number]>('picture_size', { path });

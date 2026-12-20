@@ -89,6 +89,7 @@ export const converterModule: ModuleDefinition = {
 				id: 'converter.convertTo',
 				title: 'Convert To…',
 				category: 'Converter',
+				when: '!simpleMode',
 				icon: Repeat,
 				owner: id,
 				enablement: 'converterAvailable'
@@ -99,6 +100,7 @@ export const converterModule: ModuleDefinition = {
 				id: 'converter.showTools',
 				title: 'Show Conversion Tools',
 				category: 'Converter',
+				when: '!simpleMode',
 				icon: Repeat,
 				owner: id,
 				handler: () => openSingletonEditor(app, CONVERTER_TOOLS, 'Conversion Tools')

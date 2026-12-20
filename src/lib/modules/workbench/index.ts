@@ -6,6 +6,8 @@ import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
 import ChevronUp from '@lucide/svelte/icons/chevron-up';
 import LayoutGrid from '@lucide/svelte/icons/layout-grid';
 import type { ModuleContext, ModuleDefinition } from '#lib/app/module.ts';
+import { ContextKeys } from '#lib/core/context/context-key-service.ts';
+import { isMobile } from '#lib/core/platform/platform.ts';
 import type { Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { setCustomTitleBar, setNativeTheme, setWindowTitle } from '#lib/app/native.ts';
 import { workbenchCommands, panelToggleCommand, workspaceSwitchCommand } from './commands';
@@ -161,6 +163,9 @@ export const workbenchModule: ModuleDefinition = {
 		const syncVisibilityKeys = () => {
 			app.context.set('statusBarVisible', app.settings.get('workbench.statusBar.visible'));
 			app.context.set('toolbarVisible', app.settings.get('workbench.toolbar.visible'));
+			const editing = !isMobile || app.settings.get('workbench.phoneEditing');
+			app.context.set('phoneEditing', editing);
+			app.context.set(ContextKeys.simpleMode, !editing);
 		};
 		syncVisibilityKeys();
 		subs.add(app.settings.onDidChange(syncVisibilityKeys));

@@ -130,6 +130,7 @@ export function registerCompare(ctx: ModuleContext): void {
 			id: 'graphics.compareImages',
 			title: 'Compare Images',
 			category: 'Graphics',
+			when: '!simpleMode',
 			icon: GitCompare,
 			owner: ctx.id,
 			handler: async (path?: unknown, paths?: unknown) => {
@@ -147,6 +148,7 @@ export function registerCompare(ctx: ModuleContext): void {
 			id: 'graphics.compareWith',
 			title: 'Compare with Another Image…',
 			category: 'Graphics',
+			when: '!simpleMode',
 			icon: GitCompare,
 			owner: ctx.id,
 			handler: async (path?: unknown) => {

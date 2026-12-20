@@ -4,15 +4,17 @@ import { editorsFor, openFile } from './editor-resolver';
 import type { EditorTypeDescriptor } from '#lib/workspace/registry/editor-registry.ts';
 
 /** A video editor that shares `.ts` with TypeScript, and the text editor that opens everything else. */
-function fakeApp(transportStreams: string[]) {
+function fakeApp(transportStreams: string[], simpleMode = false) {
 	const opened: string[] = [];
 	const editor = (typeId: string, files: EditorTypeDescriptor['files']) =>
 		({ typeId, label: typeId, component: async () => ({ default: undefined as never }), files }) as EditorTypeDescriptor;
 	const editors = [
 		editor('text', { extensions: ['*'], priority: 'fallback', open: async (path) => ({ typeId: 'text', title: path, model: {} }) }),
+		editor('viewer', { extensions: ['mp4'], priority: 'option', simpleMode: 'viewer', open: async (path) => ({ typeId: 'viewer', title: path }) }),
 		editor('video', {
 			extensions: ['mp4'],
 			priority: 'default',
+			simpleMode: 'advanced',
 			open: async (path) => ({ typeId: 'video', title: path, model: {} }),
 			shared: { extensions: ['ts', 'mts'], matches: async (path) => transportStreams.includes(path) }
 		})
@@ -20,6 +22,7 @@ function fakeApp(transportStreams: string[]) {
 	const app = {
 		editors: { all: () => editors },
 		settings: { get: () => ({}) },
+		context: { get: (key: string) => (key === 'simpleMode' ? simpleMode : undefined) },
 		documents: { all: () => [] },
 		editorArea: { open: (init: { typeId: string }) => opened.push(init.typeId) },
 		notifications: { warn: () => undefined }
@@ -42,5 +45,15 @@ describe('editor resolver', () => {
 			['text', 'fallback'],
 			['video', 'option']
 		]);
+	});
+
+	it('opens videos in the viewer in the phone\'s simple mode, and in the editor otherwise', async () => {
+		const simple = fakeApp([], true);
+		await openFile(simple.app, '/movie.mp4');
+		expect(simple.opened).toEqual(['viewer']);
+		expect(editorsFor(simple.app, '/movie.mp4').map((c) => c.editor.typeId)).toEqual(['viewer', 'video', 'text']);
+		const full = fakeApp([]);
+		await openFile(full.app, '/movie.mp4');
+		expect(full.opened).toEqual(['video']);
 	});
 });

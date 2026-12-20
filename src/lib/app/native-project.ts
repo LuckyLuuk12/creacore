@@ -7,6 +7,17 @@
  */
 import { isTauri } from '#lib/core/platform/platform.ts';
 import { join } from '#lib/core/paths/paths.ts';
+import {
+	isRemotePath,
+	remoteCreate,
+	remoteDelete,
+	remoteList,
+	remoteReadBytes,
+	remoteRename,
+	remoteStat,
+	remoteUnsupported,
+	remoteWriteBytes
+} from './remote-fs';
 
 export interface FsEntry {
 	name: string;
@@ -51,47 +62,55 @@ export async function pickFolder(title = 'Open Folder'): Promise<string | undefi
 }
 
 export function listDir(path: string, options: ListOptions = {}): Promise<FsEntry[]> {
+	if (isRemotePath(path)) return remoteList(path, options.showHidden);
 	if (!isTauri()) return Promise.resolve(demo.list(path, options));
 	return invoke('fs_list_dir', { path, options });
 }
 
 /** Root-relative paths (with "/") of all files under `root`, minus excluded folders. */
 export function listFiles(root: string, options: ListOptions = {}, limit = 50_000): Promise<{ files: string[]; truncated: boolean }> {
+	if (isRemotePath(root)) return Promise.resolve({ files: [], truncated: false });
 	if (!isTauri()) return Promise.resolve(demo.listFiles(root, options));
 	return invoke('fs_list_files', { root, options, limit });
 }
 
 /** Reads a text file (the demo folder in the browser preview). */
 export async function readText(path: string): Promise<string> {
+	if (isRemotePath(path)) return new TextDecoder().decode(await remoteReadBytes(path));
 	if (!isTauri()) return demo.readText(path);
 	return invoke('file_read_text', { path });
 }
 
 export async function writeText(path: string, contents: string): Promise<void> {
+	if (isRemotePath(path)) return remoteWriteBytes(path, new TextEncoder().encode(contents));
 	if (!isTauri()) return demo.writeText(path, contents);
 	return invoke('file_write_text', { path, contents });
 }
 
 /** Bytes of an image the webview can display (other formats arrive as PNG). */
 export async function readImage(path: string): Promise<ArrayBuffer> {
+	if (isRemotePath(path)) return remoteReadBytes(path);
 	if (!isTauri()) return demo.readBytes(path);
 	return invoke<ArrayBuffer>('image_read', { path });
 }
 
 /** Writes raw bytes to a file, replacing it atomically. */
 export async function writeBytes(path: string, bytes: Uint8Array): Promise<void> {
+	if (isRemotePath(path)) return remoteWriteBytes(path, bytes);
 	if (!isTauri()) return demo.writeBytes(path, bytes);
 	await invoke('file_write_bytes', bytes, { headers: { 'x-path': encodeURIComponent(path) } });
 }
 
 /** Raw bytes of a file (also inside a browsed archive). */
 export async function readBytes(path: string): Promise<ArrayBuffer> {
+	if (isRemotePath(path)) return remoteReadBytes(path);
 	if (!isTauri()) return demo.readBytes(path);
 	return invoke<ArrayBuffer>('file_read_bytes', { path });
 }
 
 /** The first `length` bytes of a file (at most 64 KiB), without reading the rest. */
 export async function readHead(path: string, length: number): Promise<Uint8Array> {
+	if (isRemotePath(path)) return new Uint8Array(await remoteReadBytes(path, Math.min(length, 64 * 1024)));
 	if (!isTauri()) return new Uint8Array(await demo.readBytes(path)).slice(0, length);
 	return new Uint8Array(await invoke<ArrayBuffer>('file_read_head', { path, length }));
 }
@@ -101,12 +120,14 @@ export async function readHead(path: string, length: number): Promise<Uint8Array
  * PDF's path. Fails with a readable message when LibreOffice is missing.
  */
 export async function officePreview(path: string): Promise<string> {
+	if (isRemotePath(path)) throw remoteUnsupported('Office previews');
 	if (!isTauri()) throw new Error('Office files are converted with LibreOffice in the desktop app.');
 	return invoke<string>('office_preview', { path });
 }
 
 /** Opens a file with the program the system associates with it. */
 export async function openInDefaultApp(path: string): Promise<void> {
+	if (isRemotePath(path)) throw remoteUnsupported('Opening in another program');
 	if (!isTauri()) throw new Error('Opening files in other programs needs the desktop app.');
 	await invoke('open_in_default_app', { path });
 }
@@ -151,6 +172,10 @@ function browserHistory(op: 'get' | 'put' | 'delete', key: string, bytes?: Uint8
 
 /** Writes PNG bytes to `path`, converted to the format of its extension. */
 export async function writeImage(path: string, png: Uint8Array): Promise<void> {
+	if (isRemotePath(path)) {
+		if (!/\.png$/i.test(path)) throw remoteUnsupported('Saving this image format');
+		return remoteWriteBytes(path, png);
+	}
 	if (!isTauri()) return demo.writeBytes(path, png);
 	await invoke('image_write', png, { headers: { 'x-path': encodeURIComponent(path) } });
 }
@@ -180,33 +205,42 @@ export async function freePath(folder: string, name: string): Promise<string> {
 }
 
 export function statPath(path: string): Promise<FsEntry | null> {
+	if (isRemotePath(path)) return remoteStat(path);
 	if (!isTauri()) return Promise.resolve(demo.stat(path));
 	return invoke('fs_stat', { path });
 }
 
 export function createPath(path: string, dir: boolean): Promise<void> {
+	if (isRemotePath(path)) return remoteCreate(path, dir);
 	if (!isTauri()) return Promise.resolve(demo.create(path, dir));
 	return invoke('fs_create', { path, dir });
 }
 
 export function renamePath(from: string, to: string): Promise<void> {
+	if (isRemotePath(from) || isRemotePath(to)) return remoteRename(from, to);
 	if (!isTauri()) return Promise.resolve(demo.rename(from, to));
 	return invoke('fs_rename', { from, to });
 }
 
 /** Copies to `to`, or to a free "name copy" variant of it. Returns the path used. */
 export function copyPath(from: string, to: string): Promise<string> {
+	if (isRemotePath(from) || isRemotePath(to)) return Promise.reject(remoteUnsupported('Copying'));
 	if (!isTauri()) return Promise.resolve(demo.copy(from, to));
 	return invoke('fs_copy', { from, to });
 }
 
 export function deletePaths(paths: string[], permanent: boolean): Promise<void> {
+	if (paths.some(isRemotePath)) {
+		if (!paths.every(isRemotePath)) return Promise.reject(new Error('Delete files on another device separately.'));
+		return remoteDelete(paths);
+	}
 	if (!isTauri()) return Promise.resolve(demo.remove(paths));
 	return invoke('fs_delete', { paths, permanent });
 }
 
 /** Watches a folder recursively; `listener` gets the folders whose listing may have changed. */
 export async function watchProject(root: string, listener: (folders: string[]) => void): Promise<() => void> {
+	if (isRemotePath(root)) return () => {};
 	if (!isTauri()) {
 		demo.listener = listener;
 		return () => (demo.listener = undefined);
