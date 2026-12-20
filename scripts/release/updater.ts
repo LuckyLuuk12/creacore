@@ -33,6 +33,8 @@ export function platformKeys(bundle: string): { key: string; primary: boolean }[
 	if (/\.AppImage$/i.test(bundle)) return [{ key: `linux-${a}-appimage`, primary: true }];
 	if (/\.deb$/i.test(bundle)) return [{ key: `linux-${a}-deb`, primary: false }];
 	if (/\.rpm$/i.test(bundle)) return [{ key: `linux-${a}-rpm`, primary: false }];
+	// One APK for every Android architecture, read by the app's own updater (commands/mobile_update.rs).
+	if (/\.apk$/i.test(bundle)) return [{ key: 'android-universal', primary: true }];
 	return [];
 }
 

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getApp } from '#lib/app/app-context.ts';
+	import { installBack } from '#lib/core/platform/back.ts';
 	import { compactLayout } from '#lib/core/platform/compact.svelte.ts';
 	import Workbench from '#lib/workspace/components/Workbench.svelte';
 	import TitleBar from './TitleBar.svelte';
@@ -10,6 +11,9 @@
 	import DialogHost from './DialogHost.svelte';
 
 	const app = getApp();
+
+	// The phone's back button and the mouse's back button.
+	$effect(() => installBack());
 	const toolbarVisible = $derived(app.settings.get('workbench.toolbar.visible'));
 	/** The phone layout puts the toolbar at the bottom, as a tab bar within thumb reach. */
 	const compact = $derived(compactLayout.active);

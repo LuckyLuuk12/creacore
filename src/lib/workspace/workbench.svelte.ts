@@ -1,5 +1,6 @@
 import { createDockview, type DockviewApi, type DockviewGroupPanel, type SerializedDockview } from 'dockview-core';
 import { ContextKeys, type ContextKeyService } from '#lib/core/context/context-key-service.ts';
+import { BackPriority, onBack } from '#lib/core/platform/back.ts';
 import { compactLayout } from '#lib/core/platform/compact.svelte.ts';
 import type { DialogService } from '#lib/core/dialogs/dialog-service.ts';
 import type { EventBus } from '#lib/core/events/event-bus.ts';
@@ -216,6 +217,14 @@ export class WorkbenchService implements Disposable {
 
 		// Phone layout: one view at a time, by maximizing its group.
 		this.#disposables.add({ dispose: compactLayout.onChange(() => this.#applyCompact()) });
+		// Back from a full-screen panel returns to the editors.
+		this.#disposables.add({
+			dispose: onBack(() => {
+				if (!compactLayout.active || this.#editorsShown) return false;
+				this.showEditors();
+				return true;
+			}, BackPriority.workbench)
+		});
 		this.#disposables.add(
 			deps.events.on('editor:activeChanged', ({ viewId }) => {
 				if (viewId && compactLayout.active) this.showEditors();
@@ -665,6 +674,8 @@ export class WorkbenchService implements Disposable {
 		});
 	}
 
+	#editorsShown = true;
+
 	#syncShownPanels(): void {
 		const api = this.#api;
 		if (!api) return;
@@ -676,6 +687,7 @@ export class WorkbenchService implements Disposable {
 			if (front && front.id !== EDITOR_AREA_ID && !this.#collapse.isCollapsed(group.id)) shown.add(front.id);
 		}
 		const editors = !maximized || !!api.getPanel(EDITOR_AREA_ID)?.group.api.isMaximized();
+		this.#editorsShown = editors;
 		this.deps.context.set('editorsShown', editors);
 		for (const id of this.#shown) if (!shown.has(id)) this.deps.context.set(`panelShown.${id}`, false);
 		for (const id of shown) if (!this.#shown.has(id)) this.deps.context.set(`panelShown.${id}`, true);

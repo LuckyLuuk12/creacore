@@ -3,10 +3,23 @@
  * segments, for Windows (`C:\Users`) and POSIX (`/home/me`) paths.
  */
 
-/** The folder containing `path`, or undefined at a drive or file system root. */
+/**
+ * Android's shared storage (`/storage/emulated/0`) and SD cards
+ * (`/storage/1A2B-3C4D`): the top of what an app can browse there.
+ */
+const STORAGE_ROOT = /^\/storage\/(emulated\/\d+|(?!emulated$)[^/]+)$/;
+
+/** The name an Android storage root shows instead of "0". */
+export function storageRootName(path: string): string | undefined {
+	const trimmed = path.replace(/\/+$/, '');
+	if (!STORAGE_ROOT.test(trimmed)) return undefined;
+	return trimmed.startsWith('/storage/emulated/') ? 'Internal storage' : trimmed.slice('/storage/'.length);
+}
+
+/** The folder containing `path`, or undefined at a drive, file system or Android storage root. */
 export function parentFolder(path: string): string | undefined {
 	const trimmed = path.replace(/[\\/]+$/, '');
-	if (!trimmed || /^[a-zA-Z]:$/.test(trimmed)) return undefined;
+	if (!trimmed || /^[a-zA-Z]:$/.test(trimmed) || STORAGE_ROOT.test(trimmed)) return undefined;
 	const index = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
 	if (index < 0) return undefined;
 	const head = trimmed.slice(0, index);
@@ -24,7 +37,7 @@ export function crumbs(path: string): Crumb[] {
 	const out: Crumb[] = [];
 	for (let current: string | undefined = path; current; current = parentFolder(current)) {
 		const trimmed = current.replace(/[\\/]+$/, '');
-		const label = trimmed.slice(Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\')) + 1) || trimmed || '/';
+		const label = storageRootName(current) ?? (trimmed.slice(Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\')) + 1) || trimmed || '/');
 		out.unshift({ label, path: current });
 	}
 	return out;

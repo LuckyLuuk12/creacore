@@ -44,3 +44,9 @@ Shared storage on Android needs the user to allow "All files access" once.
 Desktop-only features (terminal, Node extensions, FFmpeg export, Discord,
 the native open dialog) still report errors on phones when used; hiding
 them there is future work.
+
+## Back button
+
+`core/platform/back.ts` keeps one list of "go back" handlers, by priority: an open dialog or menu closes first, then a full-screen panel returns to the editors, then the visible folder window goes back a folder (its history, then its parent). Android's `MainActivity` sends the system back button and gesture there, and leaves the app only when no handler takes it; on desktop the mouse's back button does the same. Android storage roots (`/storage/emulated/0`, SD cards) count as top folders, so back from them leaves the app instead of reaching folders the app cannot read.
+
+On touch, a tap opens an entry; a long press enters selection mode, where taps add or remove entries until the selection is empty (or back is pressed). Without "All files access" Android lists shared folders as empty rather than failing, so the folder window shows an "Allow access" banner until it is granted.

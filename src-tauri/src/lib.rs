@@ -127,6 +127,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(media::MediaServer::default())
         .manage(preview::PreviewServer::default())
+        .manage(commands::mobile_update::PendingUpdate::default())
         .manage(commands::file_types::LaunchPaths(std::sync::Mutex::new(launch)))
         // Live previews of HTML files (see preview.rs).
         .register_asynchronous_uri_scheme_protocol("preview", |ctx, request, responder| {
@@ -178,6 +179,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app::app_info,
+            commands::mobile_update::mobile_update_available,
+            commands::mobile_update::mobile_update_check,
+            commands::mobile_update::mobile_update_download,
             commands::app::open_devtools,
             commands::app::window_open,
             commands::files::file_read_bytes,

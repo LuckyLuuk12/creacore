@@ -11,6 +11,7 @@ pub mod extensions;
 pub mod file_types;
 pub mod node;
 pub mod open_dialog;
+pub mod mobile_update;
 pub mod places;
 pub mod preview;
 pub mod spotify;

@@ -62,6 +62,12 @@ class UpdateState {
 			this.error = nativeErrorMessage(error);
 			throw error;
 		}
+		if (update.handedOff) {
+			// Android's installer has taken over and restarts the app; if the user cancels it, Update Now works again.
+			this.status = 'available';
+			this.progress = undefined;
+			return;
+		}
 		await relaunch();
 	}
 }

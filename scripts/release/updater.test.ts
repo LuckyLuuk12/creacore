@@ -9,6 +9,7 @@ describe('updater manifest', () => {
 		expect(platformKeys('CreaCore_0.1.5_x64_en-US.msi')[0]!.key).toBe('windows-x86_64-msi');
 		expect(platformKeys('CreaCore_0.1.5_amd64.AppImage')[0]!.key).toBe('linux-x86_64-appimage');
 		expect(platformKeys('CreaCore_0.1.5_x64.dmg')).toEqual([]);
+		expect(platformKeys('CreaCore_0.1.5_android.apk')).toEqual([{ key: 'android-universal', primary: true }]);
 	});
 
 	it('lists every platform once, preferring the default installer', () => {

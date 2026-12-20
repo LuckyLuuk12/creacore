@@ -2,7 +2,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { listDir, nativeErrorMessage, type FsEntry } from '#lib/app/native-project.ts';
 import { basename, samePath } from '#lib/core/paths/paths.ts';
-import { parentFolder } from './folder-path';
+import { parentFolder, storageRootName } from './folder-path';
 import { filesState } from './state.svelte';
 
 export type FolderView = 'details' | 'list' | 'medium' | 'large';
@@ -40,7 +40,7 @@ export class FolderBrowser {
 
 	/** The folder name; places use their own name ("Internal Storage" rather than "0"). */
 	get title(): string {
-		return filesState.placeNames[this.path] ?? (basename(this.path) || this.path);
+		return filesState.placeNames[this.path] ?? storageRootName(this.path) ?? (basename(this.path) || this.path);
 	}
 
 	get view(): FolderView {
@@ -102,6 +102,21 @@ export class FolderBrowser {
 		this.forward = rest;
 		this.back = [...this.back, this.path];
 		await this.navigate(target, false);
+	}
+
+	/**
+	 * The back button of a phone or mouse: the previous folder, or the parent
+	 * once the history is used up. False at the top, where nothing is left.
+	 */
+	stepBack(): boolean {
+		if (this.back.length) {
+			void this.goBack();
+			return true;
+		}
+		const parent = parentFolder(this.path);
+		if (!parent) return false;
+		void this.navigate(parent, false);
+		return true;
 	}
 
 	async goUp(): Promise<void> {

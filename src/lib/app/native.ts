@@ -121,17 +121,24 @@ export interface AvailableUpdate {
 	 * ends the app at once (it does not return), so save state before.
 	 */
 	install(): Promise<void>;
+	/**
+	 * True when installing hands the update to the system (Android's installer
+	 * asks the user and restarts the app itself), so the app does not relaunch.
+	 */
+	handedOff?: boolean;
 }
 
 /** True when this build was configured with an update endpoint and key. */
 export async function isUpdaterAvailable(): Promise<boolean> {
 	if (!isTauri()) return false;
 	const { invoke } = await import('@tauri-apps/api/core');
+	if (os === 'android') return invoke<boolean>('mobile_update_available').catch(() => false);
 	return invoke<boolean>('updater_available').catch(() => false);
 }
 
 /** Checks the update endpoint. Resolves to undefined when up to date. */
 export async function checkForUpdate(): Promise<AvailableUpdate | undefined> {
+	if (os === 'android') return checkForAndroidUpdate();
 	const { check } = await import('@tauri-apps/plugin-updater');
 	let update: Awaited<ReturnType<typeof check>>;
 	try {
@@ -160,6 +167,65 @@ export async function checkForUpdate(): Promise<AvailableUpdate | undefined> {
 			});
 		},
 		install: () => update.install()
+	};
+}
+
+interface AndroidUpdateInfo {
+	version: string;
+	currentVersion: string;
+	notes?: string;
+	date?: string;
+}
+
+interface AndroidUpdatesBridge {
+	install(): string;
+	canInstall(): boolean;
+}
+
+/** Resolves when the app is in front again (after a system settings page). */
+function whenVisibleAgain(): Promise<void> {
+	return new Promise((resolve) => {
+		const onChange = () => {
+			if (document.visibilityState !== 'visible') return;
+			document.removeEventListener('visibilitychange', onChange);
+			resolve();
+		};
+		document.addEventListener('visibilitychange', onChange);
+	});
+}
+
+/**
+ * Android (docs/decisions/0042): the native side reads the same latest.json as
+ * the desktop updater, downloads only the APK that check found and keeps it
+ * only when its signature matches the updater key. MainActivity then checks
+ * that the APK is this app, signed like this app and newer, before Android's
+ * installer takes over.
+ */
+async function checkForAndroidUpdate(): Promise<AvailableUpdate | undefined> {
+	const { invoke, Channel } = await import('@tauri-apps/api/core');
+	const info = await invoke<AndroidUpdateInfo | null>('mobile_update_check');
+	if (!info) return undefined;
+	const bridge = (globalThis as { CreaCoreUpdates?: AndroidUpdatesBridge }).CreaCoreUpdates;
+	return {
+		...info,
+		handedOff: true,
+		async download(onProgress) {
+			const channel = new Channel<number>();
+			channel.onmessage = (fraction) => onProgress(fraction);
+			await invoke('mobile_update_download', { onProgress: channel });
+			onProgress(1);
+		},
+		async install() {
+			if (!bridge) throw new Error('This build cannot install updates.');
+			let result = bridge.install();
+			if (result === 'permission') {
+				// Android first asks to allow CreaCore to install apps; carry on once the user is back.
+				await whenVisibleAgain();
+				if (!bridge.canInstall()) throw new Error('CreaCore needs permission to install apps to update itself. Allow it and choose Update Now again.');
+				result = bridge.install();
+			}
+			if (result !== 'installing') throw new Error(result);
+		}
 	};
 }
 

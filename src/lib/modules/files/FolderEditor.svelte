@@ -20,6 +20,7 @@
 	import SearchInput from '#lib/components/ui/SearchInput.svelte';
 	import { join } from '#lib/core/paths/paths.ts';
 	import { isMobile } from '#lib/core/platform/platform.ts';
+	import { onBack } from '#lib/core/platform/back.ts';
 	import { compactLayout } from '#lib/core/platform/compact.svelte.ts';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import type { FolderBrowser, FolderSort, FolderView } from './folder-browser.svelte';
@@ -39,6 +40,17 @@
 	$effect(() => {
 		if (editor.visible) filesState.active = model;
 	});
+	// The phone's back button: first leave selection mode, then go back a folder.
+	$effect(() => {
+		if (!editor.visible) return;
+		return onBack(() => {
+			if (selecting) {
+				model.clearSelection();
+				return true;
+			}
+			return model.stepBack();
+		});
+	});
 
 	const rows = $derived(model.rows);
 	const view = $derived(model.view);
@@ -48,6 +60,26 @@
 		rows.filter((r) => !r.isDir && model.selection.has(r.path)).reduce((sum, r) => sum + r.size, 0)
 	);
 	const storage = androidStorage();
+	/**
+	 * Without Android's "All files access" shared folders list as empty rather
+	 * than failing, so the window asks for it up front. Coming back from the
+	 * settings page rechecks and reloads.
+	 */
+	let granted = $state(storage?.granted() ?? true);
+	$effect(() => {
+		if (!storage) return;
+		const recheck = () => {
+			const now = storage.granted();
+			if (now && !granted) void model.refresh();
+			granted = now;
+		};
+		document.addEventListener('visibilitychange', recheck);
+		window.addEventListener('focus', recheck);
+		return () => {
+			document.removeEventListener('visibilitychange', recheck);
+			window.removeEventListener('focus', recheck);
+		};
+	});
 
 	const views: { value: FolderView; label: string; icon: typeof List }[] = [
 		{ value: 'details', label: 'Details', icon: Rows3 },
@@ -93,7 +125,16 @@
 
 	let content = $state<HTMLElement>();
 	/** How the last press happened: touch taps open entries directly. */
-	let pointer = 'mouse';
+	let pointer = isMobile ? 'touch' : 'mouse';
+	/**
+	 * Touch selection mode, entered by a long press: taps then add or remove
+	 * entries instead of opening them. A selection made any other way (such
+	 * as the folder just left being highlighted) leaves taps opening.
+	 */
+	let selecting = $state(false);
+	$effect(() => {
+		if (!model.selection.size) selecting = false;
+	});
 
 	function open(entry: FsEntry, newTab = false) {
 		if (entry.isDir) {
@@ -112,7 +153,10 @@
 
 	function onEntryClick(event: MouseEvent, entry: FsEntry) {
 		event.stopPropagation();
-		if (pointer === 'touch' && app.settings.get('files.openOnSingleTap') && !model.selection.size) return open(entry);
+		if (pointer === 'touch' && app.settings.get('files.openOnSingleTap')) {
+			if (!selecting) return open(entry);
+			return model.select(entry.path, 'toggle');
+		}
 		model.select(entry.path, event.shiftKey ? 'range' : event.ctrlKey || event.metaKey ? 'toggle' : 'replace');
 	}
 
@@ -233,6 +277,7 @@
 		const path = target?.dataset.path;
 		if (!path) model.clearSelection();
 		else if (!model.selection.has(path)) model.select(path);
+		if (path && pointer === 'touch') selecting = true;
 	}
 
 	const menuEntries = $derived(model.selectedEntries());
@@ -299,6 +344,13 @@
 		</div>
 	</div>
 
+	{#if storage && !granted}
+		<div class="access" role="alert">
+			<span>CreaCore needs access to your files to show what is in your folders.</span>
+			<button type="button" class="allow" onclick={() => storage.request()}>Allow access</button>
+		</div>
+	{/if}
+
 	<ContextMenu.Root>
 		<ContextMenu.Trigger class="folder-trigger">
 			<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -314,17 +366,17 @@
 				onclick={() => model.clearSelection()}
 				oncontextmenu={onContextMenu}
 				onmouseup={(e) => {
-					// Mouse back and forward buttons.
-					if (e.button === 3) void model.goBack();
-					else if (e.button === 4) void model.goForward();
+					// Mouse back and forward buttons act on the folder under the pointer.
+					if (e.button !== 3 && e.button !== 4) return;
+					e.stopPropagation();
+					e.preventDefault();
+					if (e.button === 3) model.stepBack();
+					else void model.goForward();
 				}}
 			>
 				{#if model.error}
 					<div class="message">
 						<p>{model.error}</p>
-						{#if storage && !storage.granted()}
-							<button type="button" class="allow" onclick={() => storage.request()}>Allow access to files</button>
-						{/if}
 					</div>
 				{:else if !rows.length && !model.loading}
 					<p class="message">{model.filter ? 'No items match the filter.' : 'This folder is empty.'}</p>
@@ -582,6 +634,18 @@
 	}
 	.message p {
 		margin: 0 0 var(--cc-space-2);
+	}
+	.access {
+		display: flex;
+		align-items: center;
+		gap: var(--cc-space-2);
+		padding: var(--cc-space-2) var(--cc-space-3);
+		border-bottom: var(--cc-border-width) solid var(--cc-border);
+		background: var(--cc-bg-hover);
+		font-size: var(--cc-font-size-sm);
+	}
+	.access span {
+		flex: 1;
 	}
 	.allow {
 		padding: 6px 12px;

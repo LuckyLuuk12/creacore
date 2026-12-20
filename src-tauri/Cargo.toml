@@ -41,6 +41,9 @@ discord-rich-presence = "1.1"
 zip = { version = "4.2.0", default-features = false, features = ["deflate"] }
 # Checks the Node.js download for VS Code extensions against nodejs.org's checksums.
 sha2 = "0.11"
+# The Android updater (docs/decisions/0042): checks downloaded APKs against the updater key, and compares versions.
+minisign-verify = "0.3"
+semver = "1"
 # Spotify sign-in (docs/decisions/0034): refresh tokens in the system's credential store, PKCE randomness.
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 getrandom = "0.3"

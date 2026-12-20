@@ -17,7 +17,10 @@ describe('file explorer paths', () => {
 			{ label: 'Users', path: 'C:\\Users' },
 			{ label: 'me', path: 'C:\\Users\\me' }
 		]);
-		expect(crumbs('/storage/emulated/0').map((c) => c.label)).toEqual(['/', 'storage', 'emulated', '0']);
+		expect(crumbs('/storage/emulated/0/DCIM').map((c) => c.label)).toEqual(['Internal storage', 'DCIM']);
+		expect(parentFolder('/storage/emulated/0')).toBeUndefined();
+		expect(parentFolder('/storage/1A2B-3C4D')).toBeUndefined();
+		expect(parentFolder('/storage/emulated')).toBe('/storage');
 	});
 
 	it('formats sizes and types', () => {
