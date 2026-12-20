@@ -43,12 +43,25 @@ impl MediaServer {
             return status(StatusCode::FORBIDDEN);
         }
         let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).map(str::to_string);
-        serve(&path, range.as_deref()).unwrap_or_else(|_| status(StatusCode::NOT_FOUND))
+        let mut response = serve(&path, range.as_deref()).unwrap_or_else(|_| status(StatusCode::NOT_FOUND));
+        // Scripts of the app may read these (audio analysis); pages shown in previews may not.
+        if let Some(origin) = request.headers().get(header::ORIGIN).filter(|o| o.to_str().is_ok_and(app_origin)) {
+            response.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin.clone());
+        }
+        response.headers_mut().insert(header::VARY, header::HeaderValue::from_static("Origin"));
+        response
     }
 }
 
+/// The app's own page: `tauri://localhost` or `http(s)://tauri.localhost`, and
+/// the dev server in debug builds. Previews (sandboxed, origin "null") are not.
+fn app_origin(origin: &str) -> bool {
+    matches!(origin, "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost")
+        || (cfg!(debug_assertions) && (origin.starts_with("http://localhost:") || origin.starts_with("http://127.0.0.1:")))
+}
+
 fn status(code: StatusCode) -> Response<Vec<u8>> {
-    Response::builder().status(code).header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*").body(Vec::new()).unwrap()
+    Response::builder().status(code).body(Vec::new()).unwrap()
 }
 
 pub fn mime_of(path: &Path) -> &'static str {
@@ -117,7 +130,6 @@ pub(crate) fn serve(path: &Path, range: Option<&str>) -> std::io::Result<Respons
                 return Ok(Response::builder()
                     .status(StatusCode::RANGE_NOT_SATISFIABLE)
                     .header(header::CONTENT_RANGE, format!("bytes */{total}"))
-                    .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
                     .body(Vec::new())
                     .unwrap())
             }
@@ -134,8 +146,7 @@ pub(crate) fn serve(path: &Path, range: Option<&str>) -> std::io::Result<Respons
         .status(if partial { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK })
         .header(header::CONTENT_TYPE, mime_of(path))
         .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CONTENT_LENGTH, length.to_string())
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+        .header(header::CONTENT_LENGTH, length.to_string());
     if partial {
         builder = builder.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total}"));
     }
@@ -154,6 +165,20 @@ mod tests {
         assert_eq!(parse_range("bytes=0-", 100 * 1024 * 1024), Some((0, CHUNK - 1)));
         assert_eq!(parse_range("bytes=2000-", 1000), None);
         assert_eq!(parse_range("items=0-1", 1000), None);
+    }
+
+    #[test]
+    fn only_the_app_may_read_across_origins() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.mp3");
+        std::fs::write(&file, b"0123456789").unwrap();
+        let server = MediaServer::default();
+        server.allow(&file);
+        let uri = format!("http://media.localhost/{}", file.display().to_string().replace('\\', "%5C").replace(':', "%3A").replace(' ', "%20"));
+        let get = |origin: &str| server.respond(&Request::builder().uri(&uri).header(header::ORIGIN, origin).body(Vec::new()).unwrap());
+        assert_eq!(get("http://tauri.localhost").headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "http://tauri.localhost");
+        assert!(get("null").headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+        assert!(get("http://preview.localhost").headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
     }
 
     #[test]

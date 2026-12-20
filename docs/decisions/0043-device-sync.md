@@ -39,6 +39,19 @@ given) access to the system.
   A phone pairing with a computer suggests giving the computer both; a
   computer suggests nothing. A computer shares no folders until the user
   adds one; Android starts with internal storage shared.
+- CreaCore's own folders (config with the device key and `sync.json`,
+  data, local data, cache, logs, state) are never reachable, even inside a
+  shared folder: reading the key would let a device pose as this one, and
+  changing the settings would widen its own access. They cannot be shared,
+  and a change may not delete, rename or create a folder that contains one.
+  Comparisons ignore case and resolve short (8.3) names.
+- Turning sync off also stops connections still being made. An invitation
+  pairs one device even if two finish the handshake at once. A paired
+  device has at most 8 requests running here; names and platform strings it
+  sends are cleaned (no control or invisible direction characters).
+- Media files the app streams (`media:`) are readable across origins by the
+  app only, never by HTML previews. Android keeps app data out of backups
+  and phone-to-phone transfers, so the device key stays on the phone.
 - In the app, another device's files have paths `/@device/<id>/<share>/...`;
   `native-project.ts` sends those to the device, so folder windows and
   editors work on them unchanged. Copying between devices, watching and

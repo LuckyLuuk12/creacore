@@ -132,9 +132,16 @@ pub fn net_stop(net: State<'_, NetService>) {
 /// The service, idle: nothing listens until `net_start` with sync turned on.
 pub fn setup(app: &AppHandle) -> AppResult<NetService> {
     use tauri::{Emitter, Manager};
-    let dir = app.path().app_config_dir().map_err(|e| AppError::Internal(e.to_string()))?.join("net");
+    let paths = app.path();
+    let dir = paths.app_config_dir().map_err(|e| AppError::Internal(e.to_string()))?.join("net");
+    // Never reachable through a shared folder: the device key, settings, app state, web data, logs.
+    let protected: Vec<std::path::PathBuf> = [paths.app_config_dir(), paths.app_data_dir(), paths.app_local_data_dir(), paths.app_cache_dir(), paths.app_log_dir()]
+        .into_iter()
+        .filter_map(Result::ok)
+        .chain(std::iter::once(crate::commands::app::state_dir(app)))
+        .collect();
     let handle = app.clone();
-    let service = NetService::new(dir, std::sync::Arc::new(move |event: &str, payload: Value| {
+    let service = NetService::new(dir, &protected, std::sync::Arc::new(move |event: &str, payload: Value| {
         let _ = handle.emit(event, payload);
     }))?;
     Ok(service)

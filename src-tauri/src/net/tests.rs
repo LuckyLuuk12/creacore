@@ -32,7 +32,7 @@ fn device(answer: Answer) -> Device {
             });
         }
     });
-    let service = NetService::new(dir.path().join("net"), emit).unwrap();
+    let service = NetService::new(dir.path().join("net"), &[], emit).unwrap();
     let _ = cell.set(service.clone());
     Device { service, _dir: dir, prompts }
 }
@@ -122,9 +122,14 @@ fn pairing_access_and_refusals() {
         assert!(stranger.service.connect(&desktop_id).await.is_err());
         assert!(!connected(&desktop, &stranger.service.device_id()));
 
-        // Turning off closes everything.
+        // CreaCore's own folder cannot be shared.
+        assert!(desktop.service.add_share("Keys", desktop._dir.path().join("net").to_str().unwrap()).is_err());
+
+        // Turning off closes everything, and nothing connects while off.
         desktop.service.set_enabled(false).await.unwrap();
         wait_until("phone sees the disconnect", || !connected(&phone, &desktop_id));
+        assert!(phone.service.connect(&desktop_id).await.is_err());
+        assert!(!connected(&desktop, &phone_id));
     });
 }
 

@@ -43,6 +43,8 @@ const APPROVAL_TIMEOUT: Duration = Duration::from_secs(180);
 const INVITE_LIFETIME: Duration = Duration::from_secs(300);
 const RECONNECT_EVERY: Duration = Duration::from_secs(20);
 const MAX_HANDSHAKES: usize = 16;
+/// Requests one device can have running here at once.
+const MAX_REQUESTS: usize = 8;
 const MAX_FAILURES: usize = 10;
 const FAILURE_WINDOW: Duration = Duration::from_secs(60);
 const INVITE_PREFIX: &str = "creacore-pair:";
@@ -110,6 +112,8 @@ struct Conn {
     /// device with the smaller id stays, on both sides.
     dialer: String,
     out: mpsc::Sender<Vec<u8>>,
+    /// Requests from the other device handled at once; more wait (and stop the reading).
+    busy: Arc<Semaphore>,
     pending: Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>,
     remote: Mutex<RemoteAccess>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
@@ -137,6 +141,8 @@ struct ListenerState {
 
 struct Inner {
     dir: PathBuf,
+    /// CreaCore's own folders: never reachable by other devices (`fs_api::Scope`).
+    protected: Vec<PathBuf>,
     identity: Identity,
     config: Mutex<NetConfig>,
     emit: Emit,
@@ -246,7 +252,9 @@ fn str_param<'a>(p: &'a Value, key: &str) -> AppResult<&'a str> {
 
 impl NetService {
     /// Loads the identity and settings from `dir` (the app's private config folder).
-    pub fn new(dir: PathBuf, emit: Emit) -> AppResult<Self> {
+    /// `protected`: CreaCore's own folders (config, data, cache, logs), which
+    /// no shared folder exposes.
+    pub fn new(dir: PathBuf, protected: &[PathBuf], emit: Emit) -> AppResult<Self> {
         let identity = Identity::load_or_create(&dir)?;
         let mut config = NetConfig::load(&dir);
         if config.device_name.trim().is_empty() {
@@ -254,6 +262,7 @@ impl NetService {
         }
         Ok(Self {
             inner: Arc::new(Inner {
+                protected: protected.iter().chain(std::iter::once(&dir)).map(|p| fs_api::protect(p)).collect(),
                 dir,
                 identity,
                 config: Mutex::new(config),
@@ -410,6 +419,9 @@ impl NetService {
         if !real.is_dir() {
             return Err(AppError::InvalidArgument("only folders can be shared".into()));
         }
+        if self.inner.protected.iter().any(|p| fs_api::under(&real, p)) {
+            return Err(AppError::InvalidArgument("CreaCore's own folders cannot be shared".into()));
+        }
         {
             let mut config = self.inner.config.lock().unwrap();
             if config.shares.iter().any(|s| s.name.eq_ignore_ascii_case(name)) {
@@ -510,9 +522,12 @@ impl NetService {
 
     fn blocked(&self, ip: IpAddr) -> bool {
         let mut failures = self.inner.failures.lock().unwrap();
-        let list = failures.entry(ip).or_default();
-        list.retain(|t| t.elapsed() < FAILURE_WINDOW);
-        list.len() >= MAX_FAILURES
+        // Forget addresses whose failures are all old, so the table stays small.
+        failures.retain(|_, list| {
+            list.retain(|t| t.elapsed() < FAILURE_WINDOW);
+            !list.is_empty()
+        });
+        failures.get(&ip).is_some_and(|list| list.len() >= MAX_FAILURES)
     }
 
     fn failed(&self, ip: IpAddr) {
@@ -523,7 +538,11 @@ impl NetService {
 
     async fn accept_loop(self, listener: TcpListener) {
         loop {
-            let Ok((stream, address)) = listener.accept().await else { continue };
+            let Ok((stream, address)) = listener.accept().await else {
+                // Out of sockets or similar: wait instead of spinning.
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                continue;
+            };
             if self.blocked(address.ip()) {
                 continue;
             }
@@ -556,8 +575,10 @@ impl NetService {
             if mode == Mode::Pair {
                 let mut invite = self.inner.invite.lock().unwrap();
                 match &result {
-                    // Used once: nobody else can pair with the same invitation.
-                    Ok(_) => *invite = None,
+                    // Used once: nobody else can pair with the same invitation. Two handshakes
+                    // that ran at the same time: only the first to finish keeps it.
+                    Ok(_) if invite.as_ref().map(|i| i.secret) == psk => *invite = None,
+                    Ok(_) => return Err(AppError::Command("the invitation was already used".into())),
                     Err(_) => {
                         if let Some(i) = invite.as_mut() {
                             i.failures += 1;
@@ -606,7 +627,7 @@ impl NetService {
                 "kind": "pair",
                 "peerId": peer_id,
                 "peerName": name,
-                "platform": platform,
+                "platform": clean_platform(&platform),
                 "code": code,
             }))
             .await;
@@ -621,7 +642,7 @@ impl NetService {
             id: peer_id.clone(),
             name,
             public_key: to_hex(&established.remote_static),
-            platform,
+            platform: clean_platform(&platform),
             addresses,
             allow_read: answer.allow_read || answer.allow_write,
             allow_write: answer.allow_write,
@@ -750,7 +771,7 @@ impl NetService {
             id: peer_id.clone(),
             name: clean_name(&name),
             public_key: to_hex(&established.remote_static),
-            platform,
+            platform: clean_platform(&platform),
             addresses: known,
             allow_read: allow_read || allow_write,
             allow_write,
@@ -819,7 +840,7 @@ impl NetService {
             let mut config = self.inner.config.lock().unwrap();
             if let Some(peer) = config.peer_mut(&peer_id) {
                 peer.name = clean_name(&name);
-                peer.platform = platform;
+                peer.platform = clean_platform(&platform);
                 if let (Some(addr), Some(p)) = (address, port) {
                     let at = SocketAddr::new(addr.ip(), p).to_string();
                     peer.addresses.retain(|a| a != &at);
@@ -848,6 +869,7 @@ impl NetService {
             peer_id: peer_id.clone(),
             dialer: if dialed { me.clone() } else { peer_id.clone() },
             out,
+            busy: Arc::new(Semaphore::new(MAX_REQUESTS)),
             pending: Mutex::new(HashMap::new()),
             remote: Mutex::new(RemoteAccess::default()),
             tasks: Mutex::new(Vec::new()),
@@ -857,6 +879,12 @@ impl NetService {
         // Two connections to the same device: both sides keep the one dialed by the smaller id.
         {
             let mut conns = self.inner.conns.lock().unwrap();
+            // Turned off while this connection was being made: it does not start.
+            if self.inner.listener.lock().unwrap().is_none() {
+                drop(conns);
+                conn.close();
+                return;
+            }
             let preferred = std::cmp::min(me.clone(), peer_id.clone());
             if let Some(existing) = conns.get(&peer_id) {
                 if existing.dialer == preferred || conn.dialer != preferred {
@@ -896,9 +924,11 @@ impl NetService {
                 let Ok(wire) = decode(&message) else { break };
                 match wire {
                     Wire::Req { id, m, p } => {
+                        let Ok(permit) = reader_conn.busy.clone().acquire_owned().await else { break };
                         let this = this.clone();
                         let conn = reader_conn.clone();
                         tauri::async_runtime::spawn(async move {
+                            let _permit = permit;
                             let result = this.handle_request(&conn.peer_id, &m, p).await;
                             let reply = match result {
                                 Ok(v) => Wire::Res { id, ok: true, v, e: String::new() },
@@ -979,7 +1009,7 @@ impl NetService {
         let (peer, shares) = {
             let config = self.inner.config.lock().unwrap();
             let peer = config.peer(peer_id).cloned().ok_or_else(|| AppError::Command("this device is no longer paired".into()))?;
-            (peer, config.shares.clone())
+            (peer, fs_api::Scope { shares: config.shares.clone(), protected: self.inner.protected.clone() })
         };
         let can_read = peer.allow_read || peer.allow_write;
         let need = |ok: bool, what: &str| if ok { Ok(()) } else { Err(AppError::Command(format!("{} has no {what} access here", self_name(&peer)))) };
@@ -989,7 +1019,7 @@ impl NetService {
         match method {
             "fs.shares" => {
                 need(can_read, "read")?;
-                Ok(json!(shares.iter().map(|s| s.name.clone()).collect::<Vec<_>>()))
+                Ok(json!(shares.shares.iter().map(|s| s.name.clone()).collect::<Vec<_>>()))
             }
             "fs.list" => {
                 need(can_read, "read")?;
@@ -1082,8 +1112,16 @@ fn self_name(peer: &Peer) -> String {
 
 /// Names come from the other device: plain text of reasonable length only.
 fn clean_name(name: &str) -> String {
-    let cleaned: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
+    // No control characters, and no invisible or direction-changing ones that could disguise a name.
+    let hidden = |c: &char| matches!(*c as u32, 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x2069 | 0xFEFF);
+    let cleaned: String = name.chars().filter(|c| !c.is_control() && !hidden(c)).take(64).collect();
     if cleaned.trim().is_empty() { "Unnamed device".into() } else { cleaned.trim().to_string() }
+}
+
+/// The other device's system name ("windows", "android"): a short word, or "unknown".
+fn clean_platform(platform: &str) -> String {
+    let ok = !platform.is_empty() && platform.len() <= 16 && platform.chars().all(|c| c.is_ascii_alphanumeric());
+    if ok { platform.to_string() } else { "unknown".into() }
 }
 
 fn parse_invite(code: &str) -> AppResult<InviteCode> {
