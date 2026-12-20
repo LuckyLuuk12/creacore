@@ -10,6 +10,9 @@ build/
 .env
 .env.*
 !.env.example
+# Signing keys (the Android release keystore lives outside the repository).
+*.jks
+*.keystore
 /src-tauri/resources/vscode-node-host.cjs
 
 # p2r3/convert build (scripts/build-convert.ts)

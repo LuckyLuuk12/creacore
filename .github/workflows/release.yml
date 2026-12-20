@@ -12,9 +12,15 @@
 #                                                 in-app updates from these releases
 #   variable CREACORE_DISCORD_CLIENT_ID           Discord application id built in
 #                                                 for Rich Presence
+#   secret   ANDROID_KEYSTORE                     release keystore (.jks), base64; without
+#                                                 it the Android APK is skipped
+#   secret   ANDROID_KEYSTORE_PASSWORD            its store password
+#   variable ANDROID_KEY_ALIAS                    the key's alias (a secret works too)
+#   secret   ANDROID_KEY_PASSWORD                 the key's password (often the same)
 # Order: check, version and draft, Windows build, publish (Windows only in
-# latest.json), then macOS and Linux upload into the published release and
-# latest.json is rewritten with every platform. Builds are in build.yml.
+# latest.json), then macOS, Linux and Android upload into the published
+# release and latest.json is rewritten with every platform. Desktop builds are
+# in build.yml; Android (an APK for arm64 and armv7 phones) is the android job.
 # Node and Bun versions come from package.json (volta and packageManager), the
 # same pins Volta uses locally.
 # See docs/decisions/0026-release-workflow.md.
@@ -139,6 +145,86 @@ jobs:
       release_id: ${{ needs.prepare.outputs.release_id }}
     secrets: inherit
 
+  # Android has no in-app updater: the APK is a download on the release page.
+  android:
+    name: Android
+    needs: prepare
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: 27.2.12479018
+      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE != '' }}
+    steps:
+      - name: Release keystore missing
+        if: env.HAS_KEYSTORE != 'true'
+        run: echo "::warning::No ANDROID_KEYSTORE secret, so no Android APK (an unsigned APK cannot be installed)."
+      - uses: actions/checkout@v5
+        if: env.HAS_KEYSTORE == 'true'
+      - uses: oven-sh/setup-bun@v2
+        if: env.HAS_KEYSTORE == 'true'
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@v5
+        if: env.HAS_KEYSTORE == 'true'
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - uses: actions/setup-java@v5
+        if: env.HAS_KEYSTORE == 'true'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Android NDK
+        if: env.HAS_KEYSTORE == 'true'
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        if: env.HAS_KEYSTORE == 'true'
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - uses: swatinem/rust-cache@v2
+        if: env.HAS_KEYSTORE == 'true'
+        with:
+          workspaces: './src-tauri -> target'
+          key: android
+      - if: env.HAS_KEYSTORE == 'true'
+        run: bun install --frozen-lockfile
+      - name: Stamp version ${{ needs.prepare.outputs.version }}
+        if: env.HAS_KEYSTORE == 'true'
+        run: bun scripts/release.ts apply ${{ needs.prepare.outputs.version }}
+      - name: Release keystore
+        if: env.HAS_KEYSTORE == 'true'
+        env:
+          ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || vars.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$ANDROID_KEYSTORE" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          # Read by gen/android/app/build.gradle.kts; never committed (gen/android/.gitignore).
+          {
+            echo "storeFile=$RUNNER_TEMP/release.jks"
+            echo "storePassword=$ANDROID_KEYSTORE_PASSWORD"
+            echo "keyAlias=$ANDROID_KEY_ALIAS"
+            echo "keyPassword=${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+          } > src-tauri/gen/android/keystore.properties
+      - name: Build APK
+        if: env.HAS_KEYSTORE == 'true'
+        env:
+          CREACORE_DISCORD_CLIENT_ID: ${{ vars.CREACORE_DISCORD_CLIENT_ID }}
+        run: bun run tauri android build --apk --target aarch64 --target armv7 --ci
+      - name: Upload APK
+        if: env.HAS_KEYSTORE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.prepare.outputs.release_id }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          apk=src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk
+          test -f "$apk" || { echo "No signed APK at $apk" >&2; exit 1; }
+          gh api -X POST "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=CreaCore_${VERSION}_android.apk" \
+            -H "Content-Type: application/vnd.android.package-archive" --input "$apk" --jq .browser_download_url
+
   publish:
     name: Publish release (Windows)
     needs: [prepare, windows]
@@ -164,7 +250,7 @@ jobs:
   # made it.
   complete:
     name: Complete release (all platforms)
-    needs: [prepare, publish, others]
+    needs: [prepare, publish, others, android]
     if: always() && needs.publish.result == 'success'
     runs-on: ubuntu-latest
     steps:
@@ -180,9 +266,9 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: bun scripts/release.ts updater-json
       - name: Report platforms that did not build
-        if: needs.others.result != 'success'
+        if: needs.others.result != 'success' || needs.android.result != 'success'
         run: |
-          echo "::warning::Some macOS or Linux builds failed; the release has Windows and whichever others finished."
+          echo "::warning::Some macOS, Linux or Android builds failed; the release has Windows and whichever others finished."
           exit 1
 
   discard:

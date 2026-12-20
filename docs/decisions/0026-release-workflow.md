@@ -1,7 +1,8 @@
 # 0026: Releases from main or master with computed versions
 
 **Context.** Every change on main or master should become a GitHub
-release with installers for Windows, macOS and Linux. The version must go
+release with installers for Windows, macOS and Linux, and an APK for
+Android. The version must go
 up by itself, and Windows installers (MSI) only accept MAJOR.MINOR.PATCH
 with major and minor at most 255 and patch at most 65535.
 
@@ -18,8 +19,16 @@ with major and minor at most 255 and patch at most 65535.
     platform that built, and fails the run if any did not.
   - Until then the updater on macOS and Linux finds no entry for its
     system; the app reads that as "no update yet", not as an error.
-  - A failed Windows build deletes the draft; a failed macOS or Linux build
-    leaves the release published without it.
+  - Android builds alongside too (the `android` job, not `build.yml`): a
+    release APK for arm64 and armv7 phones, signed with the keystore in the
+    secret `ANDROID_KEYSTORE` (base64 `.jks`) with `ANDROID_KEYSTORE_PASSWORD`,
+    `ANDROID_KEY_PASSWORD` (secrets) and `ANDROID_KEY_ALIAS` (a variable or secret). The job writes them into
+    `src-tauri/gen/android/keystore.properties` (ignored by git), which
+    `app/build.gradle.kts` reads. Without the keystore the job only warns:
+    an unsigned APK cannot be installed. Android has no in-app updater;
+    the APK (`CreaCore_<version>_android.apk`) is a download on the release.
+  - A failed Windows build deletes the draft; a failed macOS, Linux or
+    Android build leaves the release published without it.
 - The version is computed, not committed (`scripts/release.ts next`, logic
   and tests in `scripts/release/`):
   - the newest `v*` tag with its patch raised by one;
@@ -77,3 +86,7 @@ next version is derived from them.
   (SmartScreen warns).
 - The updater signing key pair is created and kept by the publisher
   (`bun tauri signer generate`); it is never in the repository.
+- The Android keystore is too (`keytool -genkeypair -v -keystore
+  release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias creacore`).
+  Every update must be signed with the same key, or phones refuse to
+  install it over the old version: keep a backup.
