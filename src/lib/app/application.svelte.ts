@@ -171,6 +171,8 @@ export class Application {
 			this.context.set(ContextKeys.isWindows, os === 'windows');
 			this.context.set(ContextKeys.isTauri, isTauri());
 			this.context.set(ContextKeys.isMobile, isMobile);
+			// Touch sizes on phones, whatever pointer the webview reports (tokens.css).
+			if (typeof document !== 'undefined') document.documentElement.classList.toggle('cc-touch', isMobile);
 			this.#trackInputFocus();
 
 			performance.mark('cc:logs');

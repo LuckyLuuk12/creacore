@@ -8,6 +8,9 @@
 	import MenuEntries from './MenuEntries.svelte';
 	import BrandMenu from './BrandMenu.svelte';
 	import { HoverMenus } from './hover-menus.svelte.ts';
+	import PhoneMenu from './PhoneMenu.svelte';
+	import PhoneTabs from './PhoneTabs.svelte';
+	import { compactLayout } from '#lib/core/platform/compact.svelte.ts';
 
 	const app = getApp();
 	/** Shared with the CreaCore card, so hovering moves between all title bar menus. */
@@ -51,11 +54,17 @@
 {/snippet}
 
 <ContainerMenu group="menubar" label="Menu Bar" {arrangement}>
-	<div class="menubar-area">
+	<div class="menubar-area" class:compact={compactLayout.active}>
 		<BrandMenu {menus} />
-		<Menubar.Root class="menubar" aria-label="Application menu" bind:value={barValue, (v) => menus.change(barValue(), v)}>
-			<CustomizableZone zone="menubar" group="menubar" items={visible} item={menu} />
-		</Menubar.Root>
+		{#if compactLayout.active}
+			<!-- Phones: the open file and how many are open, as in a phone browser; the menus as a full-screen sheet. -->
+			<PhoneTabs />
+			<PhoneMenu />
+		{:else}
+			<Menubar.Root class="menubar" aria-label="Application menu" bind:value={barValue, (v) => menus.change(barValue(), v)}>
+				<CustomizableZone zone="menubar" group="menubar" items={visible} item={menu} />
+			</Menubar.Root>
+		{/if}
 	</div>
 </ContainerMenu>
 
@@ -66,6 +75,10 @@
 		gap: var(--cc-space-2);
 		height: 100%;
 		padding: 0 var(--cc-space-2);
+	}
+	/* Phones: the logo only, the room goes to the open file. */
+	.menubar-area.compact :global(.cc-brand-name) {
+		display: none;
 	}
 	:global(.menubar) {
 		display: flex;

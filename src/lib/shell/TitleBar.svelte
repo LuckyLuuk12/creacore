@@ -75,6 +75,10 @@
 		grid-column: 1;
 		min-width: 0;
 	}
+	/* Phones: the logo on the left, the menu button on the right. */
+	.titlebar.compact :global(.menubar-area) {
+		grid-column: 1 / -1;
+	}
 	/* Phones: no room for the document title next to the menus. */
 	.title.hidden {
 		display: none;

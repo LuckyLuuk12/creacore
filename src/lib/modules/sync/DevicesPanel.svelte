@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Copy from '@lucide/svelte/icons/copy';
+	import Folder from '@lucide/svelte/icons/folder';
 	import FolderPlus from '@lucide/svelte/icons/folder-plus';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import Keyboard from '@lucide/svelte/icons/keyboard';
@@ -185,6 +186,14 @@
 	}
 
 	const isDesktopPeer = (p: PeerStatus) => DESKTOP_PLATFORMS.has(p.platform);
+
+	/** One line on what the device can do here and what it lets this device do. */
+	function summary(peer: PeerStatus): string {
+		const here = peer.allowWrite ? 'can edit your shared folders' : peer.allowRead ? 'can see your shared folders' : 'has no access to your files';
+		if (!peer.connected) return `Not connected · ${here}`;
+		const there = peer.remote.write ? 'you can edit its files' : peer.remote.read ? 'you can see its files' : 'you have no access to its files';
+		return `Connected · ${here}; ${there}`;
+	}
 </script>
 
 <div class="devices">
@@ -193,149 +202,186 @@
 	{:else if !status}
 		<p class="muted">Loading…</p>
 	{:else if !status.enabled}
-		<section class="intro">
-			<ShieldAlert size={20} aria-hidden="true" />
-			<div>
-				<h2>Device sync is off</h2>
-				<p>Pair CreaCore on your phone and computer to browse and edit each other's shared folders.</p>
-				<ul>
-					<li>Only devices you pair and approve can connect.</li>
-					<li>They only see the folders you share, with the access you choose.</li>
-					<li>Connections are encrypted. Turn sync off any time to disconnect everything.</li>
-				</ul>
-				<Button variant="primary" onclick={turnOn}><Power size={14} aria-hidden="true" /> Turn On Sync</Button>
-			</div>
+		<section class="card intro">
+			<ShieldAlert size={28} aria-hidden="true" />
+			<h2>Device sync is off</h2>
+			<p>Pair CreaCore on your phone and computer to browse and edit each other's shared folders.</p>
+			<ul>
+				<li>Only devices you pair and approve can connect.</li>
+				<li>They only see the folders you share, with the access you choose.</li>
+				<li>Connections are encrypted. Turn sync off any time to disconnect everything.</li>
+			</ul>
+			<Button variant="primary" onclick={turnOn}><Power size={14} aria-hidden="true" /> Turn On Sync</Button>
 		</section>
 	{:else}
-		<section class="me">
-			<div class="row">
-				<span class="name">{status.deviceName}</span>
-				<button type="button" class="icon" aria-label="Rename this device" title="Rename this device" onclick={rename}><Pencil size={13} /></button>
+		<!-- This device, and the one-tap way to turn everything off. -->
+		<section class="card me">
+			<div class="me-row">
+				<span class="dot on" aria-hidden="true"></span>
+				<div class="grow">
+					<div class="title-row">
+						<span class="name">{status.deviceName}</span>
+						<button type="button" class="icon" aria-label="Rename this device" title="Rename this device" onclick={rename}><Pencil size={13} /></button>
+					</div>
+					<p class="muted small">
+						{status.listening ? `Sync is on · ${addresses.join(', ') || 'no network'}, port ${status.port}` : 'Sync is on · not listening'}
+					</p>
+				</div>
+				<button type="button" class="switch" role="switch" aria-checked="true" aria-label="Sync (turn off to disconnect all devices)" title="Turn off: disconnect all devices" onclick={turnOff}>
+					<span></span>
+				</button>
 			</div>
-			<p class="muted small">
-				{status.listening ? `Reachable at ${addresses.join(', ') || 'no network'}, port ${status.port}` : 'Not listening'}
-			</p>
-			<Button variant="danger" size="sm" onclick={turnOff}><Power size={13} aria-hidden="true" /> Disconnect All and Turn Off</Button>
 		</section>
 
 		<section>
 			<h3>Add a device</h3>
-			{#if pairing}
-				<p class="pairing">
-					{#if sync.pairing?.code}
-						Approve on "{sync.pairing.peerName}": it should show <strong>{sync.pairing.code}</strong>.
-					{:else}
-						Connecting…
-					{/if}
-				</p>
-			{:else if adding === 'invite' && invite}
-				<div class="invite">
-					<div class="qr" aria-label="Pairing QR code">{@html invite.qrSvg}</div>
-					<p class="small">
-						On the other device open Devices and choose <strong>Scan Code</strong>, or copy this code to it and choose <strong>Enter Code</strong>.
-						It works once, for {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')} more.
+			<div class="card">
+				{#if pairing}
+					<p class="pairing">
+						{#if sync.pairing?.code}
+							Approve on "{sync.pairing.peerName}": it should show <strong>{sync.pairing.code}</strong>.
+						{:else}
+							Connecting…
+						{/if}
 					</p>
+				{:else if adding === 'invite' && invite}
+					<div class="invite">
+						<div class="qr" aria-label="Pairing QR code">{@html invite.qrSvg}</div>
+						<p class="small center">
+							On the other device open Devices and choose <strong>Scan Code</strong>, or copy this code to it and choose <strong>Enter Code</strong>.
+						</p>
+						<p class="small center muted">Works once, for {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')} more.</p>
+						<div class="actions center">
+							<Button size="sm" onclick={copyCode}><Copy size={13} aria-hidden="true" /> Copy Code</Button>
+							<Button size="sm" variant="ghost" onclick={closeAdding}>Cancel</Button>
+						</div>
+					</div>
+				{:else if adding === 'scan'}
+					<QrScanner onresult={(c) => void usePairingCode(c)} oncancel={closeAdding} />
+				{:else if adding === 'enter'}
+					<textarea bind:value={code} rows="3" placeholder="Paste the code (creacore-pair:…)" spellcheck="false" autocapitalize="off"></textarea>
 					<div class="actions">
-						<Button size="sm" onclick={copyCode}><Copy size={13} aria-hidden="true" /> Copy Code</Button>
+						<Button size="sm" variant="primary" disabled={!code.trim()} onclick={() => usePairingCode(code)}>Pair</Button>
 						<Button size="sm" variant="ghost" onclick={closeAdding}>Cancel</Button>
 					</div>
-				</div>
-			{:else if adding === 'scan'}
-				<QrScanner onresult={(c) => void usePairingCode(c)} oncancel={closeAdding} />
-			{:else if adding === 'enter'}
-				<textarea bind:value={code} rows="3" placeholder="Paste the code (creacore-pair:…)" spellcheck="false" autocapitalize="off"></textarea>
-				<div class="actions">
-					<Button size="sm" variant="primary" disabled={!code.trim()} onclick={() => usePairingCode(code)}>Pair</Button>
-					<Button size="sm" variant="ghost" onclick={closeAdding}>Cancel</Button>
-				</div>
-			{:else}
-				<div class="actions">
-					{#if !isMobile}
-						<Button size="sm" variant="primary" onclick={showInvite}><QrCode size={13} aria-hidden="true" /> Show Pairing Code</Button>
-					{/if}
-					{#if canScan}
-						<Button size="sm" variant={isMobile ? 'primary' : 'secondary'} onclick={() => (adding = 'scan')}><ScanLine size={13} aria-hidden="true" /> Scan Code</Button>
-					{/if}
-					<Button size="sm" onclick={() => (adding = 'enter')}><Keyboard size={13} aria-hidden="true" /> Enter Code</Button>
-					{#if isMobile}
-						<Button size="sm" onclick={showInvite}><QrCode size={13} aria-hidden="true" /> Show Code</Button>
-					{/if}
-				</div>
-			{/if}
+				{:else}
+					<div class="tiles">
+						{#if canScan}
+							<button type="button" class="tile" class:primary={isMobile} onclick={() => (adding = 'scan')}>
+								<ScanLine size={22} aria-hidden="true" /><span>Scan code</span>
+							</button>
+						{/if}
+						<button type="button" class="tile" class:primary={!isMobile} onclick={showInvite}>
+							<QrCode size={22} aria-hidden="true" /><span>Show code</span>
+						</button>
+						<button type="button" class="tile" onclick={() => (adding = 'enter')}>
+							<Keyboard size={22} aria-hidden="true" /><span>Enter code</span>
+						</button>
+					</div>
+					<p class="muted small hint">One device shows a code, the other scans or enters it. Both must be on the same network with sync on.</p>
+				{/if}
+			</div>
 		</section>
 
 		<section>
 			<h3>Paired devices</h3>
 			{#each status.peers as peer (peer.id)}
 				{@const Icon = isDesktopPeer(peer) ? Laptop : Smartphone}
-				<article class="peer">
-					<div class="row">
-						<Icon size={16} aria-hidden="true" />
-						<span class="name">{peer.name}</span>
-						<span class="dot" class:on={peer.connected} title={peer.connected ? 'Connected' : 'Not connected'}></span>
+				<article class="card peer">
+					<div class="peer-head">
+						<span class="avatar"><Icon size={18} aria-hidden="true" /></span>
+						<div class="grow">
+							<div class="title-row">
+								<span class="name">{peer.name}</span>
+								<span class="dot" class:on={peer.connected} aria-hidden="true"></span>
+							</div>
+							<p class="muted small">{summary(peer)}</p>
+						</div>
 					</div>
-					<div class="actions">
-						{#if peer.connected && peer.remote.read}
-							<Button size="sm" variant="primary" onclick={() => app.run('sync.browse', peer.id)}><FolderOpen size={13} aria-hidden="true" /> Browse</Button>
-						{/if}
-						{#if peer.connected && !peer.remote.read}
-							<Button size="sm" onclick={() => ask(peer, false)}>Ask to See Files</Button>
-						{/if}
-						{#if peer.connected && peer.remote.read && !peer.remote.write}
-							<Button size="sm" onclick={() => ask(peer, true)}>Ask to Edit</Button>
-						{/if}
-						{#if peer.connected}
-							<Button size="sm" variant="ghost" onclick={() => net.disconnect(peer.id)}>Disconnect</Button>
-						{:else}
-							<Button size="sm" variant="ghost" onclick={() => net.connect(peer.id).catch(fail(`Could not reach "${peer.name}"`))}>Connect</Button>
-						{/if}
-						<button type="button" class="icon" aria-label="Forget {peer.name}" title="Forget this device" onclick={() => forget(peer)}><Trash2 size={13} /></button>
-					</div>
-					<fieldset>
-						<legend class="small muted">On this device it may:</legend>
-						<label><input type="checkbox" checked={peer.allowRead} onchange={(e) => setAccess(peer, e.currentTarget.checked, e.currentTarget.checked && peer.allowWrite)} /> See my shared folders</label>
-						<label><input type="checkbox" checked={peer.allowWrite} onchange={(e) => setAccess(peer, peer.allowRead || e.currentTarget.checked, e.currentTarget.checked)} /> Edit my shared folders</label>
+
+					{#if peer.connected}
+						<div class="actions">
+							{#if peer.remote.read}
+								<Button size="sm" variant="primary" onclick={() => app.run('sync.browse', peer.id)}><FolderOpen size={13} aria-hidden="true" /> Browse Files</Button>
+							{:else}
+								<Button size="sm" onclick={() => ask(peer, false)}>Ask to See Files</Button>
+							{/if}
+							{#if peer.remote.read && !peer.remote.write}
+								<Button size="sm" onclick={() => ask(peer, true)}>Ask to Edit</Button>
+							{/if}
+						</div>
+					{/if}
+
+					<fieldset class="access">
+						<legend>On this device, {peer.name} may</legend>
+						<label class="toggle-row">
+							<span>See my shared folders</span>
+							<input type="checkbox" role="switch" checked={peer.allowRead} onchange={(e) => setAccess(peer, e.currentTarget.checked, e.currentTarget.checked && peer.allowWrite)} />
+						</label>
+						<label class="toggle-row">
+							<span>Edit my shared folders</span>
+							<input type="checkbox" role="switch" checked={peer.allowWrite} onchange={(e) => setAccess(peer, peer.allowRead || e.currentTarget.checked, e.currentTarget.checked)} />
+						</label>
 					</fieldset>
+
+					<div class="footer">
+						{#if peer.connected}
+							<button type="button" class="link" onclick={() => net.disconnect(peer.id)}>Disconnect</button>
+						{:else}
+							<button type="button" class="link" onclick={() => net.connect(peer.id).catch(fail(`Could not reach "${peer.name}"`))}>Connect</button>
+						{/if}
+						<button type="button" class="link danger" onclick={() => forget(peer)}><Trash2 size={13} aria-hidden="true" /> Forget</button>
+					</div>
 				</article>
 			{:else}
-				<p class="muted small">No devices yet.</p>
+				<p class="muted small empty">No devices yet. Add one above.</p>
 			{/each}
 		</section>
 
 		<section>
 			<h3>Shared folders</h3>
-			{#each status.shares as share (share.name)}
-				<div class="share">
-					<span class="text">
-						<span class="name">{share.name}</span>
-						<span class="muted small">{share.path}</span>
-					</span>
-					<button type="button" class="icon" aria-label="Stop sharing {share.name}" title="Stop sharing" onclick={() => unshare(share.name)}><Trash2 size={13} /></button>
+			<div class="card list">
+				{#each status.shares as share (share.name)}
+					<div class="share">
+						<Folder size={16} aria-hidden="true" />
+						<span class="grow text">
+							<span class="name">{share.name}</span>
+							<span class="muted small path">{share.path}</span>
+						</span>
+						<button type="button" class="icon" aria-label="Stop sharing {share.name}" title="Stop sharing" onclick={() => unshare(share.name)}><Trash2 size={14} /></button>
+					</div>
+				{:else}
+					<p class="muted small">Nothing is shared: paired devices see no files on this device.</p>
+				{/each}
+				<div class="actions">
+					<Button size="sm" onclick={addShare}><FolderPlus size={13} aria-hidden="true" /> Share a Folder</Button>
 				</div>
-			{:else}
-				<p class="muted small">Nothing is shared: paired devices see no files here.</p>
-			{/each}
-			<Button size="sm" onclick={addShare}><FolderPlus size={13} aria-hidden="true" /> Share a Folder</Button>
+			</div>
 		</section>
 	{/if}
 </div>
 
 <style>
 	.devices {
+		display: flex;
+		flex-direction: column;
+		gap: var(--cc-space-4, 16px);
 		height: 100%;
 		overflow-y: auto;
 		padding: var(--cc-space-3);
 		font-size: var(--cc-font-size-md);
 	}
-	section + section {
-		margin-top: var(--cc-space-4, 16px);
+	section {
+		display: flex;
+		flex-direction: column;
+		gap: var(--cc-space-2);
 	}
 	h2 {
-		margin: 0 0 var(--cc-space-2);
+		margin: 0;
 		font-size: var(--cc-font-size-lg, 15px);
 	}
 	h3 {
-		margin: 0 0 var(--cc-space-2);
+		margin: 0 0 0 2px;
 		font-size: var(--cc-font-size-sm);
 		font-weight: 600;
 		text-transform: uppercase;
@@ -343,20 +389,16 @@
 		color: var(--cc-fg-muted);
 	}
 	p {
-		margin: 0 0 var(--cc-space-2);
+		margin: 0;
 	}
-	ul {
-		margin: 0 0 var(--cc-space-3);
-		padding-left: 18px;
-		color: var(--cc-fg-muted);
-	}
-	.intro {
+	.card {
 		display: flex;
-		gap: var(--cc-space-2);
-	}
-	.intro > :global(svg) {
-		flex: none;
-		color: var(--cc-accent);
+		flex-direction: column;
+		gap: var(--cc-space-3);
+		padding: var(--cc-space-3);
+		border: var(--cc-border-width) solid var(--cc-border);
+		border-radius: var(--cc-radius-md);
+		background: var(--cc-bg-elevated);
 	}
 	.muted {
 		color: var(--cc-fg-muted);
@@ -364,10 +406,12 @@
 	.small {
 		font-size: var(--cc-font-size-sm);
 	}
-	.row {
-		display: flex;
-		align-items: center;
-		gap: var(--cc-space-2);
+	.center {
+		text-align: center;
+		justify-content: center;
+	}
+	.grow {
+		flex: 1;
 		min-width: 0;
 	}
 	.name {
@@ -376,30 +420,102 @@
 		white-space: nowrap;
 		font-weight: 600;
 	}
-	.me {
+	.title-row {
 		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		gap: var(--cc-space-1);
+		align-items: center;
+		gap: var(--cc-space-2);
+		min-width: 0;
 	}
 	.actions {
 		display: flex;
 		flex-wrap: wrap;
 		gap: var(--cc-space-2);
-		margin: var(--cc-space-2) 0;
 	}
-	.icon {
-		display: inline-flex;
-		padding: 4px;
-		border: none;
-		border-radius: var(--cc-radius-sm);
-		background: none;
+
+	/* Off */
+	.intro {
+		align-items: flex-start;
+	}
+	.intro > :global(svg) {
+		color: var(--cc-accent);
+	}
+	.intro ul {
+		margin: 0;
+		padding-left: 18px;
 		color: var(--cc-fg-muted);
+		line-height: 1.5;
+	}
+
+	/* This device */
+	.me-row {
+		display: flex;
+		align-items: center;
+		gap: var(--cc-space-3);
+	}
+	.dot {
+		flex: none;
+		width: 8px;
+		height: 8px;
+		border-radius: 50%;
+		background: var(--cc-fg-muted);
+		opacity: 0.5;
+	}
+	.dot.on {
+		background: #2ea043;
+		opacity: 1;
+	}
+	.switch {
+		position: relative;
+		flex: none;
+		width: 44px;
+		height: 24px;
+		padding: 0;
+		border: none;
+		border-radius: 12px;
+		background: var(--cc-accent);
 		cursor: pointer;
 	}
-	.icon:hover {
-		background: var(--cc-bg-hover);
+	.switch span {
+		position: absolute;
+		top: 3px;
+		right: 3px;
+		width: 18px;
+		height: 18px;
+		border-radius: 50%;
+		background: #fff;
+	}
+
+	/* Adding */
+	.tiles {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+		gap: var(--cc-space-2);
+	}
+	.tile {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		min-height: 72px;
+		padding: var(--cc-space-2);
+		border: var(--cc-border-width) solid var(--cc-border-strong);
+		border-radius: var(--cc-radius-md);
+		background: var(--cc-bg-panel);
 		color: var(--cc-fg);
+		font-size: var(--cc-font-size-sm);
+		cursor: pointer;
+	}
+	.tile:hover {
+		background: var(--cc-bg-hover);
+	}
+	.tile.primary {
+		border-color: var(--cc-accent);
+		background: var(--cc-accent);
+		color: var(--cc-fg-on-accent, #fff);
+	}
+	.hint {
+		line-height: 1.4;
 	}
 	.invite {
 		display: flex;
@@ -434,68 +550,140 @@
 		font-size: 1.2em;
 		letter-spacing: 0.08em;
 	}
-	.peer {
-		padding: var(--cc-space-2);
-		border: var(--cc-border-width) solid var(--cc-border);
-		border-radius: var(--cc-radius-md);
+
+	/* Devices */
+	.peer-head {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--cc-space-3);
 	}
-	.peer + .peer {
-		margin-top: var(--cc-space-2);
+	.peer-head p {
+		margin-top: 2px;
+		line-height: 1.4;
 	}
-	.peer :global(svg) {
+	.avatar {
+		display: inline-flex;
 		flex: none;
-		color: var(--cc-fg-muted);
-	}
-	.dot {
-		flex: none;
-		width: 8px;
-		height: 8px;
-		margin-left: auto;
+		align-items: center;
+		justify-content: center;
+		width: 34px;
+		height: 34px;
 		border-radius: 50%;
-		background: var(--cc-fg-muted);
-		opacity: 0.5;
+		background: var(--cc-bg-active);
+		color: var(--cc-fg);
 	}
-	.dot.on {
-		background: #2ea043;
-		opacity: 1;
-	}
-	fieldset {
+	.access {
 		display: flex;
 		flex-direction: column;
-		gap: 4px;
 		margin: 0;
 		padding: 0;
 		border: none;
+		border-top: var(--cc-border-width) solid var(--cc-border);
 	}
-	legend {
-		margin-bottom: 4px;
-		padding: 0;
+	.access legend {
+		float: left;
+		width: 100%;
+		padding: var(--cc-space-2) 0 var(--cc-space-1);
+		color: var(--cc-fg-muted);
+		font-size: var(--cc-font-size-sm);
 	}
-	label {
+	.toggle-row {
 		display: flex;
 		align-items: center;
-		gap: 6px;
+		justify-content: space-between;
+		gap: var(--cc-space-3);
+		min-height: 32px;
+		cursor: pointer;
+	}
+	.toggle-row input {
+		width: 18px;
+		height: 18px;
+		accent-color: var(--cc-accent);
+	}
+	.footer {
+		display: flex;
+		gap: var(--cc-space-3);
+		padding-top: var(--cc-space-2);
+		border-top: var(--cc-border-width) solid var(--cc-border);
+	}
+	.link {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 2px 0;
+		border: none;
+		background: none;
+		color: var(--cc-fg-muted);
+		font-size: var(--cc-font-size-sm);
+		cursor: pointer;
+	}
+	.link:hover {
+		color: var(--cc-fg);
+	}
+	.link.danger:hover {
+		color: var(--cc-error, #e5484d);
+	}
+	.empty {
+		padding: 0 2px;
+	}
+
+	/* Shared folders */
+	.list {
+		gap: var(--cc-space-2);
 	}
 	.share {
 		display: flex;
 		align-items: center;
-		gap: var(--cc-space-2);
-		margin-bottom: var(--cc-space-2);
+		gap: var(--cc-space-3);
+	}
+	.share > :global(svg) {
+		flex: none;
+		color: var(--cc-accent);
 	}
 	.text {
 		display: flex;
 		flex-direction: column;
-		flex: 1;
-		min-width: 0;
 	}
-	.text .small {
+	.path {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
+	.icon {
+		display: inline-flex;
+		flex: none;
+		padding: 6px;
+		border: none;
+		border-radius: var(--cc-radius-sm);
+		background: none;
+		color: var(--cc-fg-muted);
+		cursor: pointer;
+	}
+	.icon:hover {
+		background: var(--cc-bg-hover);
+		color: var(--cc-fg);
+	}
+	/* Fingers: on touch screens and phones. */
 	@media (pointer: coarse) {
-		label {
+		.toggle-row {
+			min-height: 44px;
+		}
+		.link {
 			min-height: 36px;
 		}
+		.toggle-row input {
+			width: 22px;
+			height: 22px;
+		}
+	}
+	:global(.cc-touch) .toggle-row {
+		min-height: 44px;
+	}
+	:global(.cc-touch) .link {
+		min-height: 36px;
+	}
+	:global(.cc-touch) .toggle-row input {
+		width: 22px;
+		height: 22px;
 	}
 </style>

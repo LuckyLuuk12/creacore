@@ -18,6 +18,8 @@
 	/** The phone layout puts the toolbar at the bottom, as a tab bar within thumb reach. */
 	const compact = $derived(compactLayout.active);
 	const toolbarPosition = $derived(compact ? 'bottom' : app.settings.get('workbench.toolbar.position'));
+	/** Phones in "pages" mode: the title bar names the open file, the tab bar goes. */
+	const pages = $derived(compact && app.settings.get('workbench.phoneTabs') !== 'tabs');
 	const statusBarVisible = $derived(app.settings.get('workbench.statusBar.visible'));
 </script>
 
@@ -26,7 +28,7 @@
 	body, the status bar. A vertical toolbar is a column of the body, on the
 	left (default, like an activity bar) or on the right.
 -->
-<div class="shell" class:compact>
+<div class="shell" class:compact class:pages>
 	<div class="titlebar-row"><TitleBar /></div>
 	{#if toolbarVisible && toolbarPosition === 'top'}
 		<div class="toolbar-row"><Toolbar /></div>
@@ -62,6 +64,12 @@
 	.titlebar-row {
 		flex: none;
 		height: var(--cc-size-menubar);
+	}
+	.compact .titlebar-row {
+		height: 52px;
+	}
+	.pages :global(.cc-editor-dock .dv-tabs-and-actions-container) {
+		display: none;
 	}
 	.toolbar-row.bottom {
 		height: 52px;

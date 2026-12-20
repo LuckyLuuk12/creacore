@@ -7,8 +7,9 @@ give anyone on the same network (or a paired device beyond what it was
 given) access to the system.
 
 **Decision.**
-- The Sync module (`modules/sync`) is off by default, and the network is
-  off until the user turns it on in the Devices panel, after a warning.
+- The Sync module (`modules/sync`) is on by default on phones only (on
+  computers it is turned on in Plugins). Either way the network is off
+  until the user turns it on in the Devices panel, after a warning.
   "Disconnect All and Turn Off" closes every connection and the listener.
   The listener only runs while the module is loaded (`net_start`/`net_stop`).
 - `src-tauri/src/net` holds the service. Each install has a Curve25519 key

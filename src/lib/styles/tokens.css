@@ -50,6 +50,18 @@
 	--cc-duration-fast: 80ms;
 }
 
+/* Touch screens and phones: buttons (undo, redo, tools) and tabs big enough for a finger. */
+:root.cc-touch {
+	--cc-size-control: 38px;
+	--cc-size-tab: 44px;
+}
+@media (pointer: coarse) {
+	:root {
+		--cc-size-control: 38px;
+		--cc-size-tab: 44px;
+	}
+}
+
 :root,
 :root[data-theme='dark'] {
 	color-scheme: dark;

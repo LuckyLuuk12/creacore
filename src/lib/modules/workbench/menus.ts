@@ -2,6 +2,7 @@ import type { MenuDefinition, MenuEntry } from '#lib/core/menus/menu-registry.ts
 import { MenuIds } from '#lib/core/menus/menu-registry.ts';
 import { ToolbarZones, type ToolbarItem } from '#lib/core/toolbar/toolbar-registry.ts';
 import ThemeButton from '#lib/shell/ThemeButton.svelte';
+import { isMobile } from '#lib/core/platform/platform.ts';
 
 export const WorkbenchMenus = {
 	file: 'file',
@@ -94,9 +95,10 @@ export const workbenchToolbarItems: ToolbarItem[] = [
 	{ id: 'workbench.commandPalette', label: 'Command Palette', zone: ToolbarZones.end, order: 10, command: 'workbench.showCommands', hiddenByDefault: true },
 	{ id: 'workbench.toggleBottomPanel', label: 'Toggle Bottom Panel', zone: ToolbarZones.end, order: 15, command: 'workbench.toggleBottomCollapse', hiddenByDefault: true },
 	// Toggles light and dark; a theme list once custom themes exist.
-	{ id: 'workbench.toggleTheme', label: 'Color Theme', zone: ToolbarZones.end, order: 20, component: ThemeButton, simple: true },
+	{ id: 'workbench.toggleTheme', label: 'Color Theme', zone: ToolbarZones.end, order: 20, component: ThemeButton },
 	// Phones: one tap between the simple file explorer and viewer, and every editor.
 	{ id: 'workbench.phoneEditing', label: 'Editing Tools', zone: ToolbarZones.end, order: 27, command: 'workbench.togglePhoneEditing', toggled: 'phoneEditing', simple: true },
-	{ id: 'workbench.plugins', label: 'Plugins', zone: ToolbarZones.end, order: 28, command: 'preferences.openPlugins', hiddenByDefault: true },
+	// Phones have no other quick way to the plugins (the menus are a sheet).
+	{ id: 'workbench.plugins', label: 'Plugins', zone: ToolbarZones.end, order: 28, command: 'preferences.openPlugins', hiddenByDefault: !isMobile, simple: true },
 	{ id: 'workbench.settings', label: 'Settings', zone: ToolbarZones.end, order: 30, command: 'preferences.openSettings', simple: true }
 ];

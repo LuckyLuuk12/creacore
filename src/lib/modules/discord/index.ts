@@ -33,6 +33,8 @@ export const discordModule: ModuleDefinition = {
 	name: 'Discord Rich Presence',
 	category: 'Integrations',
 	description: 'Shows what you are working on in your Discord status.',
+	// Shares what you work on with others: only after you turn it on in Plugins.
+	enabledByDefault: false,
 	activation: 'startup',
 
 	register(ctx) {

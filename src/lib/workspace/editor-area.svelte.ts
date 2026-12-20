@@ -77,6 +77,8 @@ export class EditorAreaService implements Disposable {
 	#api: DockviewApi | undefined;
 	#disposables = new DisposableStore();
 	#restoring = false;
+	/** View ids, the most recently active first (may hold closed ones). */
+	#recent: string[] = [];
 
 	activeViewId = $state<string | undefined>(undefined);
 	/** Bumped whenever views are added/removed, for reactive consumers. */
@@ -364,6 +366,25 @@ export class EditorAreaService implements Disposable {
 		this.#api?.getPanel(viewId)?.api.setActive();
 	}
 
+	/** Open views, the most recently active first. */
+	get recentViewIds(): string[] {
+		const open = this.viewIds;
+		return [...this.#recent.filter((id) => open.includes(id)), ...open.filter((id) => !this.#recent.includes(id))];
+	}
+
+	/**
+	 * "Back" as in a phone browser: closes the active view (asking about
+	 * unsaved changes) and shows the one active before it. False, doing
+	 * nothing, when fewer than two views are open.
+	 */
+	goBack(): boolean {
+		const current = this.activeViewId;
+		const previous = this.recentViewIds.find((id) => id !== current);
+		if (!current || !previous) return false;
+		void this.closeView(current).then((closed) => closed && this.activate(previous));
+		return true;
+	}
+
 	/** Activates the next/previous tab in the active group. */
 	cycle(delta: 1 | -1): void {
 		const group = this.#api?.activeGroup;
@@ -490,6 +511,7 @@ export class EditorAreaService implements Disposable {
 
 	#setActive(viewId: string | undefined): void {
 		this.activeViewId = viewId;
+		if (viewId) this.#recent = [viewId, ...this.#recent.filter((id) => id !== viewId && this.#api?.getPanel(id))].slice(0, 100);
 		const document = viewId ? this.#documentOfView(viewId) : undefined;
 		const { context } = this.deps;
 		context.set(ContextKeys.activeEditor, viewId);

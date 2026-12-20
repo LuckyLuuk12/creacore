@@ -65,3 +65,22 @@ the `workbench.phoneEditing` setting, off by default; never on computers):
 - Text, Markdown and HTML are edited as usual. The Editing Tools button in
   the toolbar switches simple mode off and on in one tap; on computers the
   viewer is an "Open With" choice.
+
+## Open files on phones
+
+Phones show open files as a phone browser shows pages (`workbench.phoneTabs`,
+default `pages`; `tabs` brings back the tab bar):
+
+- The title bar holds the logo, the open file's name, a box with the number
+  of open files and the menu button (`shell/PhoneTabs.svelte`,
+  `shell/PhoneMenu.svelte`). The number opens all files as a two-column grid
+  of cards (pictures as thumbnails) to switch, close or add one.
+- Back closes the open file and shows the one active before it
+  (`EditorAreaService.goBack`, by most recent use); with one file left it
+  goes on to Android.
+- Buttons and tabs are finger sized (`--cc-size-control`, `--cc-size-tab`) on
+  phones (`cc-touch` class) and touch screens.
+- The viewer steps through every file of the folder: files it cannot show
+  are a card with an Open button, so swiping never stops. Its arrows fade
+  after 2.5 seconds without touching, and the audio player sits at the
+  bottom, clear of them.

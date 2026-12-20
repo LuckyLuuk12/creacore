@@ -15,6 +15,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'workbench.iconTheme': 'material' | 'minimal' | 'none';
 		'workbench.keybindings': UserKeybinding[];
 		'workbench.phoneEditing': boolean;
+		'workbench.phoneTabs': 'pages' | 'tabs';
 	}
 }
 
@@ -28,6 +29,19 @@ export const workbenchSettings = (app: Application): AnySettingDefinition[] => [
 		category: 'Appearance',
 		type: 'boolean',
 		default: false
+	},
+	{
+		key: 'workbench.phoneTabs',
+		title: 'Open Files on Phones',
+		description:
+			'Pages (default): like a phone browser. The title bar shows the open file and how many are open (tap the number to see them all), and back closes the file and returns to the one before it. Tabs: the tab bar, as on computers. Has no effect on computers.',
+		category: 'Appearance',
+		type: 'enum',
+		default: 'pages',
+		options: [
+			{ value: 'pages', label: 'Pages' },
+			{ value: 'tabs', label: 'Tabs' }
+		]
 	},
 	{
 		key: 'workbench.colorTheme',

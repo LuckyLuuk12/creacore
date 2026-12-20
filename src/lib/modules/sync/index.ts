@@ -62,15 +62,17 @@ async function answerPrompt(app: Application, prompt: Prompt): Promise<void> {
 /**
  * Device sync: pair CreaCore on a phone and a computer (QR code or a copied
  * code), then browse and edit each other's shared folders, with access
- * chosen per device. Opt-in: the module is off until enabled, and the
- * network itself is off until turned on in the Devices panel.
+ * chosen per device. On by default on phones only (computers turn it on
+ * in Plugins); the network itself is off until turned on in Devices.
  */
 export const syncModule: ModuleDefinition = {
 	id: 'sync',
 	name: 'Device Sync',
 	category: 'Tools',
 	description: 'Pair with CreaCore on your phone or another computer and edit each other\'s shared folders. Encrypted, off until you turn it on.',
-	enabledByDefault: false,
+	// Phones have it from the start (most people pair their phone); computers after
+	// turning it on in Plugins. Either way the network stays off until turned on.
+	enabledByDefault: isMobile,
 	activation: 'startup',
 
 	register({ app, subscriptions: subs, id }) {

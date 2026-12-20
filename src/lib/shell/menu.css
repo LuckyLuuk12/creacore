@@ -111,3 +111,15 @@
 		min-height: 40px;
 	}
 }
+
+/* Touch screens: menus fit the screen and their rows are easy to tap. */
+@media (pointer: coarse) {
+	.cc-menu-content {
+		max-width: calc(100vw - 16px);
+		max-height: calc(100dvh - 32px);
+	}
+	.cc-menu-item {
+		height: 40px;
+		font-size: var(--cc-font-size-md);
+	}
+}
