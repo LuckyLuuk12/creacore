@@ -19,7 +19,7 @@
 	import FileIcon from '#lib/components/ui/FileIcon.svelte';
 	import SearchInput from '#lib/components/ui/SearchInput.svelte';
 	import { join } from '#lib/core/paths/paths.ts';
-	import { isMobile } from '#lib/core/platform/platform.ts';
+	import { isMobile, isTauri } from '#lib/core/platform/platform.ts';
 	import { onBack } from '#lib/core/platform/back.ts';
 	import { compactLayout } from '#lib/core/platform/compact.svelte.ts';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
@@ -243,8 +243,8 @@
 		const entries = model.selectedEntries();
 		if (!entries.length) return;
 		const what = entries.length === 1 ? `"${entries[0]!.name}"` : `${entries.length} items`;
-		// Phones have no trash: deleting is always permanent there.
-		const forever = permanent || isMobile;
+		// Phones and browsers have no trash: deleting is always permanent there.
+		const forever = permanent || isMobile || !isTauri();
 		const answer = await app.dialogs.confirm({
 			title: forever ? `Delete ${what} permanently?` : `Move ${what} to the trash?`,
 			message: forever ? 'This cannot be undone.' : undefined,

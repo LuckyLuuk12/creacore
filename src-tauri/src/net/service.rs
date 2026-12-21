@@ -25,6 +25,7 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::async_runtime::JoinHandle;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot, Semaphore};
 
@@ -32,6 +33,7 @@ use super::channel::{self, Mode, Transport};
 use super::config::{NetConfig, Peer};
 use super::fs_api;
 use super::identity::{device_id, from_hex, to_hex, Identity};
+use super::webrtc;
 use crate::error::{AppError, AppResult};
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -97,6 +99,10 @@ struct InviteCode {
     p: u16,
     /// The one-time secret (hex).
     s: String,
+    /// The WebRTC certificate's SHA-256 (hex), for the web version; absent when
+    /// this device cannot take WebRTC connections.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    f: Option<String>,
 }
 
 struct Invite {
@@ -137,6 +143,17 @@ impl Conn {
 struct ListenerState {
     port: u16,
     task: JoinHandle<()>,
+    /// Connections from the web version (WebRTC on the same port, UDP).
+    webrtc: Option<JoinHandle<()>>,
+}
+
+/// Either half of a connection, TCP or a browser's data channel.
+type Reader = Box<dyn AsyncRead + Unpin + Send>;
+type Writer = Box<dyn AsyncWrite + Unpin + Send>;
+
+fn halves<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(stream: S) -> (Reader, Writer) {
+    let (read, write) = tokio::io::split(stream);
+    (Box::new(read), Box::new(write))
 }
 
 struct Inner {
@@ -144,6 +161,8 @@ struct Inner {
     /// CreaCore's own folders: never reachable by other devices (`fs_api::Scope`).
     protected: Vec<PathBuf>,
     identity: Identity,
+    /// For connections from browsers; `None` if it could not be made.
+    webrtc_cert: Option<str0m::config::DtlsCert>,
     config: Mutex<NetConfig>,
     emit: Emit,
     listener: Mutex<Option<ListenerState>>,
@@ -185,6 +204,8 @@ pub struct NetStatus {
     pub device_name: String,
     pub platform: String,
     pub port: Option<u16>,
+    /// Whether the web version can connect (WebRTC is listening).
+    pub web: bool,
     pub addresses: Vec<String>,
     pub shares: Vec<super::config::Share>,
     pub peers: Vec<PeerStatus>,
@@ -256,6 +277,7 @@ impl NetService {
     /// no shared folder exposes.
     pub fn new(dir: PathBuf, protected: &[PathBuf], emit: Emit) -> AppResult<Self> {
         let identity = Identity::load_or_create(&dir)?;
+        let webrtc_cert = webrtc::load_or_create_cert(&dir).ok();
         let mut config = NetConfig::load(&dir);
         if config.device_name.trim().is_empty() {
             config.device_name = default_name();
@@ -265,6 +287,7 @@ impl NetService {
                 protected: protected.iter().chain(std::iter::once(&dir)).map(|p| fs_api::protect(p)).collect(),
                 dir,
                 identity,
+                webrtc_cert,
                 config: Mutex::new(config),
                 emit,
                 listener: Mutex::new(None),
@@ -309,6 +332,7 @@ impl NetService {
             device_name: config.device_name.clone(),
             platform: std::env::consts::OS.into(),
             port: listener.as_ref().map(|l| l.port),
+            web: listener.as_ref().is_some_and(|l| l.webrtc.is_some()),
             addresses: if config.enabled { local_addresses() } else { Vec::new() },
             shares: config.shares.clone(),
             peers: config
@@ -368,7 +392,8 @@ impl NetService {
         }
         let accept = this.clone();
         let task = tauri::async_runtime::spawn(async move { accept.accept_loop(listener).await });
-        *self.inner.listener.lock().unwrap() = Some(ListenerState { port: bound, task });
+        let webrtc = self.start_webrtc(bound).await;
+        *self.inner.listener.lock().unwrap() = Some(ListenerState { port: bound, task, webrtc });
         let again = self.clone();
         let reconnect = tauri::async_runtime::spawn(async move {
             loop {
@@ -380,10 +405,34 @@ impl NetService {
         Ok(())
     }
 
+    /// Listens for the web version on the same port (UDP). Sync works without
+    /// it, so a port that is taken only leaves browsers out.
+    async fn start_webrtc(&self, port: u16) -> Option<JoinHandle<()>> {
+        let cert = self.inner.webrtc_cert.clone()?;
+        let socket = tauri::async_runtime::spawn(webrtc::bind(port)).await.ok()?.ok()?;
+        let (check, accept) = (self.clone(), self.clone());
+        let handlers = webrtc::Handlers {
+            allowed: Box::new(move |ip| !check.blocked(ip)),
+            stream: Box::new(move |stream, address| {
+                let Ok(permit) = accept.inner.handshakes.clone().try_acquire_owned() else { return };
+                let this = accept.clone();
+                tauri::async_runtime::spawn(async move {
+                    if this.accept(stream, address, permit).await.is_err() {
+                        this.failed(address.ip());
+                    }
+                });
+            }),
+        };
+        Some(tauri::async_runtime::spawn(webrtc::serve(socket, cert, handlers)))
+    }
+
     /// Closes everything: listener, connections, invitation and open questions.
     pub fn stop(&self) {
         if let Some(l) = self.inner.listener.lock().unwrap().take() {
             l.task.abort();
+            if let Some(webrtc) = l.webrtc {
+                webrtc.abort();
+            }
         }
         if let Some(r) = self.inner.reconnect.lock().unwrap().take() {
             r.abort();
@@ -547,6 +596,7 @@ impl NetService {
                 continue;
             }
             let Ok(permit) = self.inner.handshakes.clone().try_acquire_owned() else { continue };
+            let _ = stream.set_nodelay(true);
             let this = self.clone();
             tauri::async_runtime::spawn(async move {
                 let result = this.accept(stream, address, permit).await;
@@ -557,8 +607,8 @@ impl NetService {
         }
     }
 
-    async fn accept(&self, mut stream: TcpStream, address: SocketAddr, permit: tokio::sync::OwnedSemaphorePermit) -> AppResult<()> {
-        let _ = stream.set_nodelay(true);
+    /// A new connection: over TCP, or a browser's data channel (`webrtc`).
+    async fn accept<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(&self, mut stream: S, address: SocketAddr, permit: tokio::sync::OwnedSemaphorePermit) -> AppResult<()> {
         let private = self.inner.identity.private;
         let established = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
             let mode = channel::read_mode(&mut stream).await?;
@@ -608,8 +658,8 @@ impl NetService {
         }
     }
 
-    async fn accept_pairing(&self, stream: TcpStream, established: channel::Established, address: SocketAddr) -> AppResult<()> {
-        let (mut read, mut write) = stream.into_split();
+    async fn accept_pairing<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(&self, stream: S, established: channel::Established, address: SocketAddr) -> AppResult<()> {
+        let (mut read, mut write) = halves(stream);
         let transport: Transport = Arc::new(Mutex::new(established.transport));
         let hello = self.hello();
         channel::send(&mut write, &transport, &encode(&hello)).await?;
@@ -696,10 +746,15 @@ impl NetService {
             a: local_addresses(),
             p: port,
             s: to_hex(&secret),
+            f: self.inner.webrtc_cert.as_ref().filter(|_| self.status_web()).map(webrtc::fingerprint),
         };
         let json = serde_json::to_vec(&code).expect("serializable invitation");
         self.changed();
         Ok(InviteInfo { code: format!("{INVITE_PREFIX}{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json)), expires_at })
+    }
+
+    fn status_web(&self) -> bool {
+        self.inner.listener.lock().unwrap().as_ref().is_some_and(|l| l.webrtc.is_some())
     }
 
     pub fn cancel_invite(&self) {
@@ -743,7 +798,7 @@ impl NetService {
         if established.remote_static != expected {
             return Err(AppError::Command("the device that answered is not the one that made the invitation".into()));
         }
-        let (mut read, mut write) = stream.into_split();
+        let (mut read, mut write) = halves(stream);
         let transport: Transport = Arc::new(Mutex::new(established.transport));
         let hello = self.hello();
         channel::send(&mut write, &transport, &encode(&hello)).await?;
@@ -821,8 +876,8 @@ impl NetService {
     // ---- a connected session --------------------------------------------------------------
 
     /// After a `Connect` handshake: hello both ways, then the session.
-    async fn run(&self, stream: TcpStream, established: channel::Established, address: Option<SocketAddr>, dialed: bool, expected: Option<String>) -> AppResult<()> {
-        let (mut read, mut write) = stream.into_split();
+    async fn run<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(&self, stream: S, established: channel::Established, address: Option<SocketAddr>, dialed: bool, expected: Option<String>) -> AppResult<()> {
+        let (mut read, mut write) = halves(stream);
         let transport: Transport = Arc::new(Mutex::new(established.transport));
         channel::send(&mut write, &transport, &encode(&self.hello())).await?;
         let Wire::Hello { name, port, platform, .. } = tokio::time::timeout(HANDSHAKE_TIMEOUT, async { decode(&channel::recv(&mut read, &transport).await?) })
@@ -856,8 +911,8 @@ impl NetService {
 
     async fn start_session(
         &self,
-        mut read: tokio::net::tcp::OwnedReadHalf,
-        mut write: tokio::net::tcp::OwnedWriteHalf,
+        mut read: Reader,
+        mut write: Writer,
         transport: Transport,
         peer_id: String,
         address: Option<SocketAddr>,
@@ -887,7 +942,9 @@ impl NetService {
             }
             let preferred = std::cmp::min(me.clone(), peer_id.clone());
             if let Some(existing) = conns.get(&peer_id) {
-                if existing.dialer == preferred || conn.dialer != preferred {
+                // Dialed again by the same side: it found the old connection dead (a
+                // browser tab that was reloaded), so the new one replaces it.
+                if existing.dialer != conn.dialer && (existing.dialer == preferred || conn.dialer != preferred) {
                     drop(conns);
                     conn.close();
                     return;

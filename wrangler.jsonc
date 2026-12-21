@@ -1,0 +1,15 @@
+// The web version (docs/decisions/0044): static files only, no Worker code,
+// so requests are served as assets and cost nothing. Build first with
+// `bun run build:web`; `bun run deploy:web` builds and uploads.
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "creacore-web",
+	"compatibility_date": "2026-12-01",
+	"assets": {
+		"directory": "./build-web",
+		// Every path that is not a file gets index.html (the app routes itself).
+		"not_found_handling": "single-page-application"
+	},
+	// Needs kablan.nl as a zone in the same Cloudflare account. Change the name here to move it.
+	"routes": [{ "pattern": "creacore.kablan.nl", "custom_domain": true }]
+}

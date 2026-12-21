@@ -15,6 +15,7 @@ import { isTauri } from '#lib/core/platform/platform.ts';
 import { basename, join, samePath } from '#lib/core/paths/paths.ts';
 import type { Application } from './application.svelte';
 import { importBytes, nativeErrorMessage, statPath } from './native-project';
+import { addFolder } from './web-fs';
 
 /** A dropped or pasted item: its path, or only its contents when the path is hidden. */
 export type ExternalItem = { path: string } | { file: File };
@@ -111,6 +112,22 @@ export function droppedItems(event: DragEvent): Promise<ExternalItem[]> {
 	const entries = [...transfer.items].filter((item) => item.kind === 'file');
 	const folders = new Set(entries.flatMap((item, i) => (item.webkitGetAsEntry?.()?.isDirectory ? [i] : [])));
 	const files = [...transfer.files];
+	if (!isTauri()) {
+		// Web version: a dropped folder becomes a picked folder where the browser
+		// hands out its handle (Chrome and Edge). The handle must be asked for now.
+		const handles = entries.map((item, i) =>
+			folders.has(i) && 'getAsFileSystemHandle' in item
+				? (item as DataTransferItem & { getAsFileSystemHandle(): Promise<FileSystemHandle | null> }).getAsFileSystemHandle().catch(() => null)
+				: null
+		);
+		return (async () => {
+			const picked: ExternalItem[] = [];
+			for (const handle of await Promise.all(handles)) {
+				if (handle?.kind === 'directory') picked.push({ path: await addFolder(handle as FileSystemDirectoryHandle) });
+			}
+			return [...picked, ...files.filter((_, i) => !folders.has(i)).map((file) => ({ file }))];
+		})();
+	}
 	return pathsThroughBridge(files).then((paths) =>
 		paths.length === files.length ? paths.map((path) => ({ path })) : files.filter((_, i) => !folders.has(i)).map((file) => ({ file }))
 	);

@@ -137,3 +137,41 @@ fn pairing_access_and_refusals() {
 fn from_status_key(d: &Device, id: &str) -> [u8; 32] {
     d.service.peer_key(id).unwrap()
 }
+
+/// A device for trying the web version against by hand: sync on, a shared
+/// folder with one file, every question answered yes. Writes a pairing code to
+/// the file named by `CREACORE_WEB_TEST_INVITE` and runs until stopped:
+/// `cargo test web_test_server -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn web_test_server() {
+    tauri::async_runtime::block_on(async {
+        let desktop = device(YES_ALL);
+        desktop.service.set_enabled(true).await.unwrap();
+        let shared = desktop._dir.path().join("shared");
+        std::fs::create_dir_all(shared.join("notes")).unwrap();
+        std::fs::write(shared.join("hello.txt"), "Hello from the desktop").unwrap();
+        desktop.service.add_share("Shared", shared.to_str().unwrap()).unwrap();
+        let status = desktop.service.status();
+        println!("listening on port {:?}, web: {}", status.port, status.web);
+        let mut last = String::new();
+        loop {
+            if desktop.service.status().invite_expires_at.is_none() {
+                let invite = desktop.service.create_invite().unwrap();
+                if let Ok(file) = std::env::var("CREACORE_WEB_TEST_INVITE") {
+                    std::fs::write(file, &invite.code).unwrap();
+                }
+                println!("invite: {}", invite.code);
+            }
+            let status = desktop.service.status();
+            let connected = status.peers.iter().filter(|p| p.connected).count();
+            let files: Vec<_> = std::fs::read_dir(&shared).unwrap().filter_map(|e| e.ok()).map(|e| e.file_name()).collect();
+            let now = format!("peers: {} paired, {} connected; files: {files:?}", status.peers.len(), connected);
+            if now != last {
+                println!("{now}");
+                last = now;
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    });
+}

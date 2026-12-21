@@ -22,6 +22,7 @@ export function terminalService(): TerminalService | undefined {
 export const terminalModule: ModuleDefinition = {
 	id: 'terminal',
 	name: 'Terminal',
+	desktopOnly: true,
 	category: 'Tools',
 	description: 'Integrated terminal that opens in the folder of the active file.',
 

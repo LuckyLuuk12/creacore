@@ -22,7 +22,10 @@ export const isMac = os === 'macos';
 /** Android or iOS: one full-screen window, no window controls, no menus on hover. */
 export const isMobile = os === 'android' || os === 'ios';
 
-/** True when running inside the Tauri webview (as opposed to a plain browser). */
+/**
+ * True when running inside the Tauri webview. Otherwise this is the web
+ * version (docs/decisions/0044) or the browser preview during development.
+ */
 export function isTauri(): boolean {
 	return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
 }

@@ -4,7 +4,8 @@
  * (transformers.js on ONNX Runtime Web), off the main thread. The model is
  * downloaded from Hugging Face on first use and kept in the browser cache;
  * the ONNX Runtime WebAssembly ships with the app. WebGPU runs it in about
- * a second; WebAssembly is the fallback.
+ * a second; WebAssembly is the fallback. The web version ships ONNX
+ * Runtime without WebGPU (vite.config.ts), so it uses WebAssembly only.
  *
  * In:  { id, width, height, pixels: Uint8ClampedArray (RGBA) }
  * Out: { id, type: 'progress', loaded, total, file }
@@ -64,7 +65,8 @@ function load(report: (file: string, loaded: number, total: number) => void): Pr
 				size: { width: 1024, height: 1024 }
 			}
 		} as never);
-		const attempts: { device: 'webgpu' | 'wasm'; dtype: 'fp16' | 'q8' }[] = (await hasF16Gpu())
+		const webgpu = import.meta.env.VITE_TARGET !== 'web' && (await hasF16Gpu());
+		const attempts: { device: 'webgpu' | 'wasm'; dtype: 'fp16' | 'q8' }[] = webgpu
 			? [
 					{ device: 'webgpu', dtype: 'fp16' },
 					{ device: 'wasm', dtype: 'q8' }

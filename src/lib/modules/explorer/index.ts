@@ -6,6 +6,7 @@ import type { Application } from '#lib/app/application.svelte.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import { revealInFileManager } from '#lib/app/native.ts';
 import { clipboardFilePaths, copyInto, setClipboardFilePaths } from '#lib/app/external-files.ts';
+import { nativeErrorMessage } from '#lib/app/native-project.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
 import { extname, samePath } from '#lib/core/paths/paths.ts';
 import type { Grouping, Row, SortBy, SortOrder } from './tree';
@@ -263,9 +264,13 @@ export const explorerModule: ModuleDefinition = {
 			{ id: 'explorer.revealActiveFile', title: 'Reveal Active File in Explorer', enablement: 'projectOpen' },
 			{ id: 'explorer.collapseAll', title: 'Collapse Folders in Explorer', enablement: 'projectOpen' },
 			{ id: 'explorer.expandAll', title: 'Expand Folders in Explorer', enablement: 'projectOpen' },
-			{ id: 'explorer.refresh', title: 'Refresh Explorer', enablement: 'projectOpen' }
+			{ id: 'explorer.refresh', title: 'Refresh Explorer', enablement: 'projectOpen' },
+			// Web version: files come in and go out through the browser (docs/decisions/0044).
+			{ id: 'explorer.upload', title: 'Upload Files…', when: '!isTauri', enablement: 'projectOpen' },
+			{ id: 'explorer.uploadFolder', title: 'Upload Folder…', when: '!isTauri', enablement: 'projectOpen' },
+			{ id: 'explorer.download', title: 'Download', when: '!isTauri' }
 		];
-		const hidden = new Set(['explorer.open', 'explorer.reveal']);
+		const hidden = new Set(['explorer.open', 'explorer.reveal', 'explorer.download']);
 		for (const c of commands) subs.add(app.commands.register({ ...c, category: 'Explorer', owner: id, hideFromPalette: hidden.has(c.id) }));
 
 		const M = EXPLORER_CONTEXT_MENU;
@@ -280,7 +285,10 @@ export const explorerModule: ModuleDefinition = {
 				{ menu: M, command: 'explorer.duplicate', group: '3_clip', order: 4, when: 'explorerItem && !explorerMulti && !explorerIsGroup && !explorerInArchive' },
 				{ menu: M, command: 'explorer.copyPath', group: '4_path', order: 1 },
 				{ menu: M, command: 'explorer.copyRelativePath', group: '4_path', order: 2, when: 'explorerItem' },
-				{ menu: M, command: 'explorer.reveal', title: 'Reveal in File Explorer', group: '4_path', order: 3 },
+				{ menu: M, command: 'explorer.reveal', title: 'Reveal in File Explorer', group: '4_path', order: 3, when: 'isTauri' },
+				{ menu: M, command: 'explorer.upload', group: '1_new', order: 3, when: '!isTauri && !explorerReadOnlyFolder' },
+				{ menu: M, command: 'explorer.uploadFolder', group: '1_new', order: 4, when: '!isTauri && !explorerReadOnlyFolder' },
+				{ menu: M, command: 'explorer.download', group: '2_open', order: 2, when: '!isTauri && explorerIsFile' },
 				{ menu: M, command: 'explorer.rename', group: '7_edit', order: 1, when: 'explorerItem && !explorerMulti && !explorerInArchive' },
 				{ menu: M, command: 'explorer.delete', group: '7_edit', order: 2, when: 'explorerItem && !explorerInArchive' },
 				{ menu: 'file/new', command: 'explorer.newFolder', title: 'Folder…', group: '2_basic', order: 0 },
@@ -394,6 +402,38 @@ export const explorerModule: ModuleDefinition = {
 			if (!path) return;
 			app.workbench.showPanel(EXPLORER_PANEL);
 			await m.reveal(path);
+		});
+		set('explorer.upload', async (path) => {
+			const folder = intoFolder(path);
+			if (!folder) return;
+			const { chooseFiles } = await import('#lib/app/web-transfer.ts');
+			const files = await chooseFiles();
+			if (!files.length) return;
+			const written = await copyInto(app, files.map((file) => ({ file })), folder);
+			if (written[0]) await m.reveal(written[0]);
+		});
+		set('explorer.uploadFolder', async (path) => {
+			const folder = intoFolder(path);
+			if (!folder) return;
+			const { chooseFiles, writeFolderUpload } = await import('#lib/app/web-transfer.ts');
+			const files = await chooseFiles(true);
+			if (!files.length) return;
+			try {
+				const written = await app.notifications.withProgress({ title: 'Uploading folder' }, (progress) =>
+					writeFolderUpload(files, folder, (done, total) => progress.report({ fraction: done / total, message: `${done} of ${total} files` }))
+				);
+				app.project.notifyChanged([folder]);
+				if (written) await m.reveal(written);
+			} catch (error) {
+				app.notifications.error('Upload failed', nativeErrorMessage(error));
+			}
+		});
+		set('explorer.download', async (path, paths) => {
+			const { downloadFile } = await import('#lib/app/web-transfer.ts');
+			for (const p of pathsOf(path, paths)) {
+				if (rowFor(p)?.kind === 'folder') continue;
+				await downloadFile(p).catch((error) => app.notifications.error(`Could not download ${p}`, nativeErrorMessage(error)));
+			}
 		});
 		set('explorer.collapseAll', () => m.collapseAll());
 		set('explorer.expandAll', () => m.expandAll());

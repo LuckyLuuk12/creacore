@@ -9,7 +9,7 @@ import { describeError, LogService } from '#lib/core/logging/log-service.ts';
 import { CustomizationService } from '#lib/core/customization/customization-service.ts';
 import { MenuRegistry } from '#lib/core/menus/menu-registry.ts';
 import { NotificationService, OperationCancelledError } from '#lib/core/notifications/notification-service.ts';
-import { BrowserStateStorage, TauriStateStorage, WindowScopedStorage, type StateStorage } from '#lib/core/persistence/state-storage.ts';
+import { IndexedDbStateStorage, TauriStateStorage, WindowScopedStorage, type StateStorage } from '#lib/core/persistence/state-storage.ts';
 import { isMac, isMobile, isTauri, os } from '#lib/core/platform/platform.ts';
 import { QuickInputService } from '#lib/core/quickinput/quick-input-service.ts';
 import { ServiceRegistry } from '#lib/core/services/service-registry.ts';
@@ -27,11 +27,15 @@ import { appContextMap } from './app-context';
 import type { ModuleDefinition } from './module';
 import { ModuleHost } from './module-host';
 import { UndoHistoryStore } from './undo-history';
-import { createNativeLogSink, getAppInfo, onCloseRequested, openNewWindow, type AppInfo, type HandedDocument, type WindowInfo } from './native';
+import { createNativeLogSink, getAppInfo, onCloseRequested, openNewWindow, setWebSaveDialog, type AppInfo, type HandedDocument, type WindowInfo } from './native';
 import { Services } from './services';
 import { ProjectService } from './project.svelte';
 import { FileOperationService } from './file-operations';
 import { SessionService } from './session-service';
+import { BROWSER_ROOT, isWebPath, onAccessNeeded, requestAccess } from './web-fs';
+import { statPath } from './native-project';
+import { basename, dirname, join } from '#lib/core/paths/paths.ts';
+import { registerWebUpdates } from './web-updates';
 import './events';
 
 export interface ApplicationOptions {
@@ -98,7 +102,7 @@ export class Application {
 	#shuttingDown = false;
 
 	constructor(private readonly options: ApplicationOptions) {
-		const storage = options.storage ?? (isTauri() ? new TauriStateStorage() : new BrowserStateStorage());
+		const storage = options.storage ?? (isTauri() ? new TauriStateStorage() : new IndexedDbStateStorage());
 		this.secondary = !!options.window?.secondary;
 		this.storage = this.secondary ? new WindowScopedStorage(storage, WINDOW_SCOPED_KEYS, WINDOW_FRESH_KEYS) : storage;
 		this.svelteContext = appContextMap(this);
@@ -157,6 +161,71 @@ export class Application {
 		this.#registerServices();
 	}
 
+	/**
+	 * Web version: after a reload the browser wants a click before CreaCore
+	 * may use a picked folder again. One notification per folder offers it.
+	 */
+	#askForFolderAccess(): void {
+		const asking = new Set<string>();
+		this.#disposables.add({
+			dispose: onAccessNeeded((folder, path) => {
+				if (asking.has(folder)) return;
+				asking.add(folder);
+				const handle = this.notifications.notify({
+					severity: 'info',
+					title: `Allow access to "${folder}"`,
+					message: 'The browser asks again after a reload before CreaCore may open this folder.',
+					timeout: 0,
+					actions: [
+						{
+							label: 'Allow',
+							primary: true,
+							run: async () => {
+								if (!(await requestAccess(path))) return;
+								asking.delete(folder);
+								handle.close();
+								this.project.notifyChanged([path]);
+								if (this.project.root && this.project.contains(path)) this.project.notifyChanged([this.project.root]);
+							}
+						}
+					]
+				});
+			})
+		});
+	}
+
+	/**
+	 * Web version: Save As asks for a name in the app. The file goes into the
+	 * folder of `defaultPath` when that is one of the browser's places, else
+	 * into the open folder or browser storage.
+	 */
+	async #webSaveDialog(options: { title: string; defaultPath?: string }): Promise<string | undefined> {
+		const given = options.defaultPath ? dirname(options.defaultPath) : undefined;
+		const folder = given && isWebPath(given) ? given : (this.project.root ?? BROWSER_ROOT);
+		const value = await this.dialogs.prompt({
+			title: options.title,
+			message: `Saves in "${basename(folder)}". Type a name, or a path such as "notes/today.md".`,
+			value: basename(options.defaultPath ?? 'Untitled'),
+			okLabel: 'Save',
+			validate: (v) => (!v.trim() ? 'Enter a file name' : v.split(/[\\/]/).some((p) => p === '..') ? 'Use a name inside this folder' : undefined)
+		});
+		if (!value) return undefined;
+		const path = isWebPath(value.trim()) ? value.trim() : join(folder, value.trim());
+		if (await statPath(path).catch(() => null)) {
+			const choice = await this.dialogs.confirm({
+				title: `Replace "${basename(path)}"?`,
+				message: 'A file with this name already exists here.',
+				buttons: [
+					{ id: 'replace', label: 'Replace', kind: 'danger' },
+					{ id: 'cancel', label: 'Cancel', kind: 'secondary' }
+				],
+				cancelId: 'cancel'
+			});
+			if (choice !== 'replace') return undefined;
+		}
+		return path;
+	}
+
 	/** Startup sequence. UI mounting waits for `ready`. */
 	async start(): Promise<void> {
 		const started = performance.now();
@@ -174,6 +243,10 @@ export class Application {
 			// Touch sizes on phones, whatever pointer the webview reports (tokens.css).
 			if (typeof document !== 'undefined') document.documentElement.classList.toggle('cc-touch', isMobile);
 			this.#trackInputFocus();
+			if (!isTauri()) {
+				this.#askForFolderAccess();
+				setWebSaveDialog((options) => this.#webSaveDialog(options));
+			}
 
 			performance.mark('cc:logs');
 			await Promise.all([this.settings.load(), this.customization.load(), this.theme.load(), this.modules.load(), this.project.load()]);
@@ -208,7 +281,11 @@ export class Application {
 			this.#disposables.add(this.keybindings.attach(window));
 			await this.modules.activateStartupModules();
 			performance.mark('cc:activated');
-			await onCloseRequested(() => this.#confirmShutdown());
+			await onCloseRequested(
+				() => this.#confirmShutdown(),
+				() => this.#unsafeDocuments().length > 0
+			);
+			void registerWebUpdates(this).catch((error) => this.log.warn(`Offline support unavailable: ${String(error)}`));
 
 			this.ready = true;
 			this.log.info(`Startup completed in ${Math.round(performance.now() - started)} ms`);
@@ -336,12 +413,16 @@ export class Application {
 		void this.modules.disposeAll();
 	}
 
-	async #confirmShutdown(): Promise<boolean> {
-		if (this.#shuttingDown) return true;
-		// Documents restored by the session are safe; others would be lost.
-		const unsafe = this.documents
+	/** Unsaved documents the session would not restore: closing loses them. */
+	#unsafeDocuments() {
+		return this.documents
 			.dirtyDocuments()
 			.filter((d) => this.secondary || !this.editors.get(d.typeId)?.session || !this.settings.get('workbench.restoreEditors'));
+	}
+
+	async #confirmShutdown(): Promise<boolean> {
+		if (this.#shuttingDown) return true;
+		const unsafe = this.#unsafeDocuments();
 		if (unsafe.length) {
 			const names = unsafe.map((d) => `“${d.title}”`).join(', ');
 			const choice = await this.dialogs.confirm({

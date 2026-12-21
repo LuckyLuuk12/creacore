@@ -2,7 +2,7 @@ import MonitorSmartphone from '@lucide/svelte/icons/monitor-smartphone';
 import type { Application } from '#lib/app/application.svelte.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import { deviceRoot } from '#lib/app/remote-fs.ts';
-import { isMobile, isTauri } from '#lib/core/platform/platform.ts';
+import { isMobile } from '#lib/core/platform/platform.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
 import { DESKTOP_PLATFORMS, net, type PairingProgress, type Prompt } from './api';
 import { sync } from './state.svelte';
@@ -63,7 +63,8 @@ async function answerPrompt(app: Application, prompt: Prompt): Promise<void> {
  * Device sync: pair CreaCore on a phone and a computer (QR code or a copied
  * code), then browse and edit each other's shared folders, with access
  * chosen per device. On by default on phones only (computers turn it on
- * in Plugins); the network itself is off until turned on in Devices.
+ * in Plugins); the network itself is off until turned on in Devices. The
+ * web version can pair with them too (./web/client.ts), but shares nothing.
  */
 export const syncModule: ModuleDefinition = {
 	id: 'sync',
@@ -151,23 +152,21 @@ export const syncModule: ModuleDefinition = {
 			})
 		);
 
-		if (!isTauri()) return;
 		let pairingToast: ReturnType<Application['notifications']['info']> | undefined;
 		let disposed = false;
 		const unlisten: (() => void)[] = [];
 		void (async () => {
-			const { listen } = await import('@tauri-apps/api/event');
 			const listeners = await Promise.all([
-				listen('net://changed', () => void sync.refresh()),
-				listen<Prompt>('net://prompt', (event) => {
-					if (!event.payload.done) void answerPrompt(app, event.payload);
+				net.listen('changed', () => void sync.refresh()),
+				net.listen<Prompt>('prompt', (prompt) => {
+					if (!prompt.done) void answerPrompt(app, prompt);
 				}),
-				listen<PairingProgress>('net://pairing', (event) => {
-					sync.pairing = event.payload.done ? undefined : event.payload;
+				net.listen<PairingProgress>('pairing', (progress) => {
+					sync.pairing = progress.done ? undefined : progress;
 					pairingToast?.close();
-					pairingToast = event.payload.done
+					pairingToast = progress.done
 						? undefined
-						: app.notifications.info(`Confirm on "${event.payload.peerName}"`, `Check that it shows the code ${event.payload.code} and approve there.`);
+						: app.notifications.info(`Confirm on "${progress.peerName}"`, `Check that it shows the code ${progress.code} and approve there.`);
 				})
 			]);
 			if (disposed) listeners.forEach((u) => u());

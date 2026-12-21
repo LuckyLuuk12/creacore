@@ -36,6 +36,7 @@ function fileOf(app: Application, arg: unknown): string | undefined {
 export const converterModule: ModuleDefinition = {
 	id: 'converter',
 	name: 'File Converter',
+	desktopOnly: true,
 	category: 'Tools',
 	description: 'Convert images, audio, video, documents and data files, also by renaming their extension.',
 	activation: 'startup',

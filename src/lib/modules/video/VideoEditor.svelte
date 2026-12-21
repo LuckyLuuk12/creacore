@@ -41,7 +41,7 @@
 		volumeSelection,
 		zoomToFit
 	} from './actions';
-	import { EXPORT_FORMATS } from './media';
+	import { exportFormats } from './media';
 	import { formatTime, gainToLevel, levelToGain, SPEEDS, withLinked } from './timeline';
 	import type { VideoModel } from './video-model.svelte';
 
@@ -202,9 +202,9 @@
 				{:else}
 					<span class="export">
 						<select bind:value={format} title="Export format">
-							{#each EXPORT_FORMATS as f (f.ext)}<option value={f.ext}>{f.ext.toUpperCase()}</option>{/each}
+							{#each exportFormats() as f (f.ext)}<option value={f.ext}>{f.ext.toUpperCase()}</option>{/each}
 						</select>
-						<button type="button" class="primary" title="Render the timeline to a new file with FFmpeg" onclick={() => exportEdit(app, model, format)}>
+						<button type="button" class="primary" title="Render the timeline to a new file" onclick={() => exportEdit(app, model, format)}>
 							<FileOutput size={14} /> Export
 						</button>
 					</span>

@@ -224,6 +224,41 @@ mod tests {
         assert_eq!(verification_code(&hash), verification_code(&est.hash));
     }
 
+    /// Prints fixed handshakes for the web version's Noise code (src/lib/modules/sync/web/noise.test.ts):
+    /// `cargo test print_noise_vectors -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn print_noise_vectors() {
+        let hex = super::super::identity::to_hex;
+        for (mode, psk) in [(Mode::Connect, None), (Mode::Pair, Some([7u8; 32]))] {
+            let prologue = prologue(mode);
+            let (si, sr, ei, er) = ([1u8; 32], [2u8; 32], [3u8; 32], [4u8; 32]);
+            let mut a = builder(mode, &si, psk.as_ref(), &prologue).unwrap().fixed_ephemeral_key_for_testing_only(&ei).build_initiator().unwrap();
+            let mut b = builder(mode, &sr, psk.as_ref(), &prologue).unwrap().fixed_ephemeral_key_for_testing_only(&er).build_responder().unwrap();
+            let (mut m, mut out) = (vec![0u8; 1024], vec![0u8; 1024]);
+            let n1 = a.write_message(&[], &mut m).unwrap();
+            let msg1 = m[..n1].to_vec();
+            b.read_message(&msg1, &mut out).unwrap();
+            let n2 = b.write_message(&[], &mut m).unwrap();
+            let msg2 = m[..n2].to_vec();
+            a.read_message(&msg2, &mut out).unwrap();
+            let n3 = a.write_message(&[], &mut m).unwrap();
+            let msg3 = m[..n3].to_vec();
+            b.read_message(&msg3, &mut out).unwrap();
+            let hash = a.get_handshake_hash().to_vec();
+            let mut ta = a.into_transport_mode().unwrap();
+            let mut tb = b.into_transport_mode().unwrap();
+            let n = ta.write_message(b"hello", &mut m).unwrap();
+            let t1 = m[..n].to_vec();
+            let n = tb.write_message(b"world", &mut m).unwrap();
+            let t2 = m[..n].to_vec();
+            println!(
+                "{{ mode: {}, msg1: '{}', msg2: '{}', msg3: '{}', hash: '{}', fromInitiator: '{}', fromResponder: '{}' }},",
+                mode as u8, hex(&msg1), hex(&msg2), hex(&msg3), hex(&hash), hex(&t1), hex(&t2)
+            );
+        }
+    }
+
     #[tokio::test]
     async fn pairing_fails_with_the_wrong_secret() {
         let (a_key, b_key) = (keys(), keys());

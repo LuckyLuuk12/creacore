@@ -1,6 +1,8 @@
 node_modules/
 .svelte-kit/
 build/
+build-web/
+.wrangler/
 /src-tauri/target/
 /src-tauri/gen/schemas/
 # Android build output: bundled resources copied in by `tauri android build`.

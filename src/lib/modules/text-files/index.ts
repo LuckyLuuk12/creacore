@@ -4,19 +4,11 @@ import FilePlus from '@lucide/svelte/icons/file-plus-2';
 import type { Application } from '#lib/app/application.svelte.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import { ContextKeys } from '#lib/core/context/context-key-service.ts';
-import {
-	basename,
-	openTextFile,
-	pickOpenPath,
-	pickSavePath,
-	revealInFileManager,
-	saveTextFile
-} from '#lib/app/native.ts';
+import { basename, pickOpenPath, pickSavePath, revealInFileManager } from '#lib/app/native.ts';
 import { freePath, nativeErrorMessage, readText as readTextFileAt, writeText as writeTextFileAt } from '#lib/app/native-project.ts';
 import { samePath } from '#lib/core/paths/paths.ts';
 import { isInsideArchive } from '#lib/app/archives.ts';
 import { openFile as openInEditor } from '#lib/app/editor-resolver.ts';
-import { isTauri } from '#lib/core/platform/platform.ts';
 import type { DocumentInit, EditorDocument } from '#lib/workspace/documents/document-service.svelte.ts';
 import { TextFileModel } from './model.svelte';
 import { registerEditorCommands } from './code/commands';
@@ -173,12 +165,8 @@ async function newTextFile(app: Application): Promise<void> {
 	await app.run('file.openPath', path);
 }
 
+/** Opens a file from the device (the web version opens a copy in browser storage). */
 async function openFile(app: Application): Promise<void> {
-	if (!isTauri()) {
-		const file = await openTextFile({ title: 'Open File', filters: FILTERS });
-		if (file) app.editorArea.open({ ...fileDocument(app, undefined, new TextFileModel(file.text)), title: file.name });
-		return;
-	}
 	const path = await pickOpenPath({ title: 'Open File', filters: FILTERS });
 	if (path) await openInEditor(app, path);
 }
@@ -202,10 +190,6 @@ async function saveAs(app: Application, document: EditorDocument | undefined): P
 	if (typeof text !== 'string') {
 		app.notifications.info(`"${document.title}" cannot be saved as text`);
 		return false;
-	}
-	if (!isTauri()) {
-		await saveTextFile({ title: 'Save As', defaultName: `${document.title}.txt`, filters: FILTERS, text });
-		return true;
 	}
 	const path = await pickSavePath({ title: 'Save As', defaultPath: document.resource ?? `${document.title}.txt`, filters: FILTERS });
 	if (!path) return false;

@@ -36,8 +36,8 @@ export function parseRemotePath(path: string): RemotePath | undefined {
 }
 
 async function call<T>(device: string, method: string, params: Record<string, unknown>): Promise<T> {
-	const { invoke } = await import('@tauri-apps/api/core');
-	return invoke<T>('net_remote', { id: device, method, params });
+	const { remoteCall } = await import('#lib/modules/sync/api.ts');
+	return remoteCall<T>(device, method, params);
 }
 
 function need(path: string, what = 'a file in a shared folder'): RemotePath & { share: string } {

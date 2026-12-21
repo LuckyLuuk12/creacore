@@ -100,9 +100,12 @@ export const EXPORT_FORMATS = [
 	{ ext: 'wav', label: 'WAV audio only' }
 ] as const;
 
-/** Renders with FFmpeg; resolves when the file is written. */
-export async function exportVideo(project: unknown, output: string, onProgress: (progress: number) => void): Promise<{ cancel: () => void; done: Promise<void> }> {
-	if (!isTauri()) throw new Error('Exporting video needs the desktop app with FFmpeg.');
+/** Formats offered here: the browser cannot write GIF or MP3 (web-export.ts). */
+export const exportFormats = () => (isTauri() ? EXPORT_FORMATS : EXPORT_FORMATS.filter((f) => f.ext !== 'gif' && f.ext !== 'mp3'));
+
+/** Renders with FFmpeg (in the browser: WebCodecs); resolves when the file is written. */
+export async function exportVideo(project: Parameters<typeof import('./web-export').exportInBrowser>[0], output: string, onProgress: (progress: number) => void): Promise<{ cancel: () => void; done: Promise<void> }> {
+	if (!isTauri()) return (await import('./web-export')).exportInBrowser(project, output, onProgress);
 	const { invoke } = await import('@tauri-apps/api/core');
 	const { listen } = await import('@tauri-apps/api/event');
 	const id = newId('x');

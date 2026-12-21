@@ -219,7 +219,9 @@
 	async function drawDiagrams(blocks: HTMLElement[], gen: number) {
 		const dark = document.documentElement.dataset.theme !== 'light';
 		mermaidReady ??= import('mermaid').then((m) => {
-			m.default.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'default' });
+			// Labels as SVG text: HTML labels sit in <foreignObject>, whose contents
+			// the sanitizer below removes (an HTML namespace inside SVG).
+			m.default.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'default', htmlLabels: false, flowchart: { htmlLabels: false } });
 			return m.default;
 		});
 		const mermaid = await mermaidReady;

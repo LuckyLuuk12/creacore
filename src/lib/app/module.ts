@@ -56,6 +56,8 @@ export interface ModuleDefinition {
 	required?: boolean;
 	/** False for opt-in modules: off until the user turns them on in Extensions. */
 	enabledByDefault?: boolean;
+	/** Needs the native side (a shell, git, Node, local networking): left out of the web version. */
+	desktopOnly?: boolean;
 	/** Modules that must be active before this one activates. */
 	dependencies?: string[];
 	/** `startup` activates immediately after initialization; default is lazy. */

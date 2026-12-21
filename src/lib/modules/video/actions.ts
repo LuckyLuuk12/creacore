@@ -2,7 +2,7 @@ import type { Application } from '#lib/app/application.svelte.ts';
 import { pickOpenPath, pickSavePath } from '#lib/app/native.ts';
 import { nativeErrorMessage } from '#lib/app/native-project.ts';
 import { basename, dirname, join, stem } from '#lib/core/paths/paths.ts';
-import { EXPORT_FORMATS, exportVideo } from './media';
+import { exportFormats, exportVideo } from './media';
 import { defaultText, textImage } from './text';
 import {
 	activeAt,
@@ -77,14 +77,14 @@ export async function importMedia(app: Application, model: VideoModel, place: bo
 	await model.addMedia([path], place ? { time: model.time } : undefined).catch((error) => app.notifications.error('Could not add the file', error.message));
 }
 
-/** Asks where to write and renders the timeline with FFmpeg. */
+/** Asks where to write and renders the timeline (FFmpeg on the desktop, WebCodecs in the browser). */
 export async function exportEdit(app: Application, model: VideoModel, ext: string): Promise<void> {
 	if (model.exporting) return;
 	if (!model.project.clips.length) {
 		app.notifications.info('Nothing to export', 'Add clips to the timeline first.');
 		return;
 	}
-	const format = EXPORT_FORMATS.find((f) => f.ext === ext) ?? EXPORT_FORMATS[0];
+	const format = exportFormats().find((f) => f.ext === ext) ?? exportFormats()[0]!;
 	const from = model.sourcePath ?? model.projectPath;
 	const name = `${stem(from ? basename(from) : 'Untitled')}${model.sourcePath && !model.dirty ? '' : ' (edit)'}.${format.ext}`;
 	const output = await pickSavePath({

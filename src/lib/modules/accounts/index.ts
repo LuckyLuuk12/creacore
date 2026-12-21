@@ -24,6 +24,7 @@ const HOST = /^[a-z0-9.-]+(:\d+)?$/i;
 export const accountsModule: ModuleDefinition = {
 	id: 'accounts',
 	name: 'Accounts',
+	desktopOnly: true,
 	category: 'Tools',
 	description: 'Sign in to GitHub, GitLab or other Git hosts once to push and publish repositories, and to services that modules add (such as Spotify).',
 	activation: 'startup',

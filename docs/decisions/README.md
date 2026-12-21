@@ -48,3 +48,4 @@ old one.
 | [0041](0041-file-explorer-and-phone-layout.md) | File explorer mode with places and folder windows; Android support and a one-view-at-a-time phone layout | Accepted |
 | [0042](0042-android-updates.md) | In-app updates on Android: the desktop manifest, an updater-key signed APK, and certificate checks before Android's installer | Accepted |
 | [0043](0043-device-sync.md) | Device sync: Noise-encrypted pairing by QR code or copied code, and a small permission-checked file API instead of exposing Tauri commands | Accepted |
+| [0044](0044-web-version.md) | A web version that runs entirely in the browser: browser storage and picked folders, static hosting on Cloudflare | Accepted |

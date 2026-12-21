@@ -34,6 +34,8 @@
 	let pairing = $state(false);
 	let now = $state(Date.now());
 	const canScan = typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
+	/** The web version: it pairs with the apps and opens their files, but shares nothing and cannot be reached. */
+	const web = !isTauri();
 
 	$effect(() => {
 		void sync.refresh();
@@ -57,10 +59,12 @@
 	async function turnOn() {
 		const choice = await app.dialogs.confirm({
 			title: 'Turn on device sync?',
-			message:
-				'CreaCore will accept connections from your local network, but only from devices you pair, each one approved by you here. ' +
-				'Paired devices can only reach the folders you share, with the access you give them. Everything is encrypted.\n\n' +
-				'Your system may ask whether CreaCore may use the network: allow it for private networks only.',
+			message: web
+				? 'This browser will connect directly to CreaCore on your computer or phone, once you pair them, to open the folders they share with it. ' +
+					'Nothing goes through a server, and everything is encrypted. Other devices cannot reach this browser, and it shares no files.'
+				: 'CreaCore will accept connections from your local network, but only from devices you pair, each one approved by you here. ' +
+					'Paired devices can only reach the folders you share, with the access you give them. Everything is encrypted.\n\n' +
+					'Your system may ask whether CreaCore may use the network: allow it for private networks only.',
 			buttons: [
 				{ id: 'on', label: 'Turn On', kind: 'primary' },
 				{ id: 'cancel', label: 'Cancel' }
@@ -112,7 +116,18 @@
 			return fail('That code does not work')(e);
 		}
 		const access = defaultAccess(undefined);
-		const choice = await app.dialogs.confirm({
+		const choice = await app.dialogs.confirm(
+			web
+				? {
+						title: `Pair with "${from.deviceName}"?`,
+						message: 'You can then open the folders it shares with this browser. It gets no access to anything here.',
+						buttons: [
+							{ id: 'none', label: 'Pair', kind: 'primary' },
+							{ id: 'cancel', label: 'Cancel' }
+						],
+						cancelId: 'cancel'
+					}
+				: {
 			title: `Pair with "${from.deviceName}"?`,
 			message: 'Choose what it may do with the folders this device shares. You can change it any time.',
 			buttons: [
@@ -123,7 +138,8 @@
 				{ id: 'cancel', label: 'Cancel' }
 			],
 			cancelId: 'cancel'
-		});
+					}
+		);
 		if (choice === 'cancel') return;
 		const full = choice === 'full';
 		pairing = true;
@@ -189,6 +205,7 @@
 
 	/** One line on what the device can do here and what it lets this device do. */
 	function summary(peer: PeerStatus): string {
+		if (web) return !peer.connected ? 'Not connected' : peer.remote.write ? 'Connected · you can edit its files' : peer.remote.read ? 'Connected · you can see its files' : 'Connected · you have no access to its files';
 		const here = peer.allowWrite ? 'can edit your shared folders' : peer.allowRead ? 'can see your shared folders' : 'has no access to your files';
 		if (!peer.connected) return `Not connected · ${here}`;
 		const there = peer.remote.write ? 'you can edit its files' : peer.remote.read ? 'you can see its files' : 'you have no access to its files';
@@ -197,20 +214,29 @@
 </script>
 
 <div class="devices">
-	{#if !isTauri()}
-		<p class="muted">Device sync needs the CreaCore app.</p>
+	{#if web && status && !status.web}
+		<p class="muted">This browser cannot make direct connections (WebRTC), which device sync needs. Try Chrome, Edge or Firefox.</p>
 	{:else if !status}
 		<p class="muted">Loading…</p>
 	{:else if !status.enabled}
 		<section class="card intro">
 			<ShieldAlert size={28} aria-hidden="true" />
 			<h2>Device sync is off</h2>
+			{#if web}
+				<p>Pair this browser with CreaCore on your computer or phone to browse and edit the folders they share.</p>
+				<ul>
+					<li>It connects directly, on the same network: nothing goes through a server.</li>
+					<li>Each device decides which of its folders this browser may see or edit.</li>
+					<li>Connections are encrypted. Other devices cannot reach this browser.</li>
+				</ul>
+			{:else}
 			<p>Pair CreaCore on your phone and computer to browse and edit each other's shared folders.</p>
 			<ul>
 				<li>Only devices you pair and approve can connect.</li>
 				<li>They only see the folders you share, with the access you choose.</li>
 				<li>Connections are encrypted. Turn sync off any time to disconnect everything.</li>
 			</ul>
+			{/if}
 			<Button variant="primary" onclick={turnOn}><Power size={14} aria-hidden="true" /> Turn On Sync</Button>
 		</section>
 	{:else}
@@ -224,7 +250,11 @@
 						<button type="button" class="icon" aria-label="Rename this device" title="Rename this device" onclick={rename}><Pencil size={13} /></button>
 					</div>
 					<p class="muted small">
-						{status.listening ? `Sync is on · ${addresses.join(', ') || 'no network'}, port ${status.port}` : 'Sync is on · not listening'}
+						{#if web}
+							Sync is on · this browser can open your devices' shared folders
+						{:else}
+							{status.listening ? `Sync is on · ${addresses.join(', ') || 'no network'}, port ${status.port}` : 'Sync is on · not listening'}
+						{/if}
 					</p>
 				</div>
 				<button type="button" class="switch" role="switch" aria-checked="true" aria-label="Sync (turn off to disconnect all devices)" title="Turn off: disconnect all devices" onclick={turnOff}>
@@ -248,7 +278,8 @@
 					<div class="invite">
 						<div class="qr" aria-label="Pairing QR code">{@html invite.qrSvg}</div>
 						<p class="small center">
-							On the other device open Devices and choose <strong>Scan Code</strong>, or copy this code to it and choose <strong>Enter Code</strong>.
+							On the other device (or CreaCore on the web) open Devices and choose <strong>Scan Code</strong>, or copy this code to it and choose
+							<strong>Enter Code</strong>.
 						</p>
 						<p class="small center muted">Works once, for {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')} more.</p>
 						<div class="actions center">
@@ -271,14 +302,20 @@
 								<ScanLine size={22} aria-hidden="true" /><span>Scan code</span>
 							</button>
 						{/if}
-						<button type="button" class="tile" class:primary={!isMobile} onclick={showInvite}>
-							<QrCode size={22} aria-hidden="true" /><span>Show code</span>
-						</button>
+						{#if !web}
+							<button type="button" class="tile" class:primary={!isMobile} onclick={showInvite}>
+								<QrCode size={22} aria-hidden="true" /><span>Show code</span>
+							</button>
+						{/if}
 						<button type="button" class="tile" onclick={() => (adding = 'enter')}>
 							<Keyboard size={22} aria-hidden="true" /><span>Enter code</span>
 						</button>
 					</div>
-					<p class="muted small hint">One device shows a code, the other scans or enters it. Both must be on the same network with sync on.</p>
+					<p class="muted small hint">
+						{web
+							? 'In CreaCore on your computer or phone, open Devices and choose Show code; then scan or enter it here. Both must be on the same network.'
+							: 'One device shows a code, the other scans or enters it. Both must be on the same network with sync on.'}
+					</p>
 				{/if}
 			</div>
 		</section>
@@ -312,6 +349,7 @@
 						</div>
 					{/if}
 
+					{#if !web}
 					<fieldset class="access">
 						<legend>On this device, {peer.name} may</legend>
 						<label class="toggle-row">
@@ -323,6 +361,7 @@
 							<input type="checkbox" role="switch" checked={peer.allowWrite} onchange={(e) => setAccess(peer, peer.allowRead || e.currentTarget.checked, e.currentTarget.checked)} />
 						</label>
 					</fieldset>
+					{/if}
 
 					<div class="footer">
 						{#if peer.connected}
@@ -338,6 +377,7 @@
 			{/each}
 		</section>
 
+		{#if !web}
 		<section>
 			<h3>Shared folders</h3>
 			<div class="card list">
@@ -358,6 +398,7 @@
 				</div>
 			</div>
 		</section>
+		{/if}
 	{/if}
 </div>
 

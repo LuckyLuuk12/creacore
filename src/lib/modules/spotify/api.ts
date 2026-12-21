@@ -1,10 +1,12 @@
 /**
  * Talking to Spotify. In the desktop app every request goes through the
  * native side, which holds the tokens; the webview never sees them. The
- * browser preview (and the tests) use a small in-memory library instead.
+ * web version talks to Spotify itself (web-backend.ts). The browser
+ * preview (and the tests) use a small in-memory library instead.
  */
 import { isTauri } from '#lib/core/platform/platform.ts';
 import { withKeys, type PlaylistItem } from './arrange';
+import { createWebBackend } from './web-backend';
 
 export interface SpotifyAccount {
 	id: string;
@@ -64,7 +66,7 @@ export function useBackend(next: Backend): void {
 }
 
 export function spotifyBackend(): Backend {
-	backend ??= isTauri() ? nativeBackend : createDemoBackend();
+	backend ??= isTauri() ? nativeBackend : import.meta.env.VITE_TARGET === 'web' ? createWebBackend() : createDemoBackend();
 	return backend;
 }
 

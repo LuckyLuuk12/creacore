@@ -67,6 +67,7 @@ export function registerProjectCommands(ctx: ModuleContext): Disposable {
 		{
 			id: 'file.openInDefaultApp',
 			title: 'Open in Default App',
+			when: 'isTauri',
 			handler: (arg?: unknown) => {
 				const path = typeof arg === 'string' ? (app.editorArea.documentOfView(arg)?.resource ?? arg) : app.editorArea.activeDocument?.resource;
 				if (path) return openInDefaultApp(path);
@@ -113,8 +114,8 @@ export function registerProjectCommands(ctx: ModuleContext): Disposable {
 			{ menu: 'file', command: 'workspace.closeFolder', group: '4_close', order: 9 },
 			{ menu: 'explorer/context', command: 'file.openWith', group: '2_open', order: 2, when: 'explorerIsFile && !explorerMulti' },
 			{ menu: 'editor/tab/context', command: 'file.openWith', group: '4_path', order: 0, when: 'activeEditorHasPath' },
-			{ menu: 'explorer/context', command: 'file.openInDefaultApp', group: '2_open', order: 3, when: 'explorerIsFile && !explorerMulti && !explorerInArchive' },
-			{ menu: 'editor/tab/context', command: 'file.openInDefaultApp', group: '4_path', order: 1, when: 'activeEditorHasPath' }
+			{ menu: 'explorer/context', command: 'file.openInDefaultApp', group: '2_open', order: 3, when: 'isTauri && explorerIsFile && !explorerMulti && !explorerInArchive' },
+			{ menu: 'editor/tab/context', command: 'file.openInDefaultApp', group: '4_path', order: 1, when: 'isTauri && activeEditorHasPath' }
 		])
 	);
 	return store;

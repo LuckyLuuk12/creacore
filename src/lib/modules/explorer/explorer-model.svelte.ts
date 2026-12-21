@@ -4,6 +4,7 @@ import { listDir, nativeErrorMessage, type FsEntry } from '#lib/app/native-proje
 import { DisposableStore } from '#lib/core/lifecycle/disposable.ts';
 import { basename, dirname, isUnder, join, samePath } from '#lib/core/paths/paths.ts';
 import { PersistedDocument } from '#lib/core/persistence/persisted-document.ts';
+import { isMobile, isTauri } from '#lib/core/platform/platform.ts';
 import { buildRows, type Row, type TreeOptions } from './tree';
 
 export interface EditState {
@@ -380,6 +381,8 @@ export class ExplorerModel {
 
 	async delete(paths: string[] = this.selectedPaths(), permanent = false): Promise<void> {
 		if (!paths.length) return;
+		// Phones and browsers have no trash: deleting is always permanent there.
+		permanent ||= isMobile || !isTauri();
 		const names = paths.length === 1 ? `"${basename(paths[0]!)}"` : `${paths.length} items`;
 		if (this.app.settings.get('explorer.confirmDelete') || permanent) {
 			const choice = await this.app.dialogs.confirm({

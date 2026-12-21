@@ -62,7 +62,7 @@ pub fn from_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
 }
 
 /// Writes a file only this user can read (on Unix; Windows profile folders already are).
-fn write_private(file: &Path, contents: &str) -> AppResult<()> {
+pub(crate) fn write_private(file: &Path, contents: &str) -> AppResult<()> {
     #[cfg(unix)]
     {
         use std::io::Write;

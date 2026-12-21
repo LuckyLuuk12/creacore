@@ -53,6 +53,9 @@ given) access to the system.
 - Media files the app streams (`media:`) are readable across origins by the
   app only, never by HTML previews. Android keeps app data out of backups
   and phone-to-phone transfers, so the device key stays on the phone.
+- The web version connects over WebRTC on the same port (UDP), with the
+  same Noise handshake inside the data channel (docs/decisions/0044).
+  Invitations then also carry the WebRTC certificate's fingerprint.
 - In the app, another device's files have paths `/@device/<id>/<share>/...`;
   `native-project.ts` sends those to the device, so folder windows and
   editors work on them unchanged. Copying between devices, watching and

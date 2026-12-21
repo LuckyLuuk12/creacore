@@ -56,9 +56,7 @@
 </script>
 
 <div class="git">
-	{#if !desktop}
-		<p class="message">Source control needs the desktop app.</p>
-	{:else if !app.project.root}
+	{#if !app.project.root}
 		<div class="message">
 			<p>Open a folder to use source control.</p>
 			<button type="button" class="primary" onclick={() => app.run('workspace.openFolder')}>Open Folder</button>
@@ -88,6 +86,7 @@
 					<Hideable id="git.refresh" label="Refresh">
 						<IconButton icon={RefreshCw} size={14} label="Refresh" class={model.busy ? 'spin' : ''} onclick={() => model?.refresh()} />
 					</Hideable>
+					{#if desktop}
 					<Hideable id="git.pull" label="Pull">
 						<IconButton icon={ArrowDownToLine} size={14} label="Pull" disabled={!!model.busy} onclick={() => model?.remote('pull')} />
 					</Hideable>
@@ -97,6 +96,7 @@
 					<Hideable id="git.sync" label="Sync">
 						<IconButton icon={Repeat} size={14} label="Sync (pull, then push)" disabled={!!model.busy} onclick={() => model?.sync()} />
 					</Hideable>
+					{/if}
 				</div>
 			</header>
 		</HideableGroup>
@@ -113,7 +113,9 @@
 				{model.busy ? `${model.busy}…` : hasStaged ? 'Commit' : 'Commit All'}
 			</button>
 		</div>
-		{#if !model.remotes.length && status?.head}
+		{#if !desktop}
+			<!-- The web version works on this device only (web-git.ts). -->
+		{:else if !model.remotes.length && status?.head}
 			<div class="publish">
 				<button type="button" class="secondary" disabled={!!model.busy} onclick={() => app.run('git.publishRepository')}>
 					<UploadCloud size={14} aria-hidden="true" />

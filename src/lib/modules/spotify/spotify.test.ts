@@ -119,3 +119,20 @@ describe('Spotify playlist orders', () => {
 		expect(result.items.find((i) => i.key === before[0]!.key)!.addedAt).toBe(before[0]!.addedAt);
 	});
 });
+
+describe('web backend checks', async () => {
+	const { isReadablePath, isId } = await import('./web-backend');
+	it('allows the same reading paths as the desktop app', () => {
+		expect(isReadablePath('me/playlists?limit=50&offset=0')).toBe(true);
+		expect(isReadablePath('playlists/37i9dQZF1DXcBWIGoYBM5M/tracks?fields=items(track(id,name)),next&limit=100')).toBe(true);
+		expect(isReadablePath('artists?ids=0OdUWJ0sBjDrqHygGUXeCF,1vCWHaC5f2uS3yhpwWbIA6')).toBe(true);
+		expect(isReadablePath('artists/0OdUWJ0sBjDrqHygGUXeCF')).toBe(true);
+		expect(isReadablePath('me/player/devices')).toBe(true);
+		expect(isReadablePath('playlists/x/../../me')).toBe(false);
+		expect(isReadablePath('me/player/play')).toBe(false);
+		expect(isReadablePath('playlists/abc/followers')).toBe(false);
+		expect(isReadablePath('me?x=<script>')).toBe(false);
+		expect(isId('37i9dQZF1DXcBWIGoYBM5M')).toBe(true);
+		expect(isId('a/b')).toBe(false);
+	});
+});

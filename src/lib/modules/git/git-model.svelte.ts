@@ -3,6 +3,7 @@ import { git, nativeErrorMessage, type GitBranch, type GitChange, type GitRemote
 import type { FileDecoration } from '#lib/core/decorations/file-decorations.ts';
 import { DisposableStore } from '#lib/core/lifecycle/disposable.ts';
 import { dirname, isUnder, samePath } from '#lib/core/paths/paths.ts';
+import { isTauri } from '#lib/core/platform/platform.ts';
 
 export type ChangeGroup = 'conflicts' | 'staged' | 'changes';
 
@@ -201,8 +202,10 @@ export class GitModel {
 	#scheduleAutoFetch(): void {
 		if (this.#fetchTimer) clearInterval(this.#fetchTimer);
 		this.#fetchTimer = undefined;
+		// The web version cannot reach remotes (web-git.ts).
+		if (!this.root || !isTauri()) return;
 		const minutes = this.app.settings.get('git.autoFetch');
-		if (!this.root || !minutes) return;
+		if (!minutes) return;
 		this.#fetchTimer = setInterval(() => void this.remote('fetch', undefined, { quiet: true }), minutes * 60_000);
 	}
 
@@ -245,7 +248,9 @@ export class GitModel {
 		const choice = await this.app.dialogs.confirm({
 			title: `Discard changes in ${names}?`,
 			message: untracked.length
-				? 'Changes are lost. Untracked files are moved to the trash.'
+				? isTauri()
+					? 'Changes are lost. Untracked files are moved to the trash.'
+					: 'Changes are lost. Untracked files are deleted for good.'
 				: 'Your changes are lost and the files go back to their last staged or committed state.',
 			buttons: [
 				{ id: 'discard', label: 'Discard Changes', kind: 'danger' },
@@ -291,6 +296,7 @@ export class GitModel {
 			}
 			stageAll = true;
 		}
+		if (!isTauri() && !(await this.#ensureIdentity())) return;
 		const done = await this.run('Commit', async (root) => {
 			if (stageAll) await git.stage(root, items.map((i) => i.change.path));
 			return git.commit(root, message || '', { amend: options.amend });
@@ -299,6 +305,33 @@ export class GitModel {
 			this.message = '';
 			this.app.notifications.success(options.amend ? 'Commit amended' : 'Committed', message.split('\n')[0]);
 		}
+	}
+
+	/**
+	 * Web version: git needs a name and email for commits. The command line
+	 * asks for them; here the panel does, once per repository.
+	 */
+	async #ensureIdentity(): Promise<boolean> {
+		const root = this.root;
+		if (!root) return false;
+		const known = await git.identity(root).catch(() => ({}) as { name?: string; email?: string });
+		if (known.name && known.email) return true;
+		const name = await this.app.dialogs.prompt({
+			title: 'Your name for commits',
+			message: 'Git records who made each commit. This is saved in this repository only.',
+			value: known.name ?? '',
+			validate: (v) => (v.trim() ? undefined : 'Enter a name')
+		});
+		if (!name) return false;
+		const email = await this.app.dialogs.prompt({
+			title: 'Your email for commits',
+			value: known.email ?? '',
+			placeholder: 'you@example.com',
+			validate: (v) => (/^[^\s@]+@[^\s@]+$/.test(v.trim()) ? undefined : 'Enter an email address')
+		});
+		if (!email) return false;
+		await git.setIdentity(root, name.trim(), email.trim());
+		return true;
 	}
 
 	async remote(action: GitRemoteAction, branch?: string, options: { quiet?: boolean } = {}): Promise<boolean> {

@@ -31,6 +31,7 @@ const STATUS_TEXT: Record<DiscordStatus, string> = {
 export const discordModule: ModuleDefinition = {
 	id: 'discord',
 	name: 'Discord Rich Presence',
+	desktopOnly: true,
 	category: 'Integrations',
 	description: 'Shows what you are working on in your Discord status.',
 	// Shares what you work on with others: only after you turn it on in Plugins.

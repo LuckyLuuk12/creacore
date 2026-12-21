@@ -65,13 +65,13 @@ function videoDocument(app: Application, path: string | undefined): DocumentInit
 /**
  * Video module: a timeline editor for cutting, moving, speeding up and
  * mixing video, sound and pictures, with a live preview, exported through
- * FFmpeg. It is also the player for video and audio files.
+ * FFmpeg (in the browser, WebCodecs). It is also the player for video and audio files.
  */
 export const videoModule: ModuleDefinition = {
 	id: 'video',
 	name: 'Video Editor',
 	category: 'Editors',
-	description: 'Plays and edits video and audio: cut, trim, move, speed, volume curves, several tracks; exports with FFmpeg.',
+	description: 'Plays and edits video and audio: cut, trim, move, speed, volume curves, several tracks; exports with FFmpeg (in the browser with WebCodecs).',
 	activationEvents: ['onWorkspace:video'],
 
 	register(ctx) {

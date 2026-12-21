@@ -1,5 +1,6 @@
 import { isTauri } from '#lib/core/platform/platform.ts';
 import { DEMO_ROOT } from '#lib/app/native-project.ts';
+import { BROWSER_ROOT, storageEstimate, webFolders } from '#lib/app/web-fs.ts';
 import { filesState } from './state.svelte';
 
 export type PlaceKind = 'home' | 'desktop' | 'documents' | 'downloads' | 'pictures' | 'music' | 'videos' | 'camera';
@@ -23,11 +24,23 @@ export interface Places {
 	drives: Drive[];
 }
 
-/** Standard folders and drives (the demo folder in the browser preview). */
+/**
+ * Standard folders and drives. In a browser: browser storage and the folders
+ * the person picked (plus the demo folder during development).
+ */
 export async function loadPlaces(): Promise<Places> {
 	let result: Places;
-	if (!isTauri()) result = { places: [{ kind: 'home', name: 'Demo Project', path: DEMO_ROOT }], drives: [] };
-	else {
+	if (!isTauri()) {
+		const space = await storageEstimate();
+		const picked = await webFolders().catch(() => []);
+		result = {
+			places: import.meta.env.DEV ? [{ kind: 'home', name: 'Demo Project', path: DEMO_ROOT }] : [],
+			drives: [
+				{ name: 'Browser Storage', path: BROWSER_ROOT, kind: 'fixed', total: space?.quota, free: space ? space.quota - space.used : undefined },
+				...picked.map((f) => ({ name: f.name, path: f.path, kind: 'other' as const }))
+			]
+		};
+	} else {
 		const { invoke } = await import('@tauri-apps/api/core');
 		result = await invoke<Places>('fs_places');
 	}

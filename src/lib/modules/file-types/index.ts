@@ -56,6 +56,7 @@ async function openPaths(app: Application, paths: string[]): Promise<void> {
 export const fileTypesModule: ModuleDefinition = {
 	id: 'file-types',
 	name: 'File Types',
+	desktopOnly: true,
 	category: 'System',
 	description: 'Opens files from Explorer and registers CreaCore with Windows for the file types it can open.',
 	activation: 'startup',

@@ -23,6 +23,7 @@
 	import PdfPageOverlay from './pdf/PdfPageOverlay.svelte';
 	import { PdfSelection, pdfTools, type PdfTool } from './pdf/tools.svelte';
 	import './pdf/annotation-layer.css';
+	import { isTauri } from '#lib/core/platform/platform.ts';
 
 	/**
 	 * PDF viewer and editor (PDF.js to show, pdf-lib to write); Office files
@@ -422,9 +423,11 @@
 			<Hideable id="documents.reload" label="Reload">
 				<IconButton icon={RefreshCw} label="Reload" onclick={() => model.reload()} />
 			</Hideable>
-			<Hideable id="documents.openExternally" label="Open in Default App">
-				<IconButton icon={ExternalLink} label="Open in Default App" onclick={openExternally} />
-			</Hideable>
+			{#if isTauri()}
+				<Hideable id="documents.openExternally" label="Open in Default App">
+					<IconButton icon={ExternalLink} label="Open in Default App" onclick={openExternally} />
+				</Hideable>
+			{/if}
 		</div>
 	</HideableGroup>
 

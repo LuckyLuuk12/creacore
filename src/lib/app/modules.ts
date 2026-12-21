@@ -1,4 +1,5 @@
 import type { ModuleDefinition } from './module';
+import { isTauri } from '#lib/core/platform/platform.ts';
 import { workbenchModule } from '#lib/modules/workbench/index.ts';
 import { explorerModule } from '#lib/modules/explorer/index.ts';
 import { gitModule } from '#lib/modules/git/index.ts';
@@ -30,8 +31,9 @@ import { syncModule } from '#lib/modules/sync/index.ts';
  * workbench can be turned off live in the Plugins editor. Adding a module
  * means adding it here; no other core code changes. (Third-party plugins
  * will be discovered at runtime instead; see docs/architecture.md.)
+ * The web version leaves out modules marked `desktopOnly` (docs/decisions/0044).
  */
-export const builtinModules: ModuleDefinition[] = [
+const allModules: ModuleDefinition[] = [
 	workbenchModule,
 	explorerModule,
 	filesModule,
@@ -58,3 +60,5 @@ export const builtinModules: ModuleDefinition[] = [
 	spotifyModule,
 	blockbenchModule
 ];
+
+export const builtinModules: ModuleDefinition[] = allModules.filter((m) => isTauri() || !m.desktopOnly);

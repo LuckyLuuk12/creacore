@@ -4,14 +4,14 @@
 	"description": "Modular desktop environment for creative and productivity work",
 	"private": true,
 	"type": "module",
-	"packageManager": "bun@1.4.4",
+	"packageManager": "bun@1.5.0",
 	"engines": {
 		"node": ">=24.0.0",
-		"bun": ">=1.4.0"
+		"bun": ">=1.5.0"
 	},
 	"volta": {
 		"node": "24.22.3",
-		"bun": "1.4.4"
+		"bun": "1.5.0"
 	},
 	"imports": {
 		"#lib/*": "./src/lib/*"
@@ -20,6 +20,8 @@
 		"dev": "bun run build:node-host && bun scripts/build-convert.ts --optional && vite dev",
 		"build": "bun run build:node-host && bun run build:convert && vite build",
 		"build:convert": "bun scripts/build-convert.ts",
+		"build:web": "bun scripts/build-web.ts",
+		"deploy:web": "bun scripts/build-web.ts && bunx wrangler@4 deploy",
 		"build:node-host": "bun build src/lib/modules/vscode/host/node-host.ts --target=node --format=cjs --outfile=src-tauri/resources/vscode-node-host.cjs",
 		"preview": "vite preview",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
@@ -58,6 +60,9 @@
 		"@lezer/common": "^1.5.7",
 		"@lezer/highlight": "^1.2.5",
 		"@lucide/svelte": "^1.88.0",
+		"@noble/ciphers": "^2.5.0",
+		"@noble/curves": "^2.5.1",
+		"@noble/hashes": "^2.5.1",
 		"@tauri-apps/api": "^2.13.0",
 		"@tauri-apps/plugin-dialog": "^2.9.0",
 		"@tauri-apps/plugin-fs": "^2.8.0",
@@ -70,14 +75,18 @@
 		"@xterm/addon-web-links": "^0.12.0",
 		"@xterm/xterm": "^6.0.0",
 		"bits-ui": "^2.24.0",
+		"buffer": "6.0.3",
 		"codemirror": "^6.0.2",
+		"diff": "9.0.0",
 		"dockview-core": "^8.11.1",
 		"dompurify": "^3.5.1",
+		"isomorphic-git": "1.45.16",
 		"jsqr": "^1.4.0",
 		"katex": "^0.19.1",
 		"markdown-it": "^15.0.3",
 		"markdown-it-footnote": "^4.0.0",
 		"material-icon-theme": "^5.41.0",
+		"mediabunny": "1.66.8",
 		"mermaid": "^12.4.1",
 		"onnxruntime-web": "1.31.0-dev.20260914-8d85527a0",
 		"pdf-lib": "^1.17.1",

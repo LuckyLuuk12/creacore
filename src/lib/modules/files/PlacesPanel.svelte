@@ -4,6 +4,7 @@
 	import Download from '@lucide/svelte/icons/download';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import FolderGit2 from '@lucide/svelte/icons/folder-git-2';
+	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import HardDrive from '@lucide/svelte/icons/hard-drive';
 	import Headphones from '@lucide/svelte/icons/headphones';
 	import House from '@lucide/svelte/icons/house';
@@ -15,6 +16,9 @@
 	import Video from '@lucide/svelte/icons/video';
 	import type { Component } from 'svelte';
 	import { getApp } from '#lib/app/app-context.ts';
+	import { canPickFolders, pickWebFolder } from '#lib/app/web-fs.ts';
+	import { isTauri } from '#lib/core/platform/platform.ts';
+	import { nativeErrorMessage } from '#lib/app/native-project.ts';
 	import type { PanelProps } from '#lib/workspace/registry/panel-registry.ts';
 	import { isUnder, samePath } from '#lib/core/paths/paths.ts';
 	import { openFolderWindow } from './index';
@@ -75,6 +79,20 @@
 			.sort((a, b) => b.length - a.length)[0];
 	});
 
+	const web = !isTauri();
+
+	/** Web version: picks a real folder (Chrome and Edge) and shows it. */
+	async function addFolder() {
+		try {
+			const path = await pickWebFolder();
+			if (!path) return;
+			await reload();
+			openFolderWindow(app, path, false);
+		} catch (error) {
+			app.notifications.error('Could not open the folder', nativeErrorMessage(error));
+		}
+	}
+
 	function open(path: string, event: MouseEvent) {
 		openFolderWindow(app, path, event.ctrlKey || event.metaKey || event.button === 1);
 	}
@@ -127,12 +145,19 @@
 
 	{#if places.drives.length}
 		<section>
-			<h3>Drives</h3>
+			<h3>{web ? 'Storage' : 'Drives'}</h3>
 			{#each places.drives as d (d.path)}
 				{@const used = d.total ? 1 - (d.free ?? 0) / d.total : undefined}
-				{@render entry(driveIcons[d.kind] ?? HardDrive, d.name, d.path, d.total ? `${formatSize(d.free ?? 0)} free of ${formatSize(d.total)}` : undefined, used)}
+				{@render entry(d.kind === 'other' && web ? FolderOpen : (driveIcons[d.kind] ?? HardDrive), d.name, d.path, d.total ? `${formatSize(d.free ?? 0)} free of ${formatSize(d.total)}` : undefined, used)}
 			{/each}
 		</section>
+	{/if}
+
+	{#if web && canPickFolders()}
+		<button type="button" class="place add" onclick={addFolder}>
+			<FolderOpen size={16} aria-hidden="true" />
+			<span class="text"><span class="name">Open a Folder...</span></span>
+		</button>
 	{/if}
 </div>
 
@@ -167,6 +192,10 @@
 		color: var(--cc-fg);
 		text-align: left;
 		cursor: pointer;
+	}
+	.place.add {
+		margin-top: var(--cc-space-2);
+		color: var(--cc-fg-muted);
 	}
 	.place:hover {
 		background: var(--cc-bg-hover);

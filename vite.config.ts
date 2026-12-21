@@ -8,6 +8,8 @@ import { extname, join, normalize, resolve } from 'node:path';
 // Tauri expects a fixed dev-server port and serves the static build output.
 // See https://v2.tauri.app/start/frontend/sveltekit/
 const host = process.env.TAURI_DEV_HOST;
+/** The web version (scripts/build-web.ts, docs/decisions/0044). */
+const web = process.env.VITE_TARGET === 'web';
 
 /**
  * Serves the p2r3/convert build (scripts/build-convert.ts) under /__p2r3/ on
@@ -55,16 +57,45 @@ function p2r3Convert(): Plugin {
 	};
 }
 
+/**
+ * Cloudflare serves files up to 25 MiB: the web version ships ONNX Runtime's
+ * plain WebAssembly (14 MB, CPU only) instead of the WebGPU build (27 MB)
+ * that the background remover imports (remove-worker.ts). transformers.js
+ * also names the WebGPU build as a fallback, which Vite would copy too.
+ */
+function webOnnxRuntime(): Plugin {
+	return {
+		name: 'creacore-web-onnx-runtime',
+		enforce: 'pre',
+		async resolveId(id, importer) {
+			const match = /^onnxruntime-web\/ort-wasm-simd-threaded\.asyncify\.(wasm|mjs)(\?.*)?$/.exec(id);
+			if (!match) return null;
+			const resolved = await this.resolve(`onnxruntime-web/ort-wasm-simd-threaded.${match[1]}`, importer, { skipSelf: true });
+			return resolved ? resolved.id + (match[2] ?? '') : null;
+		},
+		transform(code, id) {
+			if (!/[\\/]node_modules[\\/](@huggingface[\\/]transformers|onnxruntime-web)[\\/]/.test(id) || !code.includes('ort-wasm-simd-threaded.asyncify.')) return null;
+			return { code: code.replaceAll('ort-wasm-simd-threaded.asyncify.', 'ort-wasm-simd-threaded.'), map: null };
+		}
+	};
+}
+
 export default defineConfig({
 	plugins: [
 		sveltekit({
 			// SvelteKit 3 reads its configuration from the Vite plugin
 			// (svelte.config.js is no longer supported).
 			// Static SPA output: Tauri loads index.html; no server-side rendering.
-			adapter: adapter({ fallback: 'index.html' })
+			// The web version builds into build-web/ (scripts/build-web.ts).
+			adapter: adapter({ pages: process.env.CREACORE_OUT ?? 'build', assets: process.env.CREACORE_OUT ?? 'build', fallback: 'index.html' }),
+			// The web version registers it itself (web-updates.ts); the desktop app never does.
+			serviceWorker: { register: false }
 		}),
 		p2r3Convert()
 	],
+	worker: {
+		plugins: () => (web ? [webOnnxRuntime()] : [])
+	},
 	clearScreen: false,
 	server: {
 		port: 1420,

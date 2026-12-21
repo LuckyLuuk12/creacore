@@ -1,7 +1,7 @@
 /**
  * Thin wrapper over Tauri APIs used by the application layer. Every function
- * degrades gracefully in the plain-browser development mode, so the UI can
- * be developed and tested with `bun run dev` alone.
+ * degrades gracefully in a plain browser: the web version
+ * (docs/decisions/0044) and `bun run dev`.
  */
 import { isMobile, isTauri, os } from '#lib/core/platform/platform.ts';
 
@@ -20,7 +20,8 @@ export interface AppInfo {
 
 export async function getAppInfo(): Promise<AppInfo> {
 	if (!isTauri()) {
-		return { name: 'CreaCore', version: '0.1.0', platform: 'browser', arch: 'unknown', debug: true, stateDir: 'localStorage' };
+		const version = (import.meta.env.VITE_APP_VERSION as string | undefined) ?? '0.0.0-dev';
+		return { name: 'CreaCore', version, platform: 'web', arch: 'unknown', debug: import.meta.env.DEV, stateDir: 'IndexedDB' };
 	}
 	const { invoke } = await import('@tauri-apps/api/core');
 	return invoke<AppInfo>('app_info');
@@ -60,11 +61,16 @@ export async function openDevtools(): Promise<void> {
 /**
  * Intercepts window close. `handler` returns true to allow closing. The
  * window is destroyed explicitly afterwards so that async work (flushing
- * state, asking about unsaved changes) can complete first.
+ * state, asking about unsaved changes) can complete first. A browser tab
+ * cannot wait: it starts the handler and asks the browser's own question
+ * when `hasUnsaved` says changes would be lost.
  */
-export async function onCloseRequested(handler: () => Promise<boolean>): Promise<void> {
+export async function onCloseRequested(handler: () => Promise<boolean>, hasUnsaved: () => boolean = () => false): Promise<void> {
 	if (!hasWindows()) {
-		window.addEventListener('beforeunload', () => void handler());
+		window.addEventListener('beforeunload', (event) => {
+			if (hasUnsaved()) event.preventDefault();
+			else void handler();
+		});
 		return;
 	}
 	const { getCurrentWindow } = await import('@tauri-apps/api/window');
@@ -323,17 +329,35 @@ export async function pickFileOrFolder(title: string): Promise<{ path: string; f
 	return path ? { path, folder: false } : undefined;
 }
 
-/** Picks a file to open; returns its path (desktop only). */
+/**
+ * Picks a file to open; returns its path. The web version copies the chosen
+ * file into browser storage (Uploads) and returns that copy.
+ */
 export async function pickOpenPath(options: { title: string; filters?: FileFilter[] }): Promise<string | undefined> {
-	if (!isTauri()) return undefined;
+	if (!isTauri()) {
+		const { chooseFiles } = await import('./web-transfer');
+		const accept = options.filters?.flatMap((f) => f.extensions.map((e) => (e === '*' ? '' : `.${e}`))).filter(Boolean).join(',');
+		const [file] = await chooseFiles(false, accept || undefined, false);
+		if (!file) return undefined;
+		const { importBytes } = await import('./native-project');
+		return importBytes(new Uint8Array(await file.arrayBuffer()), file.name);
+	}
 	const { open } = await import('@tauri-apps/plugin-dialog');
 	const path = await open({ title: options.title, filters: options.filters, multiple: false, directory: false });
 	return typeof path === 'string' ? path : undefined;
 }
 
-/** Picks a save destination; returns its path (desktop only). */
+export type SaveDialog = (options: { title: string; defaultPath?: string; filters?: FileFilter[] }) => Promise<string | undefined>;
+let webSaveDialog: SaveDialog | undefined;
+
+/** The web version's Save As, an in-app dialog (set by the application). */
+export function setWebSaveDialog(dialog: SaveDialog): void {
+	webSaveDialog = dialog;
+}
+
+/** Picks a save destination; returns its path. */
 export async function pickSavePath(options: { title: string; defaultPath?: string; filters?: FileFilter[] }): Promise<string | undefined> {
-	if (!isTauri()) return undefined;
+	if (!isTauri()) return webSaveDialog?.(options);
 	const { save } = await import('@tauri-apps/plugin-dialog');
 	return (await save({ title: options.title, defaultPath: options.defaultPath, filters: options.filters })) ?? undefined;
 }
