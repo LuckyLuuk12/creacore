@@ -1,0 +1,344 @@
+/*
+ * The CreaCore website (`/site`): tutorial, documentation, contact and legal
+ * pages. It borrows the app's dark colours but is laid out like a web page,
+ * not like the workbench. Everything is scoped under `.site`.
+ */
+/* The app sets a small root size for its dense UI; the website reads at web size (the app is hidden meanwhile). */
+html:has(.site) {
+	font-size: 16px;
+}
+
+.site {
+	--site-bg: #090b10;
+	--site-bg-raised: #10131b;
+	--site-bg-card: rgba(255, 255, 255, 0.035);
+	--site-border: rgba(255, 255, 255, 0.08);
+	--site-border-strong: rgba(255, 255, 255, 0.16);
+	--site-fg: #eef1f7;
+	--site-fg-muted: #a3abbd;
+	--site-fg-subtle: #6f788c;
+	--site-blue: #5b9bff;
+	--site-violet: #7c6cf5;
+	--site-pink: #e2558f;
+	--site-teal: #22b8a8;
+	--site-gradient: linear-gradient(100deg, #5b9bff 0%, #7c6cf5 55%, #c160d8 100%);
+	--site-radius: 16px;
+	--site-max: 1140px;
+
+	position: fixed;
+	inset: 0;
+	z-index: 1000;
+	overflow-y: auto;
+	overflow-x: hidden;
+	scroll-behavior: smooth;
+	background: var(--site-bg);
+	color: var(--site-fg);
+	font-family:
+		'Inter',
+		'Segoe UI Variable Text',
+		'Segoe UI',
+		system-ui,
+		-apple-system,
+		sans-serif;
+	font-size: 16px;
+	line-height: 1.6;
+	user-select: text;
+	-webkit-user-select: text;
+	-webkit-font-smoothing: antialiased;
+}
+
+.site *,
+.site *::before,
+.site *::after {
+	box-sizing: border-box;
+}
+
+.site a {
+	color: var(--site-blue);
+	text-decoration: none;
+}
+.site a:hover {
+	text-decoration: underline;
+}
+
+.site h1,
+.site h2,
+.site h3,
+.site h4 {
+	margin: 0;
+	line-height: 1.15;
+	letter-spacing: -0.02em;
+	color: var(--site-fg);
+}
+.site h1 {
+	font-size: clamp(2.4rem, 6vw, 4.4rem);
+	font-weight: 800;
+	letter-spacing: -0.035em;
+}
+.site h2 {
+	font-size: clamp(1.7rem, 3.4vw, 2.5rem);
+	font-weight: 750;
+}
+.site h3 {
+	font-size: 1.15rem;
+	font-weight: 650;
+}
+.site p {
+	margin: 0;
+}
+.site code,
+.site kbd {
+	font-family: 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+	font-size: 0.86em;
+}
+.site code {
+	padding: 0.1em 0.4em;
+	border-radius: 6px;
+	background: rgba(255, 255, 255, 0.07);
+}
+.site kbd {
+	display: inline-block;
+	min-width: 1.7em;
+	padding: 0.15em 0.5em;
+	border: 1px solid var(--site-border-strong);
+	border-bottom-width: 2px;
+	border-radius: 6px;
+	background: var(--site-bg-raised);
+	text-align: center;
+	color: var(--site-fg);
+}
+
+.site .container {
+	width: 100%;
+	max-width: var(--site-max);
+	margin: 0 auto;
+	padding: 0 24px;
+}
+
+.site .gradient-text {
+	background: var(--site-gradient);
+	-webkit-background-clip: text;
+	background-clip: text;
+	color: transparent;
+}
+
+.site .eyebrow {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 0.78rem;
+	font-weight: 650;
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+	color: var(--site-blue);
+}
+
+.site .lead {
+	font-size: clamp(1.05rem, 1.6vw, 1.25rem);
+	color: var(--site-fg-muted);
+	max-width: 46rem;
+}
+.site .muted {
+	color: var(--site-fg-muted);
+}
+
+/* ---- buttons ----------------------------------------------------------------- */
+
+.site .btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 8px;
+	height: 44px;
+	padding: 0 20px;
+	border: 1px solid var(--site-border-strong);
+	border-radius: 999px;
+	background: rgba(255, 255, 255, 0.04);
+	color: var(--site-fg);
+	font: inherit;
+	font-size: 0.95rem;
+	font-weight: 600;
+	cursor: pointer;
+	text-decoration: none;
+	transition:
+		transform 0.15s ease,
+		background 0.15s ease,
+		border-color 0.15s ease,
+		box-shadow 0.15s ease;
+	white-space: nowrap;
+}
+.site .btn:hover {
+	text-decoration: none;
+	background: rgba(255, 255, 255, 0.08);
+	border-color: rgba(255, 255, 255, 0.26);
+	transform: translateY(-1px);
+}
+.site .btn:focus-visible,
+.site a:focus-visible,
+.site button:focus-visible {
+	outline: 2px solid var(--site-blue);
+	outline-offset: 3px;
+}
+.site .btn.primary {
+	border-color: transparent;
+	background: var(--site-gradient);
+	color: #fff;
+	box-shadow: 0 8px 30px -8px rgba(124, 108, 245, 0.65);
+}
+.site .btn.primary:hover {
+	box-shadow: 0 12px 36px -8px rgba(124, 108, 245, 0.85);
+}
+.site .btn.small {
+	height: 34px;
+	padding: 0 14px;
+	font-size: 0.85rem;
+}
+.site .btn:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+	transform: none;
+}
+
+/* ---- cards and sections ---------------------------------------------------------- */
+
+.site .section {
+	padding: 96px 0;
+}
+.site .section-head {
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+	margin-bottom: 48px;
+}
+.site .section-head.center {
+	align-items: center;
+	text-align: center;
+}
+.site .section-head.center .lead {
+	margin: 0 auto;
+}
+
+.site .card {
+	position: relative;
+	padding: 26px;
+	border: 1px solid var(--site-border);
+	border-radius: var(--site-radius);
+	background: var(--site-bg-card);
+}
+
+.site .grid {
+	display: grid;
+	gap: 18px;
+	grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+}
+
+.site .icon-badge {
+	display: grid;
+	place-items: center;
+	width: 44px;
+	height: 44px;
+	border-radius: 12px;
+	margin-bottom: 18px;
+	color: #fff;
+}
+
+/* ---- prose (documentation, legal) ------------------------------------------------- */
+
+.site .prose {
+	max-width: 46rem;
+	color: var(--site-fg-muted);
+}
+.site .prose h2 {
+	font-size: 1.7rem;
+	margin: 56px 0 16px;
+	scroll-margin-top: 96px;
+}
+.site .prose h2:first-child {
+	margin-top: 0;
+}
+.site .prose h3 {
+	margin: 32px 0 10px;
+	scroll-margin-top: 96px;
+}
+.site .prose p,
+.site .prose ul,
+.site .prose ol,
+.site .prose table {
+	margin: 0 0 16px;
+}
+.site .prose li {
+	margin: 6px 0;
+}
+.site .prose strong {
+	color: var(--site-fg);
+}
+.site .prose table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 0.93rem;
+}
+.site .prose th,
+.site .prose td {
+	padding: 10px 12px;
+	border-bottom: 1px solid var(--site-border);
+	text-align: left;
+	vertical-align: top;
+}
+.site .prose th {
+	color: var(--site-fg);
+	font-weight: 600;
+}
+.site .callout {
+	padding: 16px 20px;
+	margin: 0 0 20px;
+	border: 1px solid rgba(91, 155, 255, 0.3);
+	border-radius: 12px;
+	background: rgba(91, 155, 255, 0.07);
+	color: var(--site-fg-muted);
+}
+
+/* ---- page header (inner pages) --------------------------------------------------------- */
+
+.site .page-hero {
+	position: relative;
+	padding: 72px 0 40px;
+	border-bottom: 1px solid var(--site-border);
+	overflow: hidden;
+}
+.site .page-hero::before {
+	content: '';
+	position: absolute;
+	inset: -40% -10% auto;
+	height: 420px;
+	background:
+		radial-gradient(ellipse at 20% 50%, rgba(91, 155, 255, 0.18), transparent 60%),
+		radial-gradient(ellipse at 80% 40%, rgba(124, 108, 245, 0.16), transparent 60%);
+	pointer-events: none;
+}
+.site .page-hero .container {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: 14px;
+}
+.site .page-hero h1 {
+	font-size: clamp(2rem, 4.5vw, 3.2rem);
+}
+
+@media (max-width: 720px) {
+	.site .section {
+		padding: 64px 0;
+	}
+	.site .container {
+		padding: 0 18px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.site,
+	.site * {
+		scroll-behavior: auto !important;
+		transition: none !important;
+		animation: none !important;
+	}
+}

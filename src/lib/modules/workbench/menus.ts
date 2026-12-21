@@ -75,6 +75,8 @@ export const workbenchMenuItems: MenuEntry[] = [
 	{ menu: M.help, command: 'developer.openStateFolder', group: '2_dev' },
 	{ menu: M.help, command: 'help.checkForUpdates', group: '9_about' },
 	{ menu: M.help, command: 'help.about', group: '9_about' },
+	{ menu: M.help, command: 'help.website', group: 'z_website' },
+	{ menu: M.help, command: 'help.tutorial', group: 'z_website', order: 99 },
 
 	// Editor tab context menu (commands receive the tab's view id)
 	{ menu: MenuIds.editorTabContext, command: 'editor.close', title: 'Close', group: '1_close', order: 1 },

@@ -364,6 +364,19 @@ export function workbenchCommands(app: Application): CommandDescriptor[] {
 
 		// ---- help & developer ------------------------------------------------------------
 		{
+			id: 'help.tutorial',
+			title: 'Tutorial',
+			category: 'Help',
+			description: 'The tutorial, documentation and contact pages, over the app; open editors stay as they are.',
+			handler: async () => (await import('#lib/site/bridge.ts')).openSite('tutorial')
+		},
+		{
+			id: 'help.website',
+			title: 'Documentation',
+			category: 'Help',
+			handler: async () => (await import('#lib/site/bridge.ts')).openSite('docs')
+		},
+		{
 			id: 'help.about',
 			title: 'About CreaCore',
 			category: 'Help',
