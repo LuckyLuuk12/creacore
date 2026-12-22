@@ -501,7 +501,7 @@ export class WebNet {
 					session.pending.delete(requestId);
 					reject(new Error('The device did not answer in time.'));
 				},
-				method === 'access.request' ? APPROVAL_TIMEOUT : CALL_TIMEOUT
+				method === 'access.request' || method === 'send.offer' ? APPROVAL_TIMEOUT : CALL_TIMEOUT
 			);
 			session.pending.set(requestId, {
 				resolve: (v) => (clearTimeout(timer), resolve(v as T)),

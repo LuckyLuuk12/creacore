@@ -1,3 +1,4 @@
+import CaptionsIcon from '@lucide/svelte/icons/captions';
 import Clapperboard from '@lucide/svelte/icons/clapperboard';
 import Film from '@lucide/svelte/icons/film';
 import FolderOpen from '@lucide/svelte/icons/folder-open';
@@ -135,6 +136,16 @@ export const videoModule: ModuleDefinition = {
 			})
 		);
 		subs.add(
+			app.panels.register({
+				id: 'video.captions',
+				title: 'Captions',
+				icon: CaptionsIcon,
+				defaultLocation: 'right',
+				owner: ctx.id,
+				component: () => import('./panels/CaptionsPanel.svelte')
+			})
+		);
+		subs.add(
 			app.commands.register({
 				id: 'video.newEdit',
 				title: 'New Video Edit',
@@ -143,6 +154,21 @@ export const videoModule: ModuleDefinition = {
 				icon: Clapperboard,
 				owner: ctx.id,
 				handler: () => void app.editorArea.open(videoDocument(app, undefined))
+			})
+		);
+		subs.add(
+			app.commands.register({
+				id: 'video.newEditFrom',
+				title: 'New Video Edit From Files',
+				category: 'Video',
+				hideFromPalette: true,
+				owner: ctx.id,
+				handler: async (paths: unknown, together?: unknown) => {
+					if (!Array.isArray(paths) || !paths.length) return;
+					const init = videoDocument(app, undefined);
+					app.editorArea.open(init);
+					await (init.model as VideoModel).addMedia(paths as string[], { time: 0, together: together === true });
+				}
 			})
 		);
 		subs.add(app.menus.registerItems([{ menu: 'file/new', command: 'video.newEdit', title: 'Video Edit', group: '3_types', order: 5 }]));
@@ -184,7 +210,7 @@ export const videoModule: ModuleDefinition = {
 				editorTypes: [VIDEO_EDITOR, `${VIDEO_EDITOR}.still`],
 				layout: {
 					left: { size: 240, groups: [{ panels: ['explorer.panel', 'git.panel', 'workbench.openEditors'] }] },
-					right: { size: 280, groups: [{ panels: ['video.media'] }, { panels: ['video.clip'] }] },
+					right: { size: 280, groups: [{ panels: ['video.media'] }, { panels: ['video.clip', 'video.captions'] }] },
 					bottom: { size: 220, collapsed: true, groups: [{ panels: ['terminal.panel', 'workbench.output', 'workbench.notifications'] }] }
 				}
 			})

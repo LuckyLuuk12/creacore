@@ -1,6 +1,8 @@
 <script lang="ts">
 	import type { Component } from 'svelte';
 	import SquareDashed from '@lucide/svelte/icons/square-dashed';
+	import Lasso from '@lucide/svelte/icons/lasso';
+	import Wand from '@lucide/svelte/icons/wand';
 	import Crop from '@lucide/svelte/icons/crop';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Brush from '@lucide/svelte/icons/brush';
@@ -24,6 +26,8 @@
 
 	const TOOLS: { id: ToolId; label: string; key: string; icon: Component }[] = [
 		{ id: 'select', label: 'Select', key: 'S', icon: SquareDashed },
+		{ id: 'lasso', label: 'Free-form Select', key: 'L', icon: Lasso },
+		{ id: 'wand', label: 'Magic Wand (select a colour)', key: 'W', icon: Wand },
 		{ id: 'crop', label: 'Crop', key: 'C', icon: Crop },
 		{ id: 'pencil', label: 'Pencil (hard pixels)', key: 'P', icon: Pencil },
 		{ id: 'brush', label: 'Brush', key: 'B', icon: Brush },
@@ -57,8 +61,8 @@
 	<div class="colors" title="Primary colour (left click) and secondary colour (right click)">
 		<button type="button" class="swatch secondary" style:--c={cssColor(paint.settings.secondary)} aria-label="Secondary colour" onclick={() => secondaryInput?.click()}></button>
 		<button type="button" class="swatch primary" style:--c={cssColor(paint.settings.primary)} aria-label="Primary colour" onclick={() => primaryInput?.click()}></button>
-		<input bind:this={primaryInput} type="color" value={opaque(paint.settings.primary)} oninput={(e) => paint.update({ primary: e.currentTarget.value })} />
-		<input bind:this={secondaryInput} type="color" value={opaque(paint.settings.secondary)} oninput={(e) => paint.update({ secondary: e.currentTarget.value })} />
+		<input bind:this={primaryInput} type="color" list="cc-palette" value={opaque(paint.settings.primary)} oninput={(e) => paint.update({ primary: e.currentTarget.value })} />
+		<input bind:this={secondaryInput} type="color" list="cc-palette" value={opaque(paint.settings.secondary)} oninput={(e) => paint.update({ secondary: e.currentTarget.value })} />
 	</div>
 	</Hideable>
 	<Hideable id="graphics.tool.swapColors" label="Swap Colours">

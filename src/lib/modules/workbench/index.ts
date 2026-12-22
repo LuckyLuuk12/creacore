@@ -46,7 +46,7 @@ export const workbenchModule: ModuleDefinition = {
 				{
 					key: 'search.exclude',
 					title: 'Search Exclude',
-					description: 'Folders and files left out of Go to File (Ctrl+P), on top of Explorer: Exclude. Glob patterns.',
+					description: 'Folders and files left out of Go to File (Ctrl+P) and Find in Files, on top of Explorer: Exclude. Glob patterns.',
 					category: 'Search',
 					type: 'json',
 					default: DEFAULT_SEARCH_EXCLUDE

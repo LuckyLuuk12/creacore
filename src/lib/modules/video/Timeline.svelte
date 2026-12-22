@@ -6,6 +6,7 @@
 	import VolumeX from '@lucide/svelte/icons/volume-x';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import { placeCaptions } from './captions';
 	import ClipVisual from './ClipVisual.svelte';
 	import { StickySnap } from './snapping';
 	import {
@@ -21,6 +22,7 @@
 		clipName,
 		gainAt,
 		gainToLevel,
+		formatTime,
 		levelToGain,
 		move,
 		setEnvelope,
@@ -140,6 +142,7 @@
 		| { kind: 'trim'; side: 'start' | 'end'; id: string; base: Project }
 		| { kind: 'volume'; id: string; y: number; base: Project; volume: number }
 		| { kind: 'point'; id: string; index: number; x: number; base: Project }
+		| { kind: 'key'; id: string; index: number; x: number; base: Project }
 		| { kind: 'eq'; id: string; band: Band; y: number; base: Project; value: number };
 	let drag: Drag | undefined;
 
@@ -184,6 +187,14 @@
 		const point = target.closest<HTMLElement>('[data-point]');
 		if (point) {
 			drag = { kind: 'point', id: clip.id, index: Number(point.dataset.point), x: event.clientX, base: model.project };
+			return;
+		}
+		const key = target.closest<HTMLElement>('[data-key]');
+		if (key) {
+			const index = Number(key.dataset.key);
+			model.playing = false;
+			model.time = clip.start + (clip.keys?.[index]?.t ?? 0);
+			drag = { kind: 'key', id: clip.id, index, x: event.clientX, base: model.project };
 			return;
 		}
 		if (target.closest('[data-line]')) {
@@ -255,6 +266,15 @@
 			const level = gainToLevel(drag.volume) + (drag.y - event.clientY) / (LANE - 18);
 			// Rounded to whole percents.
 			model.preview(setVolume(base, [clip.id], Math.round(levelToGain(level) * 100) / 100));
+		} else if (drag.kind === 'key') {
+			const keys = clip.keys ?? [];
+			const key = keys[drag.index]!;
+			// Between its neighbours, inside the clip.
+			const from = (keys[drag.index - 1]?.t ?? -0.05) + 0.05;
+			const to = (keys[drag.index + 1]?.t ?? clipLength(clip) + 0.05) - 0.05;
+			const t = Math.max(from, Math.min(to, key.t + (event.clientX - drag.x) / model.scale));
+			model.preview({ ...base, clips: base.clips.map((c) => (c.id === clip.id ? { ...c, keys: keys.map((k) => (k === key ? { ...k, t } : k)) } : c)) });
+			model.time = clip.start + t;
 		} else if (drag.kind === 'point') {
 			const index = drag.index;
 			const box = scroller!.querySelector<HTMLElement>(`[data-clip="${clip.id}"] svg`)!.getBoundingClientRect();
@@ -266,7 +286,7 @@
 		}
 	}
 
-	const LABELS = { move: 'Move Clips', trim: 'Trim Clip', volume: 'Change Volume', point: 'Move Volume Point', eq: 'Change Equalizer' } as const;
+	const LABELS = { move: 'Move Clips', trim: 'Trim Clip', volume: 'Change Volume', point: 'Move Volume Point', key: 'Move Keyframe', eq: 'Change Equalizer' } as const;
 
 	function onup() {
 		if (drag && drag.kind !== 'scrub') model.commit(LABELS[drag.kind]);
@@ -345,6 +365,7 @@
 		return points.map((p, i) => `${i ? 'L' : 'M'}${(p.t * model.scale).toFixed(1)},${yOfGain(p.gain * clip.volume).toFixed(1)}`).join(' ');
 	}
 
+	const captions = $derived(placeCaptions(model.project));
 	const isSound = (clip: Clip) => model.project.tracks.find((t) => t.id === clip.trackId)?.kind === 'audio';
 	const cutX = $derived(model.tool === 'cut' && hover && cutAt !== undefined ? cutAt * model.scale : undefined);
 
@@ -430,6 +451,13 @@
 					<!-- Trim handles under the volume line, so points at the ends can still be dragged. -->
 					<span class="edge start"></span>
 					<span class="edge end"></span>
+					{#if !sound}
+						{#if clip.enter}<span class="coming" style:width="{Math.min(clipLength(clip), clip.enter.seconds) * model.scale}px"></span>{/if}
+						{#if clip.leave}<span class="coming going" style:width="{Math.min(clipLength(clip), clip.leave.seconds) * model.scale}px"></span>{/if}
+						{#each clip.keys ?? [] as k, index (index)}
+							<span class="key" data-key={index} style:left="{Math.min(Math.max(k.t * model.scale, 5), clipLength(clip) * model.scale - 5)}px" title="Keyframe at {formatTime(clip.start + k.t, model.project.fps)}. Drag to move it."></span>
+						{/each}
+					{/if}
 					{#if sound}
 						<svg class="volume" width={clipLength(clip) * model.scale} height={LANE - 18} aria-hidden="true">
 							<path d={envelopePath(clip)} class="hit" data-line="" />
@@ -456,6 +484,22 @@
 						{/if}
 					{/if}
 				</div>
+			{/each}
+			{#each captions as c, i (`${c.caption.id}:${i}`)}
+				{#if c.end * model.scale > scrollLeft - 100 && c.start * model.scale < scrollLeft + viewWidth}
+					<button
+						type="button"
+						class="caption"
+						class:off={model.project.captions?.off}
+						class:now={model.time >= c.start && model.time < c.end}
+						style:left="{c.start * model.scale}px"
+						style:width="{Math.max(3, (c.end - c.start) * model.scale - 1)}px"
+						style:top="{RULER + lanes.length * LANE + 5}px"
+						title={c.caption.text}
+						onpointerdown={(e) => e.stopPropagation()}
+						onclick={() => ((model.playing = false), (model.time = c.start + 0.001))}>{c.caption.text}</button
+					>
+				{/if}
 			{/each}
 			{#if cutX !== undefined}
 				<div class="cut-line" class:stuck={cutStuck} style:left="{cutX}px"></div>
@@ -583,6 +627,29 @@
 
 	.resize:hover {
 		background: color-mix(in srgb, var(--cc-accent) 50%, transparent);
+	}
+
+	.caption {
+		position: absolute;
+		height: 20px;
+		padding: 0 5px;
+		overflow: hidden;
+		border: none;
+		border-radius: 3px;
+		background: color-mix(in srgb, var(--cc-accent) 28%, var(--cc-bg-elevated));
+		color: var(--cc-fg);
+		font-size: 10px;
+		text-align: left;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.caption.now {
+		box-shadow: inset 0 0 0 1px var(--cc-accent);
+	}
+
+	.caption.off {
+		opacity: 0.4;
 	}
 
 	.bands {
@@ -777,6 +844,35 @@
 		stroke: transparent;
 		stroke-width: 10;
 		cursor: ns-resize;
+	}
+
+	.key {
+		position: absolute;
+		bottom: 4px;
+		width: 8px;
+		height: 8px;
+		margin-left: -4px;
+		transform: rotate(45deg);
+		border: 1px solid #000;
+		background: #f2d35b;
+		cursor: ew-resize;
+	}
+
+	.coming {
+		position: absolute;
+		inset: 0 auto 0 0;
+		background: rgb(255 255 255 / 25%);
+		clip-path: polygon(0 0, 100% 0, 0 100%);
+		pointer-events: none;
+	}
+
+	.going {
+		inset: 0 0 0 auto;
+		clip-path: polygon(0 0, 100% 0, 100% 100%);
+	}
+
+	.cutting .key {
+		pointer-events: none;
 	}
 
 	.volume circle {

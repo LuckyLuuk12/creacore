@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import { getApp } from '#lib/app/app-context.ts';
+	import ButtonPlace from './ButtonPlace.svelte';
 	import { getHideableGroup } from './hideable-context';
 
 	/**
@@ -23,7 +24,7 @@
 </script>
 
 {#if !hidden}
-	<span class="cc-hideable" data-hide-id={id}>{@render children()}</span>
+	<span class="cc-hideable" data-hide-id={id}><ButtonPlace {id} {label}>{@render children()}</ButtonPlace></span>
 {/if}
 
 <style>

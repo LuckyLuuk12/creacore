@@ -100,6 +100,20 @@ export class KeybindingService implements Disposable {
 		return normalizeKeybinding(input, this.mac);
 	}
 
+	/** The first of two keys that was pressed, waiting for the second. */
+	#first: { key: string; timer: ReturnType<typeof setTimeout> } | undefined;
+
+	/** Whether `key` starts a shortcut of two keys that could run now. */
+	#startsPair(key: string): boolean {
+		const inInput = Boolean(this.context.get(ContextKeys.inputFocus));
+		return this.all().some((b) => b.key.startsWith(`${key} `) && !(inInput && isTypingKeybinding(b.key)) && evaluateWhen(b.when, this.context) && this.commands.isEnabled(b.command));
+	}
+
+	#forgetFirst(): void {
+		clearTimeout(this.#first?.timer);
+		this.#first = undefined;
+	}
+
 	/** Finds the binding that should handle a keystroke in the current context. */
 	resolve(key: string): ResolvedKeybinding | undefined {
 		const inInput = Boolean(this.context.get(ContextKeys.inputFocus));
@@ -117,7 +131,19 @@ export class KeybindingService implements Disposable {
 	handleKeyEvent(event: KeyEventLike & { preventDefault?(): void; stopPropagation?(): void }): boolean {
 		const key = keybindingFromEvent(event);
 		if (!key) return false;
-		const binding = this.resolve(key);
+		const first = this.#first?.key;
+		this.#forgetFirst();
+		let binding = first ? this.resolve(`${first} ${key}`) : undefined;
+		if (!binding) {
+			binding = this.resolve(key);
+			// A shortcut of one key wins; otherwise wait a moment for the second.
+			if (!binding && this.#startsPair(key)) {
+				this.#first = { key, timer: setTimeout(() => (this.#first = undefined), 3000) };
+				event.preventDefault?.();
+				event.stopPropagation?.();
+				return true;
+			}
+		}
 		if (!binding) return false;
 		event.preventDefault?.();
 		event.stopPropagation?.();
@@ -138,6 +164,7 @@ export class KeybindingService implements Disposable {
 	}
 
 	dispose(): void {
+		this.#forgetFirst();
 		this.#disposables.dispose();
 		this.#onDidChange.dispose();
 	}

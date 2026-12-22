@@ -31,6 +31,8 @@ export class TerminalSession {
 	/** Element the xterm renders into. Moved between panel mounts, never recreated. */
 	readonly host = document.createElement('div');
 	process: TerminalProcess | undefined;
+	/** The script this terminal was opened for. */
+	command: string | undefined;
 	#opened = false;
 	#generation = 0;
 
@@ -195,6 +197,35 @@ export class TerminalService implements Disposable {
 			return current;
 		}
 		return this.create(folder);
+	}
+
+	/** Runs a command in `folder`. A terminal that already ran it is asked about: it may still be busy. */
+	async run(command: string, folder: string): Promise<void> {
+		let before = this.sessions.find((s) => s.command === command && samePath(s.cwd, folder));
+		if (before) {
+			this.activeId = before.id;
+			const answer = before.exited
+				? 'again'
+				: await this.app.dialogs.confirm({
+						title: `Run "${command}" again?`,
+						message: 'It has a terminal already. Starting it again there stops what is still running in it.',
+						buttons: [
+							{ id: 'again', label: 'Stop and Run Again', kind: 'primary' },
+							{ id: 'new', label: 'New Terminal' },
+							{ id: 'cancel', label: 'Cancel' }
+						],
+						cancelId: 'cancel'
+					});
+			if (answer === 'again') await before.start(folder);
+			else if (answer === 'new') before = undefined;
+			else return;
+		}
+		const session = before ?? (await this.openIn(folder));
+		this.activeId = session.id;
+		session.command = command;
+		session.used = true;
+		session.title = command;
+		await session.process?.write(`${command}\r`);
 	}
 
 	/** Moves an unused terminal to the folder of the newly active file. */

@@ -4,6 +4,7 @@
 //! possibly unsaved, text of a page and the files of the page's folder, so
 //! relative styles, scripts and pictures work. Nothing outside that folder
 //! is served. The page runs in a sandboxed frame without access to the app.
+//! Pages of extensions (ids starting with `webview-`) come through here too.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -68,7 +69,13 @@ impl PreviewServer {
         match std::fs::canonicalize(&path) {
             Ok(real) if real.starts_with(&root) && real.is_file() => {
                 let range = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).map(str::to_string);
-                crate::media::serve(&real, range.as_deref()).unwrap_or_else(|_| status(StatusCode::NOT_FOUND))
+                let mut response = crate::media::serve(&real, range.as_deref()).unwrap_or_else(|_| status(StatusCode::NOT_FOUND));
+                // A sandboxed frame has no origin of its own, so its module
+                // scripts and fonts count as another site's. The id is random.
+                if id.starts_with("webview-") {
+                    response.headers_mut().insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, header::HeaderValue::from_static("*"));
+                }
+                response
             }
             Ok(_) => status(StatusCode::FORBIDDEN),
             Err(_) => status(StatusCode::NOT_FOUND),
@@ -102,6 +109,9 @@ mod tests {
         assert_eq!(get(&server, "p1/%2E%2E/secret.txt").status(), StatusCode::FORBIDDEN);
         assert_eq!(get(&server, "p1/..%5Csecret.txt").status(), StatusCode::FORBIDDEN);
         assert_eq!(get(&server, "p2/index.html").status(), StatusCode::NOT_FOUND);
+        assert!(!css.headers().contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+        server.set("webview-1", &site.join("page.html"), String::new());
+        assert_eq!(get(&server, "webview-1/style.css").headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
         server.remove("p1");
         assert_eq!(get(&server, "p1/index.html").status(), StatusCode::NOT_FOUND);
     }

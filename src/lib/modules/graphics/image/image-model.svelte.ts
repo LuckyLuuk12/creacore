@@ -1,18 +1,19 @@
-import { nativeErrorMessage, readImage } from '#lib/app/native-project.ts';
+import { nativeErrorMessage, readBytes, readImage } from '#lib/app/native-project.ts';
 import { fnv1a, packHistory, unpackHistory } from '#lib/app/undo-history.ts';
 import type { Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { extname } from '#lib/core/paths/paths.ts';
 import { embedLayers, extractLayers } from './layered-png';
+import { clampSelection, erase, keepOutside, type Selection } from './selection';
 import { anchorOffset, applyEffect, clampRect, extractPalette, parseHex, type EffectId, type Palette, type Rect } from './raster';
 
 /** Extensions the image editor opens. */
-export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'bmp', 'ico', 'svg', 'avif', 'tif', 'tiff', 'tga', 'qoi', 'pbm', 'pgm', 'ppm', 'pnm'];
+export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'bmp', 'ico', 'svg', 'avif', 'tif', 'tiff', 'tga', 'qoi', 'pbm', 'pgm', 'ppm', 'pnm', 'psd', 'psb'];
 
 /** Extensions that can be written back after editing (see commands/images.rs). */
 const WRITABLE = new Set(['png', 'jpg', 'jpeg', 'jfif', 'webp', 'bmp', 'ico', 'tif', 'tiff', 'tga', 'qoi', 'pbm', 'pgm', 'ppm', 'pnm']);
 
 /** Formats that store transparency; others start with an opaque (white) canvas. */
-const ALPHA = new Set(['png', 'webp', 'gif', 'ico', 'tga', 'qoi', 'tif', 'tiff', 'avif', 'svg']);
+const ALPHA = new Set(['png', 'webp', 'gif', 'ico', 'tga', 'qoi', 'tif', 'tiff', 'avif', 'svg', 'psd', 'psb']);
 
 const MIME: Record<string, string> = {
 	svg: 'image/svg+xml',
@@ -176,12 +177,14 @@ export class ImageModel {
 	height = $state(0);
 	bytes = $state(0);
 	error = $state<string | undefined>(undefined);
+	/** What a Photoshop file has that is shown differently here. */
+	simplified: string[] = [];
 	loaded = $state(false);
 	/** Transparent pixels stay transparent; when off the image sits on white and saves flattened. */
 	transparent = $state(true);
 	/** Bumped on every change of the pixels, the layers or the size, so views redraw. */
 	revision = $state(0);
-	selection = $state.raw<Rect | undefined>(undefined);
+	selection = $state.raw<Selection | undefined>(undefined);
 	floating = $state.raw<Floating | undefined>(undefined);
 	/** The crop frame while the Crop tool is active (view state, not history). */
 	cropRect = $state.raw<Rect | undefined>(undefined);
@@ -500,6 +503,25 @@ export class ImageModel {
 		this.#pushStack('Flatten Image', before, this.#state('all'));
 	}
 
+	/** Replaces the image by an enlarged picture of its merged layers. The transparency is stretched smoothly. */
+	enlarge(picture: ImageData): void {
+		if (this.floating) this.commitFloating();
+		const before = this.#state('all');
+		const canvas = canvasOf(picture.width, picture.height);
+		const ctx = context(canvas);
+		ctx.putImageData(picture, 0, 0);
+		ctx.globalCompositeOperation = 'destination-in';
+		ctx.imageSmoothingQuality = 'high';
+		ctx.drawImage(this.merged(), 0, 0, picture.width, picture.height);
+		const bottom = this.layers[0]!;
+		this.layers = [{ id: bottom.id, name: bottom.name, visible: true, opacity: 1, canvas }];
+		this.activeId = bottom.id;
+		this.width = picture.width;
+		this.height = picture.height;
+		this.selection = undefined;
+		this.#pushStack('Enlarge', before, this.#state('all'));
+	}
+
 	/** Draws the visible layers, bottom first, into `ctx`. */
 	#drawLayers(ctx: CanvasRenderingContext2D): void {
 		for (const l of this.layers) {
@@ -545,6 +567,7 @@ export class ImageModel {
 	async #load(): Promise<void> {
 		this.error = undefined;
 		try {
+			if (/^ps[db]$/.test(this.extension)) return await this.#loadPsd();
 			const data = await readImage(this.path);
 			this.bytes = data.byteLength;
 			this.fileHash = `${fnv1a(new Uint8Array(data))}-${data.byteLength}`;
@@ -583,6 +606,32 @@ export class ImageModel {
 		} catch (error) {
 			this.error = error instanceof Error ? error.message : nativeErrorMessage(error);
 		}
+	}
+
+	async #loadPsd(): Promise<void> {
+		const { readPsd } = await import('./psd');
+		const data = await readBytes(this.path);
+		const psd = readPsd(new Uint8Array(data));
+		this.bytes = data.byteLength;
+		this.fileHash = `${fnv1a(new Uint8Array(data))}-${data.byteLength}`;
+		this.width = psd.width;
+		this.height = psd.height;
+		this.transparent = true;
+		this.simplified = psd.simplified;
+		const put = (pixels: Uint8ClampedArray, w: number, h: number, x: number, y: number) => {
+			const canvas = canvasOf(psd.width, psd.height);
+			context(canvas).putImageData(new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, w, h), x, y);
+			return canvas;
+		};
+		this.layers = psd.merged
+			? [{ id: 1, name: 'Image', visible: true, opacity: 1, canvas: put(psd.merged, psd.width, psd.height, 0, 0) }]
+			: psd.layers.map((l, i) => ({ id: i + 1, name: [...l.path, l.name].join(' / '), visible: l.visible, opacity: l.opacity, canvas: put(l.data, l.width, l.height, l.x, l.y) }));
+		this.activeId = this.layers.findLast((l) => l.visible)?.id ?? this.layers.at(-1)!.id;
+		this.#nextId = this.layers.length + 1;
+		this.#layersAtSave = this.layers.map((l) => l.id);
+		this.#transparentAtSave = true;
+		this.loaded = true;
+		this.#changed();
 	}
 
 	/** The layers kept in a layered PNG, when they still match the image. */
@@ -755,12 +804,18 @@ export class ImageModel {
 		this.#transformAll('Crop', r.w, r.h, (ctx, source) => ctx.drawImage(source, r.x, r.y, r.w, r.h, 0, 0, r.w, r.h));
 	}
 
+	/** The selection inside the image, or all of it. */
+	#area(): Selection {
+		return (this.selection && clampSelection(this.selection, this.width, this.height)) ?? { x: 0, y: 0, w: this.width, h: this.height };
+	}
+
 	/** Applies an effect to the selection, or the whole active layer. */
 	effect(id: EffectId, label: string, primary: string, secondary: string): void {
-		const rect = (this.selection && clampRect(this.selection, this.width, this.height)) ?? { x: 0, y: 0, w: this.width, h: this.height };
+		const rect = this.#area();
 		const before = this.imageData(rect);
 		const data = this.imageData(rect);
 		applyEffect(data, id, parseHex(primary), parseHex(secondary));
+		keepOutside(data, before, rect);
 		this.ctx.putImageData(data, rect.x, rect.y);
 		this.record(label, rect, before);
 	}
@@ -786,16 +841,21 @@ export class ImageModel {
 
 	/** Clears the selection on the active layer to transparent, or white on the bottom of a white canvas. */
 	clearSelection(label = 'Delete'): void {
-		const rect = this.selection && clampRect(this.selection, this.width, this.height);
+		const rect = this.selection && clampSelection(this.selection, this.width, this.height);
 		if (!rect) return;
 		const before = this.imageData(rect);
 		this.#clear(rect);
 		this.record(label, rect, before);
 	}
 
-	#clear(rect: Rect): void {
+	#clear(rect: Selection): void {
 		const ctx = this.ctx;
-		if (this.clearsToTransparent) ctx.clearRect(rect.x, rect.y, rect.w, rect.h);
+		if (rect.mask) {
+			const data = this.imageData(rect);
+			if (this.clearsToTransparent) erase(data, rect, rect, false);
+			else for (let i = 0; i < rect.mask.length; i++) if (rect.mask[i]) data.data.fill(255, i * 4, i * 4 + 4);
+			ctx.putImageData(data, rect.x, rect.y);
+		} else if (this.clearsToTransparent) ctx.clearRect(rect.x, rect.y, rect.w, rect.h);
 		else {
 			ctx.fillStyle = '#ffffff';
 			ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
@@ -804,9 +864,14 @@ export class ImageModel {
 
 	/** Copy of the selected pixels (or the whole layer) of the active layer. */
 	copySelection(): HTMLCanvasElement {
-		const rect = (this.selection && clampRect(this.selection, this.width, this.height)) ?? { x: 0, y: 0, w: this.width, h: this.height };
+		const rect = this.#area();
 		const out = canvasOf(rect.w, rect.h);
 		context(out).drawImage(this.canvas!, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
+		if (rect.mask) {
+			const data = this.imageData(rect);
+			erase(data, rect, rect, true);
+			context(out).putImageData(data, 0, 0);
+		}
 		return out;
 	}
 
@@ -814,7 +879,7 @@ export class ImageModel {
 
 	/** Lifts the selected pixels of the active layer so they can be moved. */
 	liftSelection(): void {
-		const rect = this.selection && clampRect(this.selection, this.width, this.height);
+		const rect = this.selection && clampSelection(this.selection, this.width, this.height);
 		if (!rect || this.floating) return;
 		const base = this.imageData();
 		const canvas = this.copySelection();
@@ -845,7 +910,7 @@ export class ImageModel {
 		const f = this.floating;
 		if (!f) return;
 		this.floating = { ...f, x: Math.round(x), y: Math.round(y) };
-		this.selection = { x: Math.round(x), y: Math.round(y), w: f.canvas.width, h: f.canvas.height };
+		this.selection = { ...this.selection, x: Math.round(x), y: Math.round(y), w: f.canvas.width, h: f.canvas.height };
 		this.#changed();
 	}
 

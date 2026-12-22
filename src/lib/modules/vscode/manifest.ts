@@ -13,8 +13,13 @@ export const SUPPORTED_CONTRIBUTIONS: Record<string, string> = {
 	commands: 'Commands in the command palette',
 	keybindings: 'Keyboard shortcuts',
 	configuration: 'Settings (read by the extension, edited as JSON)',
-	menus: 'Menus (only as commands in the palette)',
-	languages: 'Languages (file types for its language features)'
+	menus: 'Menus and buttons for files, the editor and its views',
+	languages: 'Languages (file types for its language features)',
+	snippets: 'Snippets',
+	colors: 'Colors of what it draws',
+	views: 'Views',
+	viewsContainers: 'Views',
+	viewsWelcome: 'Views'
 };
 
 export type Support = 'full' | 'partial' | 'none';
@@ -101,15 +106,23 @@ export function localize<T>(value: T, nls: Record<string, unknown> | undefined):
 	return visit(value) as T;
 }
 
-/** "ctrl+shift+k" → "Mod+Shift+K"; chords and unknown keys give undefined. */
+/** "ctrl+k ctrl+t" → "Mod+K Mod+T"; unknown keys give undefined. */
 export function keybinding(key: string | undefined): string | undefined {
-	if (!key || key.trim().includes(' ')) return undefined;
+	const strokes = key?.trim().split(/\s+/) ?? [];
+	if (!strokes[0] || strokes.length > 2) return undefined;
+	const out = strokes.map(stroke);
+	return out.every(Boolean) ? out.join(' ') : undefined;
+}
+
+function stroke(key: string): string | undefined {
 	const names: Record<string, string> = { ctrl: 'Mod', cmd: 'Mod', meta: 'Mod', shift: 'Shift', alt: 'Alt', win: 'Meta' };
 	const parts = key.toLowerCase().split('+');
 	const last = parts.pop();
 	if (!last) return undefined;
 	const mods = parts.map((p) => names[p]);
 	if (mods.some((m) => !m)) return undefined;
+	const code = /^\[(?:key([a-z])|digit(\d)|(f\d+))\]$/.exec(last);
+	if (code) return [...new Set(mods), (code[1] ?? code[2] ?? code[3])!.toUpperCase()].join('+');
 	const keyName = last.length === 1 ? last.toUpperCase() : /^f\d+$/.test(last) ? last.toUpperCase() : ({ enter: 'Enter', escape: 'Escape', tab: 'Tab', space: 'Space', backspace: 'Backspace', delete: 'Delete', up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', home: 'Home', end: 'End', pageup: 'PageUp', pagedown: 'PageDown' } as Record<string, string>)[last];
 	return keyName ? [...new Set(mods), keyName].join('+') : undefined;
 }

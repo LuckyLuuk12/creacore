@@ -3,6 +3,7 @@ import type { ModuleDefinition } from '#lib/app/module.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
 import { toDisposable } from '#lib/core/lifecycle/disposable.ts';
 import { extensionHost } from './state.svelte';
+import { WEBVIEW_EDITOR } from './host/webview-type';
 
 declare module '#lib/core/settings/settings-service.ts' {
 	interface SettingValues {
@@ -74,6 +75,8 @@ export const vscodeModule: ModuleDefinition = {
 				}
 			})
 		);
+		// Pages of extensions are not reopened after a restart: only the extension can make them.
+		subs.add(app.editors.register({ typeId: WEBVIEW_EDITOR, label: 'Extension Page', icon: Blocks, owner: id, component: () => import('./WebviewEditor.svelte') }));
 		subs.add(
 			app.toolbar.register({
 				id: 'vscode.extensions.toggle',

@@ -27,6 +27,9 @@ tauri-plugin-process = "2"
 portable-pty = "0.9"
 notify-debouncer-full = "0.8"
 globset = "0.4"
+# Find in Files: walks folders by .gitignore, and matches in linear time.
+ignore = "0.4"
+regex = "1"
 which = "8"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp", "tiff", "ico", "tga", "qoi", "pnm"] }
 serde_yaml_ng = "0.10"
@@ -51,7 +54,7 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 if-addrs = "0.14"
 # Lets the web version connect without a server: WebRTC data channels on the sync port (UDP).
 str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }
-tokio = { version = "1", features = ["net", "io-util", "sync", "time", "macros", "rt"] }
+tokio = { version = "1", features = ["net", "fs", "io-util", "sync", "time", "macros", "rt"] }
 # Spotify sign-in (docs/decisions/0034): refresh tokens in the system's credential store, PKCE randomness.
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 getrandom = "0.3"

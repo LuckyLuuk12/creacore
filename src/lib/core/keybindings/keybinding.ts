@@ -6,8 +6,8 @@
  * user-facing definition means Cmd on macOS and Ctrl elsewhere.
  *
  * Letters and digits are matched by physical key (`KeyboardEvent.code`) so a
- * binding does not change when Shift alters the produced character. Chord
- * sequences (`Ctrl+K Ctrl+S`) are intentionally not supported yet.
+ * binding does not change when Shift alters the produced character. Two keys
+ * after each other (`Ctrl+K Ctrl+S`) are separated by a space.
  */
 
 const MODIFIER_ORDER = ['ctrl', 'shift', 'alt', 'meta'] as const;
@@ -57,6 +57,13 @@ export class KeybindingParseError extends Error {
 
 /** Normalises a user-facing definition such as `Mod+Shift+P` to canonical form. */
 export function normalizeKeybinding(input: string, mac: boolean): string {
+	// Spaces around "+" belong to one key; other spaces separate two keys.
+	const strokes = input.trim().replace(/\s*\+\s*(?=\S)/g, '+').split(/\s+/);
+	if (strokes.length > 2) throw new KeybindingParseError('At most two keys after each other', input);
+	return strokes.map((s) => normalizeStroke(s, mac)).join(' ');
+}
+
+function normalizeStroke(input: string, mac: boolean): string {
 	const parts = input
 		.trim()
 		.split('+')
@@ -141,6 +148,7 @@ const KEY_LABELS: Record<string, string> = {
 
 /** Formats a canonical keybinding for display, e.g. `Ctrl+Shift+P` or `⌘⇧P`. */
 export function formatKeybinding(canonical: string, mac: boolean): string {
+	if (canonical.includes(' ')) return canonical.split(' ').map((k) => formatKeybinding(k, mac)).join(' ');
 	const parts = canonical.split('+');
 	// "ctrl+=" splits into ["ctrl", "="]; a bare "+" key cannot occur because we normalise it to "=".
 	const key = parts.pop() ?? '';
@@ -152,7 +160,8 @@ export function formatKeybinding(canonical: string, mac: boolean): string {
 
 /** True for bindings that would interfere with typing into text fields. */
 export function isTypingKeybinding(canonical: string): boolean {
-	const parts = canonical.split('+');
+	// Of two keys, the first decides: it is the one that would be typed.
+	const parts = canonical.split(' ')[0]!.split('+');
 	const key = parts[parts.length - 1] ?? '';
 	const hasCommandModifier = parts.some((p) => p === 'ctrl' || p === 'alt' || p === 'meta');
 	if (hasCommandModifier) return false;

@@ -5,11 +5,14 @@
 		['Checking for updates (desktop, Android)', 'GitHub', 'Asks for the latest release when you open the CreaCore menu or choose Check for Updates.'],
 		['What\'s new, in the CreaCore menu', 'GitHub', 'Reads the release notes of your version.'],
 		['Remove Background, the first time', 'Hugging Face', 'Downloads the model once; your image is processed on your device and never uploaded.'],
+		['Captions from speech, the first time', 'Hugging Face', 'Downloads the model once, after asking; the sound is processed on your device and never uploaded.'],
+		['Enlarging a picture, the first time', 'Hugging Face', 'Downloads the model once, after asking; the picture never leaves your device.'],
+		['API Client plugin', 'The address you write', 'Sends the request you wrote, when you press Send.'],
 		['Spotify plugin', 'Spotify', 'Only after you sign in. Your sign-in stays on this device.'],
 		['VS Code Extensions plugin', 'Open VSX, nodejs.org', 'Searches and downloads the extensions you install.'],
 		['Pushing, pulling and publishing with git', 'The git host you chose', 'Only the repositories you push or pull.'],
 		['Discord Rich Presence plugin', 'The Discord app on your computer', 'Shows what you are working on in your Discord status, while the plugin is on.'],
-		['Device Sync', 'Your own devices', 'Directly over your network, encrypted. No server in between.']
+		['Device Sync', 'Your own devices', 'Directly over your network, encrypted. No server in between. Files you send, and copied text if you turn on the shared clipboard, go the same way.']
 	];
 </script>
 
@@ -39,7 +42,7 @@
 			<ul>
 				<li><strong>Your files</strong>, where you keep them.</li>
 				<li>
-					<strong>CreaCore's own state</strong>: settings, layouts, recent folders, undo histories, paired devices and their keys. On desktop and Android this is in CreaCore's
+					<strong>CreaCore's own state</strong>: settings, layouts, recent folders, undo histories, earlier versions of files (Local History), paired devices and their keys. On desktop and Android this is in CreaCore's
 					data folder; in the web version, in this browser's storage for this site.
 				</li>
 				<li><strong>Sign-ins</strong> you make in CreaCore (git hosts, Spotify): in your system's credential store on desktop, or in this browser on the web.</li>

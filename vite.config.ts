@@ -58,23 +58,25 @@ function p2r3Convert(): Plugin {
 }
 
 /**
- * Cloudflare serves files up to 25 MiB: the web version ships ONNX Runtime's
- * plain WebAssembly (14 MB, CPU only) instead of the WebGPU build (27 MB)
- * that the background remover imports (remove-worker.ts). transformers.js
- * also names the WebGPU build as a fallback, which Vite would copy too.
+ * Which ONNX Runtime files `core/ml/runtime.ts` gets. The app ships the full
+ * build for everything (27 MB, runs in every webview). Cloudflare serves
+ * files up to 25 MiB, so the web version ships the build with WebGPU that
+ * leans on newer browsers (17 MB) and the plain one (14 MB, processor only)
+ * for others. transformers.js also names the full build, which Vite would
+ * copy too.
  */
-function webOnnxRuntime(): Plugin {
+function onnxRuntime(): Plugin {
 	return {
-		name: 'creacore-web-onnx-runtime',
+		name: 'creacore-onnx-runtime',
 		enforce: 'pre',
 		async resolveId(id, importer) {
-			const match = /^onnxruntime-web\/ort-wasm-simd-threaded\.asyncify\.(wasm|mjs)(\?.*)?$/.exec(id);
-			if (!match) return null;
-			const resolved = await this.resolve(`onnxruntime-web/ort-wasm-simd-threaded.${match[1]}`, importer, { skipSelf: true });
-			return resolved ? resolved.id + (match[2] ?? '') : null;
+			const match = /^onnxruntime-web\/ort-wasm-simd-threaded(\.asyncify)?\.(wasm|mjs)(\?.*)?$/.exec(id);
+			if (!match || !!match[1] !== web) return null;
+			const resolved = await this.resolve(`onnxruntime-web/ort-wasm-simd-threaded.${web ? 'jspi' : 'asyncify'}.${match[2]}`, importer, { skipSelf: true });
+			return resolved ? resolved.id + (match[3] ?? '') : null;
 		},
 		transform(code, id) {
-			if (!/[\\/]node_modules[\\/](@huggingface[\\/]transformers|onnxruntime-web)[\\/]/.test(id) || !code.includes('ort-wasm-simd-threaded.asyncify.')) return null;
+			if (!web || !/[\\/]node_modules[\\/](@huggingface[\\/]transformers|onnxruntime-web)[\\/]/.test(id) || !code.includes('ort-wasm-simd-threaded.asyncify.')) return null;
 			return { code: code.replaceAll('ort-wasm-simd-threaded.asyncify.', 'ort-wasm-simd-threaded.'), map: null };
 		}
 	};
@@ -94,7 +96,7 @@ export default defineConfig({
 		p2r3Convert()
 	],
 	worker: {
-		plugins: () => (web ? [webOnnxRuntime()] : [])
+		plugins: () => [onnxRuntime()]
 	},
 	clearScreen: false,
 	server: {

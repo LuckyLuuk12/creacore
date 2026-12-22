@@ -156,7 +156,7 @@
 							<button
 								type="button"
 								class="item-main"
-								onclick={() => app.run('git.openDiff', item.change.path, group.id === 'staged')}
+								onclick={() => (group.id === 'conflicts' ? app.run('git.resolve', item.change.path) : app.run('git.openDiff', item.change.path, group.id === 'staged'))}
 							>
 								<FileIcon size={14} aria-hidden="true" />
 								<span class="name" class:strike={item.letter === 'D'} style:color={item.color}>{basename(item.change.path)}</span>

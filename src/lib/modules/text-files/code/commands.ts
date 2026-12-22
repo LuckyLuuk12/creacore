@@ -15,8 +15,9 @@ import { dirname, join, samePath } from '#lib/core/paths/paths.ts';
 import type { Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { DisposableStore } from '#lib/core/lifecycle/disposable.ts';
 import { documentSymbols, importPathAt, revealLine, reveal, wordAt, type SymbolKind } from './navigation';
+import { TextFileModel } from '../model.svelte';
 import { activeCodeView, codeView } from './views';
-import { askAll, diagnostics, offsetOf, positionOf, providersFor, rangeOffsets, type CodeEdit, type CodeLocation, type CodeSymbol } from './intelligence.svelte';
+import { askAll, diagnostics, offsetOf, quickFix, positionOf, providersFor, rangeOffsets, type CodeEdit, type CodeLocation, type CodeSymbol } from './intelligence.svelte';
 import type { EditorView } from '@codemirror/view';
 
 declare module '#lib/core/settings/settings-service.ts' {
@@ -118,6 +119,8 @@ export async function openLocation(app: Application, location: CodeLocation): Pr
 	const current = app.editorArea.activeDocument?.resource;
 	if (!view || !current || !samePath(current, location.path)) {
 		await app.run('file.openPath', location.path);
+		const document = app.editorArea.activeDocument;
+		if (document?.resource && samePath(document.resource, location.path) && document.model instanceof TextFileModel) document.model.showSource = true;
 		view = await waitForView(app, location.path);
 	}
 	if (!view) return;
@@ -241,6 +244,47 @@ function targetOf(app: Application, viewId?: unknown, position?: unknown) {
 	return { view, path, pos, position: positionOf(view.state.doc, pos) };
 }
 
+/** Copies (or cuts) the selected text; without a selection the whole line, as the keys do. */
+async function clip(app: Application, cut: boolean): Promise<void> {
+	const view = activeCodeView(app);
+	if (!view) return;
+	const { state } = view;
+	const chosen = state.selection.ranges.filter((r) => !r.empty);
+	const line = state.doc.lineAt(state.selection.main.head);
+	const ranges = chosen.length ? chosen.map((r) => ({ from: r.from, to: r.to })) : [{ from: line.from, to: Math.min(line.to + 1, state.doc.length) }];
+	await navigator.clipboard.writeText(ranges.map((r) => state.sliceDoc(r.from, r.to)).join(chosen.length ? '\n' : ''));
+	if (cut && !state.readOnly) view.dispatch({ changes: ranges, userEvent: 'delete.cut' });
+	view.focus();
+}
+
+/** Offers what extensions can do with the selection, or with the problem at the cursor. */
+async function codeActions(app: Application, viewId?: unknown, position?: unknown, only?: string): Promise<void> {
+	const t = targetOf(app, viewId, position);
+	if (!t?.path) return;
+	const { path, view } = t;
+	const { main } = view.state.selection;
+	let range: CodeLocation['range'] = typeof position === 'number' || main.empty ? [...t.position, ...t.position] : [...positionOf(view.state.doc, main.from), ...positionOf(view.state.doc, main.to)];
+	if (only?.startsWith('source')) range = [0, 0, ...positionOf(view.state.doc, view.state.doc.length)];
+	else if (range[0] === range[2] && range[1] === range[3]) {
+		// A problem elsewhere on the line is what is meant when none is at the cursor.
+		const onLine = diagnostics.get(path).filter((d) => d.range[0] <= range[0] && range[0] <= d.range[2]);
+		const here = onLine.some((d) => { const o = rangeOffsets(view.state.doc, d.range); return o.from <= t.pos && t.pos <= o.to; });
+		if (!here && onLine[0]) range = onLine[0].range;
+	}
+	const actions = (await askAll(path, (p) => p.codeActions?.(path, range, only))).flat();
+	const usable = actions.filter((a) => !a.disabled);
+	if (!usable.length) {
+		app.notifications.info(only ? 'Nothing to do here' : 'No fixes here');
+		return;
+	}
+	const order = (a: (typeof usable)[number]) => (a.kind?.startsWith('quickfix') ? 0 : a.kind?.startsWith('refactor') ? 1 : a.kind?.startsWith('source') ? 2 : 0) - (a.preferred ? 0.5 : 0);
+	const sorted = [...usable].sort((a, b) => order(a) - order(b));
+	const group = (kind?: string) => (kind?.startsWith('refactor') ? 'Refactor' : kind?.startsWith('source') ? 'Whole file' : 'Fixes');
+	if (only?.startsWith('source') && sorted.length === 1) return void (await sorted[0]!.run());
+	const picked = await app.quickInput.show({ placeholder: only ? 'What to do' : 'Fix or change', keepOrder: true, items: firstOfGroup(sorted.map((a, i) => ({ id: String(i), label: a.title, group: group(a.kind) }))) });
+	if (picked) await sorted[Number(picked.id)]!.run();
+}
+
 /** Group headers only on the first item of each group (the list shows them above that item). */
 function firstOfGroup<T extends { group?: string }>(items: T[]): T[] {
 	return items.map((item, i) => (i > 0 && items[i - 1]!.group === item.group ? { ...item, group: undefined } : item));
@@ -253,6 +297,8 @@ const symbolIcon = (kind: number): Component => ([4, 22].includes(kind) ? Box : 
 export function registerEditorCommands(ctx: ModuleContext, typeIds: string[]): Disposable {
 	const { app } = ctx;
 	const store = new DisposableStore();
+	quickFix.run = (position) => void app.run('editor.quickFix', undefined, position);
+	store.add({ dispose: () => (quickFix.run = undefined) });
 	const when = `(${typeIds.map((id) => `activeEditorType == '${id}'`).join(' || ')})`;
 	store.add(app.settings.register(editorSettings));
 
@@ -503,6 +549,30 @@ export function registerEditorCommands(ctx: ModuleContext, typeIds: string[]): D
 			}
 		},
 		{
+			id: 'editor.quickFix',
+			title: 'Quick Fix…',
+			keybinding: 'Mod+.',
+			when,
+			handler: (viewId?: unknown, position?: unknown) => codeActions(app, viewId, position)
+		},
+		{ id: 'editor.refactor', title: 'Refactor…', keybinding: 'Mod+Shift+R', when, handler: () => codeActions(app, undefined, undefined, 'refactor') },
+		{ id: 'editor.organizeImports', title: 'Organize Imports', keybinding: 'Shift+Alt+O', when, handler: () => codeActions(app, undefined, undefined, 'source.organizeImports') },
+		{ id: 'editor.cut', title: 'Cut', when, hideFromPalette: true, handler: () => clip(app, true) },
+		{ id: 'editor.copy', title: 'Copy', when, hideFromPalette: true, handler: () => clip(app, false) },
+		{
+			id: 'editor.paste',
+			title: 'Paste',
+			when,
+			hideFromPalette: true,
+			handler: async () => {
+				const view = activeCodeView(app);
+				const text = await navigator.clipboard.readText().catch(() => '');
+				if (!view || !text || view.state.readOnly) return;
+				view.dispatch(view.state.replaceSelection(text.replace(/\r\n?/g, '\n')), { userEvent: 'input.paste', scrollIntoView: true });
+				view.focus();
+			}
+		},
+		{
 			id: 'editor.showProblems',
 			title: 'Show Problems',
 			keybinding: 'Mod+Shift+M',
@@ -562,6 +632,11 @@ export function registerEditorCommands(ctx: ModuleContext, typeIds: string[]): D
 		app.menus.registerItems([
 			{ menu: 'editor/tab/context', command: 'editor.goToSymbol', group: '6_code', order: 1, when },
 			{ menu: 'editor/tab/context', command: 'editor.goToLine', group: '6_code', order: 2, when },
+			{ menu: 'editor/context', command: 'editor.cut', group: '0_clip', order: 1, when },
+			{ menu: 'editor/context', command: 'editor.copy', group: '0_clip', order: 2, when },
+			{ menu: 'editor/context', command: 'editor.paste', group: '0_clip', order: 3, when },
+			{ menu: 'editor/context', command: 'editor.quickFix', group: '2_change', order: 0, when },
+			{ menu: 'editor/context', command: 'editor.refactor', group: '2_change', order: 3, when },
 			{ menu: 'editor/context', command: 'editor.goToDefinition', group: '1_navigation', order: 1, when },
 			{ menu: 'editor/context', command: 'editor.findReferences', group: '1_navigation', order: 2, when },
 			{ menu: 'editor/context', command: 'editor.goToImplementation', group: '1_navigation', order: 3, when },

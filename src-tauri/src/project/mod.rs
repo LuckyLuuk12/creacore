@@ -18,6 +18,8 @@ use tauri::{AppHandle, Emitter};
 use crate::error::{AppError, AppResult};
 
 pub mod archive;
+pub mod scan;
+pub mod search;
 
 /// How far a chain of single-child folders is followed for compact display.
 const MAX_CHAIN: usize = 32;

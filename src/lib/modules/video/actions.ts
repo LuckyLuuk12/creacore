@@ -2,8 +2,9 @@ import type { Application } from '#lib/app/application.svelte.ts';
 import { pickOpenPath, pickSavePath } from '#lib/app/native.ts';
 import { nativeErrorMessage } from '#lib/app/native-project.ts';
 import { basename, dirname, join, stem } from '#lib/core/paths/paths.ts';
-import { exportFormats, exportVideo } from './media';
-import { defaultText, textImage } from './text';
+import { captionStrip } from './captions';
+import { exportFormats, exportVideo, makePreviewCopy } from './media';
+import { defaultText, drawText, textImage } from './text';
 import {
 	activeAt,
 	addText,
@@ -15,6 +16,7 @@ import {
 	split,
 	SHARED_VIDEO_EXTENSIONS,
 	STILL_EXTENSIONS,
+	type Asset,
 	unlink,
 	VIDEO_EXTENSIONS,
 	withLinked
@@ -77,11 +79,50 @@ export async function importMedia(app: Application, model: VideoModel, place: bo
 	await model.addMedia([path], place ? { time: model.time } : undefined).catch((error) => app.notifications.error('Could not add the file', error.message));
 }
 
+/** Asks where a missing media file is now. */
+export async function findMedia(app: Application, model: VideoModel, asset: Asset): Promise<void> {
+	const path = await pickOpenPath({ title: `Where is ${asset.name}?`, filters: MEDIA_FILTERS });
+	if (!path) return;
+	try {
+		const count = await model.relink(asset.id, path);
+		if (count > 1) app.notifications.success(`Found ${count} files`, 'Files that moved the same way were found too.');
+	} catch (error) {
+		app.notifications.error('Could not use the file', nativeErrorMessage(error));
+	}
+}
+
+/** Makes small copies of videos for a smooth preview; the export keeps using the originals. */
+export async function makePreviewCopies(app: Application, model: VideoModel, assets: Asset[]): Promise<void> {
+	const list = assets.filter((a) => a.kind === 'video' && !model.copies[a.path] && !model.missing.includes(a.id));
+	if (!list.length) {
+		app.notifications.info('Every video already has a preview copy');
+		return;
+	}
+	try {
+		await app.notifications.withProgress({ title: 'Making preview copies', source: 'Video', cancellable: true }, async (progress, signal) => {
+			for (const [i, asset] of list.entries()) {
+				if (signal.aborted) return;
+				progress.report({ fraction: i / list.length, message: asset.name });
+				const copy = await makePreviewCopy(asset.path, (p) => progress.report({ fraction: (i + p) / list.length, message: asset.name }), signal);
+				model.copies = { ...model.copies, [asset.path]: copy };
+			}
+		});
+	} catch (error) {
+		const message = nativeErrorMessage(error);
+		if (!/cancel/i.test(message)) app.notifications.error('Could not make a preview copy', message);
+	}
+}
+
 /** Asks where to write and renders the timeline (FFmpeg on the desktop, WebCodecs in the browser). */
 export async function exportEdit(app: Application, model: VideoModel, ext: string): Promise<void> {
 	if (model.exporting) return;
 	if (!model.project.clips.length) {
 		app.notifications.info('Nothing to export', 'Add clips to the timeline first.');
+		return;
+	}
+	const lost = model.project.assets.filter((a) => model.missing.includes(a.id) && model.project.clips.some((c) => c.assetId === a.id));
+	if (lost.length) {
+		app.notifications.error('Some media files are missing', `Find them in the Media panel first: ${lost.map((a) => a.name).join(', ')}`);
 		return;
 	}
 	const format = exportFormats().find((f) => f.ext === ext) ?? exportFormats()[0]!;
@@ -96,7 +137,7 @@ export async function exportEdit(app: Application, model: VideoModel, ext: strin
 	model.playing = false;
 	try {
 		// Text is drawn here, as the preview shows it, and handed over as pictures.
-		const project = flatten(model.project, (c) => (c.text ? textImage(c.text) : undefined));
+		const project = { ...flatten(model.project, (c) => (c.text ? textImage(c.text) : undefined)), captions: captionStrip(model.project, drawText) };
 		const job = await exportVideo(project, output, (progress) => {
 			if (model.exporting) model.exporting.progress = progress;
 		});

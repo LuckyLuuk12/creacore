@@ -15,6 +15,12 @@
 	import ZoomOut from '@lucide/svelte/icons/zoom-out';
 	import Maximize from '@lucide/svelte/icons/maximize';
 	import GitCompare from '@lucide/svelte/icons/git-compare';
+	import SquarePlus from '@lucide/svelte/icons/square-plus';
+	import SquareMinus from '@lucide/svelte/icons/square-minus';
+	import SquareDashed from '@lucide/svelte/icons/square-dashed';
+	import Contrast from '@lucide/svelte/icons/contrast';
+	import ScanText from '@lucide/svelte/icons/scan-text';
+	import ImageUpscale from '@lucide/svelte/icons/image-upscale';
 	import Crop from '@lucide/svelte/icons/crop';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Scissors from '@lucide/svelte/icons/scissors';
@@ -36,6 +42,7 @@
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import { paintState, type ShapeKind } from '../paint-state.svelte';
 	import type { ImageModel } from './image-model.svelte';
+	import { invert } from './selection';
 	import { EFFECTS } from './raster';
 	import Hideable from '#lib/shell/customize/Hideable.svelte';
 	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
@@ -170,13 +177,13 @@
 					<input type="range" min="0" max="95" value={Math.round(s.hardness * 100)} oninput={(e) => paint.update({ hardness: +e.currentTarget.value / 100 })} />
 				</label></Hideable>
 			{/if}
-			{#if s.tool === 'fill'}
-				<Hideable id="graphics.option.tolerance" label="Tolerance"><label class="field" title="How different a colour may be and still be filled">
+			{#if s.tool === 'fill' || s.tool === 'wand'}
+				<Hideable id="graphics.option.tolerance" label="Tolerance"><label class="field" title="How different a colour may be and still count">
 					Tolerance
 					<input type="range" min="0" max="255" value={s.tolerance} oninput={(e) => paint.update({ tolerance: +e.currentTarget.value })} />
 					<span class="value">{s.tolerance}</span>
 				</label></Hideable>
-				<Hideable id="graphics.option.connected" label="Connected Only"><label class="check" title="Off: fill every pixel of that colour"><input type="checkbox" checked={s.contiguous} onchange={(e) => paint.update({ contiguous: e.currentTarget.checked })} /> Connected only</label></Hideable>
+				<Hideable id="graphics.option.connected" label="Connected Only"><label class="check" title="Off: every pixel of that colour, also elsewhere"><input type="checkbox" checked={s.contiguous} onchange={(e) => paint.update({ contiguous: e.currentTarget.checked })} /> Connected only</label></Hideable>
 			{/if}
 			{#if s.tool === 'text'}
 				<Hideable id="graphics.option.font" label="Font"><select class="select" value={s.font} onchange={(e) => paint.update({ font: e.currentTarget.value })} aria-label="Font">
@@ -209,13 +216,19 @@
 				<Hideable id="graphics.option.cropReset" label="Reset Crop Button"><button type="button" class="text-button" title="Reset the frame to the whole image (Esc)" onclick={() => (model.cropRect = { x: 0, y: 0, w: model.width, h: model.height })}>Reset</button></Hideable>
 				<Hideable id="graphics.option.cropHint" label="Crop Tips"><span class="note">Drag the edges, or drag a new frame. Shift keeps the shape.</span></Hideable>
 			{/if}
-			{#if s.tool === 'select'}
+			{#if s.tool === 'select' || s.tool === 'lasso' || s.tool === 'wand'}
+				<Hideable id="graphics.option.selectMode" label="New, Add or Subtract"><div class="group" role="radiogroup" aria-label="What a new selection does">
+					<IconButton icon={SquareDashed} size={14} label="New Selection" active={s.selectMode === 'new'} onclick={() => paint.update({ selectMode: 'new' })} />
+					<IconButton icon={SquarePlus} size={14} label="Add to the Selection (hold Shift)" active={s.selectMode === 'add'} onclick={() => paint.update({ selectMode: 'add' })} />
+					<IconButton icon={SquareMinus} size={14} label="Take Away from the Selection (hold Alt)" active={s.selectMode === 'subtract'} onclick={() => paint.update({ selectMode: 'subtract' })} />
+				</div></Hideable>
+				<Hideable id="graphics.option.invertSelection" label="Invert Selection"><IconButton icon={Contrast} size={15} label="Invert Selection (Ctrl+Shift+I)" disabled={!model.selection} onclick={() => act(() => { if (model.floating) model.commitFloating(); model.selection = invert(model.selection, model.width, model.height); })} /></Hideable>
 				<Hideable id="graphics.option.cropToSelection" label="Crop to Selection"><IconButton icon={Crop} size={15} label="Crop to Selection" disabled={!model.selection} onclick={() => act(() => model.selection && model.crop(model.selection))} /></Hideable>
 				<Hideable id="graphics.option.copy" label="Copy"><IconButton icon={Copy} size={15} label="Copy (Ctrl+C)" onclick={oncopy} /></Hideable>
 				<Hideable id="graphics.option.cut" label="Cut"><IconButton icon={Scissors} size={15} label="Cut (Ctrl+X)" disabled={!model.selection} onclick={oncut} /></Hideable>
 				<Hideable id="graphics.option.paste" label="Paste"><IconButton icon={ClipboardPaste} size={15} label="Paste (Ctrl+V)" onclick={onpaste} /></Hideable>
 				<Hideable id="graphics.option.delete" label="Delete"><IconButton icon={Trash} size={15} label="Delete (Del)" disabled={!model.selection} onclick={() => act(() => (model.floating ? model.deleteFloating() : model.clearSelection()))} /></Hideable>
-				<Hideable id="graphics.option.selectHint" label="Selection Tips"><span class="note">{model.floating ? 'Drag or use arrow keys to move, Enter to place' : 'Drag to select, Ctrl+A for all'}</span></Hideable>
+				<Hideable id="graphics.option.selectHint" label="Selection Tips"><span class="note">{model.floating ? 'Drag or use arrow keys to move, Enter to place' : s.tool === 'wand' ? 'Click a colour to select it' : s.tool === 'lasso' ? 'Draw around what you want' : 'Drag to select, Ctrl+A for all'}</span></Hideable>
 			{/if}
 		{/if}
 	</div>
@@ -262,6 +275,8 @@
 				{/if}
 			</div></Hideable>
 			<Hideable id="graphics.option.removeBackground" label="Remove Background"><IconButton icon={WandSparkles} size={15} label="Remove Background…" disabled={!model.loaded} onclick={() => (model.removingBackground = true)} /></Hideable>
+			<Hideable id="graphics.option.enlarge" label="Enlarge"><IconButton icon={ImageUpscale} size={15} label="Enlarge (2×), sharper than Resize" disabled={!model.loaded} onclick={() => app.run('graphics.enlarge')} /></Hideable>
+			<Hideable id="graphics.option.readText" label="Read Text"><IconButton icon={ScanText} size={15} label={model.selection ? 'Read the Text in the Selection' : 'Read the Text'} disabled={!model.loaded} onclick={() => app.run('graphics.readText')} /></Hideable>
 			<span class="sep"></span>
 			<Hideable id="graphics.option.transparent" label="Transparent Canvas"><IconButton
 				icon={ImageOff}

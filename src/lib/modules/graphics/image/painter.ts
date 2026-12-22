@@ -1,5 +1,6 @@
 import type { PaintSettings, ShapeKind, ToolId } from '../paint-state.svelte';
 import type { ImageModel } from './image-model.svelte';
+import { clampSelection, erase, isSelected } from './selection';
 import { clampRect, cssColor, fillMask, hardenAlpha, linePoints, paintMask, parseHex, unionRect, type Rect } from './raster';
 
 export interface Point {
@@ -201,6 +202,8 @@ export class Painter {
 		const source = model.imageData();
 		const { mask, bounds } = fillMask(source, point.x, point.y, this.#settings.tolerance, this.#settings.contiguous);
 		if (!bounds) return;
+		const chosen = model.selection;
+		if (chosen) for (let i = 0; i < mask.length; i++) if (mask[i] && !isSelected(chosen, i % model.width, Math.floor(i / model.width))) mask[i] = 0;
 		const layer = this.#ctx!.getImageData(0, 0, model.width, model.height);
 		paintMask(layer, mask, parseHex(this.#color));
 		this.#ctx!.putImageData(layer, 0, 0);
@@ -303,7 +306,7 @@ export class Painter {
 		if (this.#sprayTimer) clearInterval(this.#sprayTimer);
 		this.#sprayTimer = undefined;
 		const model = this.model;
-		const selection = model.selection && clampRect(model.selection, model.width, model.height);
+		const selection = model.selection && clampSelection(model.selection, model.width, model.height);
 		let rect = this.#dirty && clampRect(this.#dirty, model.width, model.height);
 		// Painting stays inside the selection; a fill already chose its pixels.
 		if (rect && selection && !this.#pendingBefore) rect = clampRect({ x: Math.max(rect.x, selection.x), y: Math.max(rect.y, selection.y), w: Math.min(rect.x + rect.w, selection.x + selection.w) - Math.max(rect.x, selection.x), h: Math.min(rect.y + rect.h, selection.y + selection.h) - Math.max(rect.y, selection.y) }, model.width, model.height);
@@ -316,6 +319,11 @@ export class Painter {
 		const pending = this.#pendingBefore;
 		this.#pendingBefore = undefined;
 		const before = pending ?? model.imageData(rect);
+		if (selection?.mask && !pending) {
+			const data = this.#ctx!.getImageData(rect.x, rect.y, rect.w, rect.h);
+			erase(data, rect, selection, true);
+			this.#ctx!.putImageData(data, rect.x, rect.y);
+		}
 		if (!this.#settings.antialias && this.#tool !== 'pencil' && this.#tool !== 'spray' && this.#tool !== 'fill') {
 			const layerCtx = this.#ctx!;
 			const data = layerCtx.getImageData(rect.x, rect.y, rect.w, rect.h);

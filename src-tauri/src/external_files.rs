@@ -91,6 +91,17 @@ impl DropBridge {
         self.with_clipboard(|c| c.set().file_list(&list))
     }
 
+    /// Text from another device (shared clipboard); works without the window having focus.
+    #[cfg(desktop)]
+    pub fn set_clipboard_text(&self, text: &str) -> Result<(), String> {
+        self.with_clipboard(|c| c.set_text(text))
+    }
+
+    #[cfg(mobile)]
+    pub fn set_clipboard_text(&self, _text: &str) -> Result<(), String> {
+        Err("not available on this system".into())
+    }
+
     /// Phones have no file lists on their clipboard.
     #[cfg(mobile)]
     pub fn clipboard_paths(&self) -> Vec<String> {

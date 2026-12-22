@@ -72,6 +72,9 @@ export class DocumentService {
 	 */
 	readonly onDidChangeContent = this.#onDidChangeContent.event;
 
+	/** Runs before a document is written over its file (set by the application). Never fails a save. */
+	beforeSave: ((path: string) => Promise<void>) | undefined;
+
 	constructor(private readonly events: EventBus) {}
 
 	/** Editors call this after modifying their document model. */
@@ -139,6 +142,7 @@ export class DocumentService {
 	async save(documentId: string): Promise<void> {
 		const document = this.#documents.get(documentId);
 		if (!document) throw new Error(`Document "${documentId}" is not open`);
+		if (document.resource && document.canSave) await this.beforeSave?.(document.resource);
 		await document.save();
 		this.events.emit('document:saved', { documentId, typeId: document.typeId });
 	}

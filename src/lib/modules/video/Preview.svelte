@@ -1,10 +1,16 @@
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
-	import { cssFilter, effectsOf, fadeAt, place, transformOf, type Placement, type Transform } from './layout';
+	import { getApp } from '#lib/app/app-context.ts';
+	import { isTauri } from '#lib/core/platform/platform.ts';
+	import { findMedia, makePreviewCopies } from './actions';
+	import { captionAt, captionText, captionTop, placeCaptions, styleOf } from './captions';
+	import { cssFilter, effectsOf, fadeAt, place, type Placement, type Transform } from './layout';
+	import { keyedAt, transformAt } from './motion';
 	import { mediaUrl } from './media';
 	import { textImage } from './text';
-	import { activeAt, assetOf, clipBase, clipEnd, clipLength, eqOf, gainAt, sourceTime, trackOf, type Clip } from './timeline';
+	import { assetOf, clipBase, clipEnd, clipLength, eqOf, gainAt, holds, shownAt, sourceTime, trackOf, type Clip } from './timeline';
 	import Transformer from './Transformer.svelte';
+	import { evenOut } from './web-export';
 	import type { VideoModel } from './video-model.svelte';
 
 	/**
@@ -18,18 +24,27 @@
 	 */
 	let { model, visible }: { model: VideoModel; visible: boolean } = $props();
 
+	const app = getApp();
 	const elements = new Map<string, HTMLMediaElement | HTMLImageElement>();
 	let urls = $state<Record<string, string>>({});
 	let broken = $state<Record<string, boolean>>({});
 	let stage = $state<HTMLDivElement>();
 	let stageWidth = $state(1);
 
+	/** The file each URL was made for: the original or its preview copy. */
+	const from = new Map<string, string>();
+
 	// Streaming URLs for every file in the edit.
 	$effect(() => {
 		for (const asset of model.project.assets) {
-			if (urls[asset.path]) continue;
-			void mediaUrl(asset.path)
-				.then((url) => (urls = { ...urls, [asset.path]: url }))
+			const source = model.copies[asset.path] ?? asset.path;
+			if (untrack(() => from.get(asset.path)) === source || model.missing.includes(asset.id)) continue;
+			from.set(asset.path, source);
+			void mediaUrl(source)
+				.then((url) => {
+					urls = { ...urls, [asset.path]: url };
+					broken = { ...broken, [asset.path]: false };
+				})
 				.catch(() => (broken = { ...broken, [asset.path]: true }));
 		}
 	});
@@ -42,26 +57,45 @@
 	const sounds = $derived(model.project.clips.filter((c) => trackOf(model.project, c)?.kind === 'audio' && !c.text));
 	/** At the very end the last frame stays up rather than black. */
 	const shown = $derived(Math.min(model.time, Math.max(0, model.length - 0.001)));
-	const activeList = $derived(activeAt(model.project, shown));
+	const held = $derived(holds(model.project));
+	const activeList = $derived(shownAt(model.project, shown, held));
 	const active = $derived(new Set(activeList.map((c) => c.id)));
 	/** The top picture showing now, for the "cannot preview" note. */
 	const top = $derived(activeList.find((c) => trackOf(model.project, c)?.kind === 'video' && !c.text));
 	const topBroken = $derived(top ? broken[assetOf(model.project, top)?.path ?? ''] : false);
 
+	const topMissing = $derived.by(() => {
+		const asset = top && assetOf(model.project, top);
+		return asset && model.missing.includes(asset.id) ? asset : undefined;
+	});
+
 	const textOf = (clip: Clip) => (clip.text ? textImage(clip.text) : undefined);
 	const textSize = (clip: Clip) => textOf(clip);
+
+	/** The clip's transform at the playhead, moving or not. */
+	const lookOf = (clip: Clip) => transformAt(clip, Math.max(0, shown - clip.start), clipLength(clip), frame);
 
 	/** Size known (from the file or the drawn text): placed by its transform; otherwise fitted. */
 	function placement(clip: Clip): Placement | undefined {
 		const asset = assetOf(model.project, clip);
 		if (!clip.text && !(asset && asset.width > 0 && asset.height > 0)) return undefined;
-		return place(frame, clipBase(model.project, clip, textSize), transformOf(clip.transform));
+		return place(frame, clipBase(model.project, clip, textSize), lookOf(clip));
 	}
+
+	const placedCaptions = $derived(model.project.captions?.off ? [] : placeCaptions(model.project));
+	/** The caption showing now, drawn as the export draws it. */
+	const caption = $derived.by(() => {
+		const text = captionAt(placedCaptions, shown)?.caption.text;
+		if (!text?.trim()) return undefined;
+		const style = styleOf(model.project);
+		const image = textImage(captionText(text, style, frame));
+		return { ...image, left: (frame.width - image.width) / 2, top: captionTop(image.height, style.position, frame.height) };
+	});
 
 	const pct = (n: number, of: number) => `${(n / of) * 100}%`;
 
 	function layerStyle(clip: Clip): string {
-		const t = transformOf(clip.transform);
+		const t = lookOf(clip);
 		const e = effectsOf(clip.effects);
 		const opacity = t.opacity * fadeAt(e, shown - clip.start, clipLength(clip));
 		const filter = cssFilter(e, pixel);
@@ -83,7 +117,7 @@
 	// Sound through Web Audio, so it can be louder than the players allow.
 	let audio: AudioContext | undefined;
 	/** Per sound clip: bass, mids and treble filters, then the volume. */
-	const gains = new Map<string, { gain: GainNode; low: BiquadFilterNode; mid: BiquadFilterNode; high: BiquadFilterNode }>();
+	const gains = new Map<string, { gain: GainNode; source: MediaElementAudioSourceNode; even?: DynamicsCompressorNode; low: BiquadFilterNode; mid: BiquadFilterNode; high: BiquadFilterNode }>();
 
 	function register(node: HTMLMediaElement | HTMLImageElement, id: string) {
 		elements.set(id, node);
@@ -95,8 +129,9 @@
 				const low = new BiquadFilterNode(audio, { type: 'lowshelf', frequency: 250, gain: 0 });
 				const mid = new BiquadFilterNode(audio, { type: 'peaking', frequency: 1000, Q: 0.7, gain: 0 });
 				const high = new BiquadFilterNode(audio, { type: 'highshelf', frequency: 4000, gain: 0 });
-				audio.createMediaElementSource(node).connect(low).connect(mid).connect(high).connect(gain).connect(audio.destination);
-				gains.set(id, { gain, low, mid, high });
+				const source = audio.createMediaElementSource(node);
+				source.connect(low).connect(mid).connect(high).connect(gain).connect(audio.destination);
+				gains.set(id, { gain, source, low, mid, high });
 			} catch {
 				// Without Web Audio the player's own volume (up to 100%) is used.
 			}
@@ -122,7 +157,8 @@
 			if (!element || element instanceof HTMLImageElement) continue;
 			const track = trackOf(project, clip);
 			const on = active.has(clip.id);
-			const target = sourceTime(clip, Math.max(t, clip.start));
+			// A held clip plays on until its file ends.
+			const target = Math.min(sourceTime(clip, Math.max(t, clip.start)), Math.max(clip.out, (assetOf(project, clip)?.duration || Infinity) - 0.05));
 			if (!on) {
 				if (!element.paused) element.pause();
 				// Clips about to start are ready at their first frame.
@@ -137,6 +173,13 @@
 				if (nodes) {
 					element.volume = 1;
 					nodes.gain.gain.value = level;
+					if (!!clip.cleanup?.even !== !!nodes.even) {
+						nodes.source.disconnect();
+						nodes.even?.disconnect();
+						nodes.even = clip.cleanup?.even ? evenOut(audio!) : undefined;
+						if (nodes.even) nodes.source.connect(nodes.even).connect(nodes.low);
+						else nodes.source.connect(nodes.low);
+					}
 					const eq = eqOf(clip);
 					nodes.low.gain.value = eq.low;
 					nodes.mid.gain.value = eq.mid;
@@ -201,7 +244,8 @@
 		void audio?.close();
 	});
 
-	const z = (clip: Clip) => (order.get(clip.trackId) ?? 0) * 1000 + Math.round(clip.start);
+	const ranks = $derived(new Map([...pictures].sort((a, b) => (order.get(a.trackId) ?? 0) - (order.get(b.trackId) ?? 0) || a.start - b.start).map((c, i) => [c.id, i])));
+	const z = (clip: Clip) => ranks.get(clip.id) ?? 0;
 	const pathOf = (clip: Clip) => assetOf(model.project, clip)?.path ?? '';
 	const kindOf = (clip: Clip) => assetOf(model.project, clip)?.kind;
 
@@ -212,7 +256,7 @@
 		const id = model.selection.find((s) => active.has(s) && pictures.some((c) => c.id === s));
 		const clip = id ? pictures.find((c) => c.id === id) : undefined;
 		const p = clip ? placement(clip) : undefined;
-		return clip && p ? { clip, placement: p, base: clipBase(model.project, clip, textSize), transform: transformOf(clip.transform) } : undefined;
+		return clip && p ? { clip, placement: p, base: clipBase(model.project, clip, textSize), transform: keyedAt(clip, Math.max(0, shown - clip.start)) } : undefined;
 	});
 
 	/** Whether frame point (`x`, `y`) is on the visible part of a placed picture. */
@@ -239,7 +283,7 @@
 		const hit = activeList.find((c) => {
 			if (trackOf(model.project, c)?.kind !== 'video') return false;
 			const p = placement(c);
-			return p ? hits(p, transformOf(c.transform), at.x, at.y) : true;
+			return p ? hits(p, lookOf(c), at.x, at.y) : true;
 		});
 		model.focusTimeline?.();
 		if (!hit) {
@@ -287,12 +331,30 @@
 					></video>
 				{/if}
 			{/each}
+			{#if caption}
+				<img
+					class="layer on"
+					style:z-index="99999"
+					style:left={pct(caption.left, frame.width)}
+					style:top={pct(caption.top, frame.height)}
+					style:width={pct(caption.width, frame.width)}
+					src={caption.url}
+					alt=""
+					draggable="false"
+				/>
+			{/if}
 		</div>
 		{#if editing}
 			<Transformer bind:this={transformer} {model} clip={editing.clip} placement={editing.placement} base={editing.base} transform={editing.transform} {frame} {toFrame} />
 		{/if}
 		{#if topBroken}
-			<p class="note">This file's format cannot be previewed here. It is still edited and exported with FFmpeg.</p>
+			{@const asset = top && assetOf(model.project, top)}
+			<p class="note">
+				This file's format cannot be previewed here. It is still edited and exported with FFmpeg.
+				{#if isTauri() && asset}<button type="button" onclick={() => void makePreviewCopies(app, model, [asset])}>Make a Preview Copy</button>{/if}
+			</p>
+		{:else if topMissing}
+			<p class="note">{topMissing.name} is not where it was. <button type="button" onclick={() => void findMedia(app, model, topMissing)}>Find File</button></p>
 		{:else if !model.project.clips.length && model.loaded}
 			<p class="note">Drag videos, sounds or pictures from the Explorer or the Media panel onto the timeline.</p>
 		{/if}
@@ -318,6 +380,8 @@
 	}
 
 	.stage {
+		/* The layers have high z-index values of their own; dialogs must stay above them. */
+		isolation: isolate;
 		position: relative;
 		/* As large as fits, keeping the frame's shape. */
 		width: min(100cqw, 100cqh * var(--ratio, 1.7778));
@@ -358,5 +422,9 @@
 		text-align: center;
 		z-index: 100000;
 		pointer-events: none;
+	}
+
+	.note button {
+		pointer-events: auto;
 	}
 </style>

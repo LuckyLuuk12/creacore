@@ -13,6 +13,9 @@ struct Device {
     service: NetService,
     _dir: tempfile::TempDir,
     prompts: Arc<Mutex<Vec<Value>>>,
+    events: Arc<Mutex<Vec<(String, Value)>>>,
+    /// From now on its user says no.
+    decline: Arc<Mutex<bool>>,
 }
 
 /// A device whose user answers every question with `answer`.
@@ -20,12 +23,16 @@ fn device(answer: Answer) -> Device {
     let dir = tempfile::tempdir().unwrap();
     let cell: Arc<OnceLock<NetService>> = Arc::new(OnceLock::new());
     let prompts = Arc::new(Mutex::new(Vec::new()));
-    let (c, p) = (cell.clone(), prompts.clone());
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let decline = Arc::new(Mutex::new(false));
+    let (c, p, e, d) = (cell.clone(), prompts.clone(), events.clone(), decline.clone());
     let emit = Arc::new(move |event: &str, payload: Value| {
+        e.lock().unwrap().push((event.to_string(), payload.clone()));
         if event == PROMPT_EVENT && payload.get("done").is_none() {
             p.lock().unwrap().push(payload.clone());
             let id = payload["id"].as_u64().unwrap();
             let c = c.clone();
+            let answer = if *d.lock().unwrap() { Answer { accept: false, ..answer } } else { answer };
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(50));
                 c.get().unwrap().answer(id, answer);
@@ -34,7 +41,8 @@ fn device(answer: Answer) -> Device {
     });
     let service = NetService::new(dir.path().join("net"), &[], emit).unwrap();
     let _ = cell.set(service.clone());
-    Device { service, _dir: dir, prompts }
+    service.set_folders(dir.path().join("Downloads"), dir.path().join("Pictures"));
+    Device { service, _dir: dir, prompts, events, decline }
 }
 
 fn wait_until(what: &str, f: impl Fn() -> bool) {
@@ -116,6 +124,8 @@ fn pairing_access_and_refusals() {
                 addresses: vec![format!("127.0.0.1:{port}")],
                 allow_read: false,
                 allow_write: false,
+                clipboard: false,
+                allow_backup: false,
                 paired_at: 0,
             })
             .unwrap();
@@ -130,6 +140,80 @@ fn pairing_access_and_refusals() {
         wait_until("phone sees the disconnect", || !connected(&phone, &desktop_id));
         assert!(phone.service.connect(&desktop_id).await.is_err());
         assert!(!connected(&desktop, &phone_id));
+    });
+}
+
+#[test]
+fn sending_files_and_the_clipboard() {
+    tauri::async_runtime::block_on(async {
+        let desktop = device(YES_ALL);
+        let phone = device(YES_ALL);
+        desktop.service.set_enabled(true).await.unwrap();
+        phone.service.set_enabled(true).await.unwrap();
+        let invite = desktop.service.create_invite().unwrap();
+        let desktop_id = phone.service.pair(&invite.code, false, false).await.unwrap();
+        let phone_id = phone.service.device_id();
+        wait_until("both connected", || connected(&desktop, &phone_id) && connected(&phone, &desktop_id));
+
+        let here = tempfile::tempdir().unwrap();
+        let big: Vec<u8> = (0..2_500_000u32).map(|i| i as u8).collect();
+        let paths = vec![here.path().join("big.bin"), here.path().join("empty.txt")];
+        std::fs::write(&paths[0], &big).unwrap();
+        std::fs::write(&paths[1], b"").unwrap();
+        let sent = phone.service.send_files(&desktop_id, &paths, false, 1).await.unwrap();
+        assert!(sent.accepted && sent.sent == 2 && sent.failed.is_empty(), "{sent:?}");
+        let downloads = desktop._dir.path().join("Downloads");
+        assert_eq!(std::fs::read(downloads.join("big.bin")).unwrap(), big);
+        assert!(downloads.join("empty.txt").is_file());
+        assert_eq!(desktop.prompts.lock().unwrap().iter().filter(|p| p["kind"] == "send").count(), 1);
+        wait_until("the news", || desktop.events.lock().unwrap().iter().any(|(e, p)| e == "net://received" && p["paths"].as_array().unwrap().len() == 2));
+
+        // A backup asks once, then only sends what is new.
+        let first = phone.service.send_files(&desktop_id, &paths, true, 2).await.unwrap();
+        assert_eq!((first.sent, first.already), (2, 0));
+        let again = phone.service.send_files(&desktop_id, &paths, true, 3).await.unwrap();
+        assert_eq!((again.sent, again.already), (0, 2));
+        assert_eq!(desktop.prompts.lock().unwrap().iter().filter(|p| p["kind"] == "backup").count(), 1);
+
+        // Nothing without an accepted offer, and folders are not files.
+        assert!(phone.service.call(&desktop_id, "send.data", json!({ "id": 1, "file": 0, "data": "eA==", "last": true })).await.is_err());
+        assert!(phone.service.send_files(&desktop_id, &[here.path().to_path_buf()], false, 4).await.is_err());
+
+        // The clipboard: both sides have to turn it on.
+        let got = |d: &Device| d.events.lock().unwrap().iter().filter(|(e, _)| e == "net://clipboard").count();
+        phone.service.set_peer_options(&desktop_id, true, false).unwrap();
+        assert!(phone.service.call(&desktop_id, "clipboard.set", json!({ "text": "x" })).await.is_err());
+        assert_eq!(got(&desktop), 0);
+        desktop.service.set_peer_options(&phone_id, true, false).unwrap();
+        phone.service.send_clipboard("hello".into()).await;
+        wait_until("the text", || got(&desktop) == 1);
+
+        // CreaCore's own folder is no place for received files.
+        assert!(desktop.service.set_receive_folder(Some(desktop._dir.path().join("net").to_string_lossy().into())).is_err());
+    });
+}
+
+#[test]
+fn a_declined_offer_sends_nothing() {
+    tauri::async_runtime::block_on(async {
+        let desktop = device(YES_ALL);
+        let phone = device(YES_ALL);
+        desktop.service.set_enabled(true).await.unwrap();
+        phone.service.set_enabled(true).await.unwrap();
+        let invite = desktop.service.create_invite().unwrap();
+        let desktop_id = phone.service.pair(&invite.code, false, false).await.unwrap();
+        let phone_id = phone.service.device_id();
+        wait_until("both connected", || connected(&desktop, &phone_id) && connected(&phone, &desktop_id));
+        *desktop.decline.lock().unwrap() = true;
+        let here = tempfile::tempdir().unwrap();
+        let file = here.path().join("a.txt");
+        std::fs::write(&file, b"x").unwrap();
+        let result = phone.service.send_files(&desktop_id, &[file.clone()], false, 1).await.unwrap();
+        assert!(!result.accepted);
+        assert!(!desktop._dir.path().join("Downloads").exists());
+        // Asking again at once is refused without a question.
+        assert!(phone.service.send_files(&desktop_id, &[file], false, 2).await.is_err());
+        assert_eq!(desktop.prompts.lock().unwrap().iter().filter(|p| p["kind"] == "send").count(), 1);
     });
 }
 

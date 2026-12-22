@@ -2,6 +2,8 @@ import type { ModuleDefinition } from './module';
 import { isTauri } from '#lib/core/platform/platform.ts';
 import { workbenchModule } from '#lib/modules/workbench/index.ts';
 import { explorerModule } from '#lib/modules/explorer/index.ts';
+import { searchModule } from '#lib/modules/search/index.ts';
+import { localHistoryModule } from '#lib/modules/local-history/index.ts';
 import { gitModule } from '#lib/modules/git/index.ts';
 import { accountsModule } from '#lib/modules/accounts/index.ts';
 import { converterModule } from '#lib/modules/converter/index.ts';
@@ -16,13 +18,27 @@ import { scratchModule } from '#lib/modules/scratch/index.ts';
 import { graphicsModule } from '#lib/modules/graphics/index.ts';
 import { videoModule } from '#lib/modules/video/index.ts';
 import { markdownModule } from '#lib/modules/markdown/index.ts';
+import { recorderModule } from '#lib/modules/recorder/index.ts';
+import { automationsModule } from '#lib/modules/automations/index.ts';
+import { boardsModule } from '#lib/modules/boards/index.ts';
+import { notesModule } from '#lib/modules/notes/index.ts';
+import { tasksModule } from '#lib/modules/tasks/index.ts';
+import { fileToolsModule } from '#lib/modules/file-tools/index.ts';
+import { mediaLibraryModule } from '#lib/modules/media-library/index.ts';
+import { iconsFontsModule } from '#lib/modules/icons-fonts/index.ts';
+import { apiClientModule } from '#lib/modules/api-client/index.ts';
+import { snippetsModule } from '#lib/modules/snippets/index.ts';
+import { scriptsModule } from '#lib/modules/scripts/index.ts';
+import { tablesModule } from '#lib/modules/tables/index.ts';
 import { fileTypesModule } from '#lib/modules/file-types/index.ts';
 import { documentsModule } from '#lib/modules/documents/index.ts';
 import { discordModule } from '#lib/modules/discord/index.ts';
 import { externalFilesModule } from '#lib/modules/external-files/index.ts';
 import { vscodeModule } from '#lib/modules/vscode/index.ts';
 import { spotifyModule } from '#lib/modules/spotify/index.ts';
+import { viewer3dModule } from '#lib/modules/viewer3d/index.ts';
 import { blockbenchModule } from '#lib/modules/blockbench/index.ts';
+import { resourcePackModule } from '#lib/modules/resource-pack/index.ts';
 import { filesModule } from '#lib/modules/files/index.ts';
 import { syncModule } from '#lib/modules/sync/index.ts';
 
@@ -37,6 +53,8 @@ const allModules: ModuleDefinition[] = [
 	workbenchModule,
 	explorerModule,
 	filesModule,
+	searchModule,
+	localHistoryModule,
 	syncModule,
 	accountsModule,
 	gitModule,
@@ -51,14 +69,28 @@ const allModules: ModuleDefinition[] = [
 	scratchModule,
 	graphicsModule,
 	videoModule,
+	recorderModule,
 	markdownModule,
+	notesModule,
+	tasksModule,
+	fileToolsModule,
+	mediaLibraryModule,
+	iconsFontsModule,
+	apiClientModule,
+	snippetsModule,
+	scriptsModule,
+	tablesModule,
+	automationsModule,
+	boardsModule,
 	fileTypesModule,
 	documentsModule,
 	discordModule,
 	externalFilesModule,
 	vscodeModule,
 	spotifyModule,
-	blockbenchModule
+	blockbenchModule,
+	viewer3dModule,
+	resourcePackModule
 ];
 
 export const builtinModules: ModuleDefinition[] = allModules.filter((m) => isTauri() || !m.desktopOnly);

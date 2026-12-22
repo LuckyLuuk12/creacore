@@ -3,7 +3,11 @@ import GitCompare from '@lucide/svelte/icons/git-compare';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import { basename } from '#lib/core/paths/paths.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
-import { gitState, type DiffModel } from './state.svelte';
+import { textDocument, textSession } from '#lib/modules/text-files/index.ts';
+import History from '@lucide/svelte/icons/history';
+import GitMerge from '@lucide/svelte/icons/git-merge';
+import UserPen from '@lucide/svelte/icons/user-pen';
+import { gitState, type DiffModel, type FileHistoryModel } from './state.svelte';
 import { publishRepository } from './publish';
 
 declare module '#lib/core/settings/settings-service.ts' {
@@ -16,6 +20,9 @@ declare module '#lib/core/settings/settings-service.ts' {
 
 export const GIT_PANEL = 'git.panel';
 export const GIT_DIFF = 'git.diff';
+export const GIT_MERGE = 'git.merge';
+export const GIT_HISTORY = 'git.history';
+export const GIT_BLAME = 'git.blame';
 
 /**
  * Source control for the open project through the git command line:
@@ -103,6 +110,21 @@ export const gitModule: ModuleDefinition = {
 			})
 		);
 
+		subs.add(app.editors.register({ typeId: GIT_MERGE, label: 'Merge Conflicts', icon: GitMerge, owner: id, component: () => import('./MergeEditor.svelte'), session: textSession(app, GIT_MERGE) }));
+		const restoreHistory = (type: string) => (state: unknown) => {
+			const s = state as Partial<FileHistoryModel>;
+			return typeof s?.root === 'string' && typeof s.path === 'string' ? historyDocument(type, { root: s.root, path: s.path }) : undefined;
+		};
+		subs.add(app.editors.register({ typeId: GIT_HISTORY, label: 'File History', icon: History, owner: id, component: () => import('./HistoryEditor.svelte'), session: { save: (d) => d.model, restore: restoreHistory(GIT_HISTORY) } }));
+		subs.add(app.editors.register({ typeId: GIT_BLAME, label: 'Lines by Author', icon: UserPen, owner: id, component: () => import('./BlameEditor.svelte'), session: { save: (d) => d.model, restore: restoreHistory(GIT_BLAME) } }));
+		subs.add(
+			app.menus.registerItems([
+				{ menu: 'explorer/context', command: 'git.fileHistory', title: 'Git History', group: '4_path', order: 7, when: 'gitRepository && explorerIsFile && !explorerMulti && !explorerInArchive' },
+				{ menu: 'editor/tab/context', command: 'git.fileHistory', title: 'Git History', group: '4_path', order: 5, when: 'gitRepository && activeEditorHasPath' },
+				{ menu: 'editor/tab/context', command: 'git.blame', title: 'Who Changed Each Line', group: '4_path', order: 6, when: 'isTauri && gitRepository && activeEditorHasPath' }
+			])
+		);
+
 		const repo = 'gitRepository';
 		const commands = [
 			{ id: 'git.refresh', title: 'Refresh', enablement: repo },
@@ -121,7 +143,10 @@ export const gitModule: ModuleDefinition = {
 			{ id: 'git.stash', title: 'Stash', enablement: repo },
 			{ id: 'git.stashPop', title: 'Pop Latest Stash', enablement: repo },
 			{ id: 'git.init', title: 'Initialize Repository', enablement: 'projectOpen && !gitRepository' },
-			{ id: 'git.openDiff', title: 'Open Changes', hideFromPalette: true }
+			{ id: 'git.openDiff', title: 'Open Changes', hideFromPalette: true },
+			{ id: 'git.resolve', title: 'Solve Merge Conflicts in This File', enablement: repo },
+			{ id: 'git.fileHistory', title: 'Show History of This File', enablement: repo },
+			{ id: 'git.blame', when: 'isTauri', title: 'Show Who Changed Each Line', enablement: repo }
 		];
 		for (const c of commands) subs.add(app.commands.register({ ...c, category: 'Git', owner: id }));
 
@@ -217,6 +242,21 @@ export const gitModule: ModuleDefinition = {
 			if (picked.id === '+new') return createBranch();
 			await m.remote('checkout', picked.id);
 		});
+		/** The file a command is for: a path, the tab of a view, or the active editor. */
+		const fileOf = (arg: unknown) => (typeof arg === 'string' ? (app.editorArea.documentOfView(arg)?.resource ?? arg) : app.editorArea.activeDocument?.resource);
+		set('git.resolve', async (arg) => {
+			const path = fileOf(arg);
+			const init = path && (await textDocument(app, path, GIT_MERGE));
+			if (init) app.editorArea.open({ ...init, title: `${basename(path)} (Merge)` });
+		});
+		set('git.fileHistory', (arg, hash) => {
+			const path = fileOf(arg);
+			if (m.root && path) app.editorArea.open(historyDocument(GIT_HISTORY, { root: m.root, path, hash: typeof hash === 'string' && /^[0-9a-f]{7,}$/.test(hash) ? hash : undefined }));
+		});
+		set('git.blame', (arg) => {
+			const path = fileOf(arg);
+			if (m.root && path) app.editorArea.open(historyDocument(GIT_BLAME, { root: m.root, path }));
+		});
 		set('git.openDiff', (path, staged) => {
 			const root = m.root;
 			if (!root || typeof path !== 'string') return;
@@ -224,6 +264,16 @@ export const gitModule: ModuleDefinition = {
 		});
 	}
 };
+
+function historyDocument(typeId: string, model: FileHistoryModel) {
+	return {
+		typeId,
+		title: `${basename(model.path)} (${typeId === GIT_BLAME ? 'Authors' : 'History'})`,
+		resource: model.path,
+		singletonKey: `${typeId}:${model.path.toLowerCase()}:${model.hash ?? ''}`,
+		model
+	};
+}
 
 function diffDocument(model: DiffModel) {
 	return {

@@ -3,6 +3,7 @@
 	import { ContextMenu } from 'bits-ui';
 	import Check from '@lucide/svelte/icons/check';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import ButtonStyleMenu from './ButtonStyleMenu.svelte';
 	import { getApp } from '#lib/app/app-context.ts';
 	import type { CustomizableItem, ZoneArrangement } from '#lib/core/customization/customization-service.ts';
 
@@ -79,8 +80,9 @@
 						<span class="cc-menu-label">Move to {other.zone.label}</span>
 					</ContextMenu.Item>
 				{/each}
-				<ContextMenu.Separator class="cc-menu-separator" />
 			{/if}
+			<ButtonStyleMenu target={target?.item} ids={arrangement.flatMap((a) => a.visible.map((i) => i.id))} {label} />
+			{#if target}<ContextMenu.Separator class="cc-menu-separator" />{/if}
 			<ContextMenu.Sub>
 				<ContextMenu.SubTrigger class="cc-menu-item">
 					<span class="cc-menu-check"></span>

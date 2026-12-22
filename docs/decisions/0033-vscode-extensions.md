@@ -27,7 +27,8 @@ an extension that uses something missing must not break the app.
 - **Declarative parts** become CreaCore contributions: color themes
   (`themes.ts` maps workbench colors to the design tokens and TextMate
   scopes to the syntax tokens, following `include`), commands in the
-  palette, single-chord keyboard shortcuts, and setting defaults
+  palette and in the menus and buttons their conditions ask for,
+  keyboard shortcuts (also of two keys), snippets, views, and setting defaults
   (values live in the `vscode.settings` setting, by full key, as in VS
   Code's settings.json). `package.nls.json` translations are applied.
 - **Code** runs in one of two extension hosts that share one
@@ -76,6 +77,28 @@ an extension that uses something missing must not break the app.
   list (Ctrl+Shift+M) and a status bar count. Editor decorations
   (`createTextEditorDecorationType`) are drawn, so indentation and
   highlight extensions work.
+- **Conditions** (`when`): `core/context/when.ts` understands VS Code's
+  whole syntax. `host/when-bridge.ts` answers its key names and the keys
+  extensions set themselves, and gives each condition an app key of its
+  own (`vscode.when.N`), so menus, buttons and shortcuts need nothing
+  special.
+- **What extensions show** (`host/ui.ts` in the host, `host/views.svelte.ts`
+  in the app): tree views and webview views are panels, webviews are tabs,
+  and quick picks and input boxes they build themselves use the app's own.
+  A webview is a sandboxed frame without an origin, served through the
+  `preview` scheme (`preview.rs`) from its extension's folder, with a small
+  script in front that offers `acquireVsCodeApi()` and the theme's colors.
+  Webviews are not reopened after a restart. Terminals are only for the
+  Node.js host: they would let a web extension out of its sandbox.
+- **Command links** run only in text its extension marked as trusted: the
+  host rewrites those to a link scheme that is new in every session, and
+  the app follows no other.
+- Quick fixes and refactorings (Ctrl+., Ctrl+Shift+R), code lenses, inlay
+  hints, document links, highlighted occurrences, semantic colors, and
+  changes right before a save (three seconds at most).
+- Decorations take text and hovers per range (`renderOptions`), which is
+  how extensions such as Dependi show versions next to dependencies.
+- Extensions another one builds on start first; missing ones are offered.
 - Also implemented: commands, messages, quick picks, input boxes, open
   and save dialogs, output channels (to the log), status bar items and
   progress, `workspace.applyEdit` and `TextEditor.edit` (one undo step in
@@ -108,7 +131,8 @@ an extension that uses something missing must not break the app.
 - `cargo build` alone embeds a stub host script; `bun run dev` and
   `bun run build` (and so `tauri dev` and `tauri build`) build the real
   one first.
-- Not yet: grammars, snippet contributions, views and tree views,
-  webviews, code actions and quick fixes, code lenses, inlay hints,
-  semantic tokens, multi-chord shortcuts, binary `workspace.fs` writes,
-  and editors other than the active one.
+- Not yet: grammars, debugging, tasks, the source control API, notebooks,
+  custom editors, terminals an extension draws itself, secrets kept after
+  closing, and editors other than the active one. Settings in a folder's
+  `.vscode` are left out on purpose: they could point an extension at a
+  program in a folder the user only wanted to look at.

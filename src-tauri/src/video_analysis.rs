@@ -24,11 +24,16 @@ pub const HIGH: f64 = 4_000.0;
 /// Bumped when the cached data changes meaning.
 const VERSION: u32 = 1;
 
-fn cached(cache: &Path, path: &Path, kind: &str, make: impl FnOnce() -> AppResult<Vec<u8>>) -> AppResult<Vec<u8>> {
+/// A file name for something made from `path`, new when that file changes.
+pub fn cache_name(path: &Path, kind: &str) -> AppResult<String> {
     let meta = std::fs::metadata(path)?;
     let mut hasher = DefaultHasher::new();
     (path, meta.len(), meta.modified().ok(), VERSION, kind).hash(&mut hasher);
-    let file = cache.join(format!("{:016x}.{kind}", hasher.finish()));
+    Ok(format!("{:016x}.{kind}", hasher.finish()))
+}
+
+fn cached(cache: &Path, path: &Path, kind: &str, make: impl FnOnce() -> AppResult<Vec<u8>>) -> AppResult<Vec<u8>> {
+    let file = cache.join(cache_name(path, kind)?);
     if let Ok(bytes) = std::fs::read(&file) {
         return Ok(bytes);
     }
@@ -48,6 +53,7 @@ fn ffmpeg_output(ffmpeg: &Path, args: &[&str], path: &Path, tail: &[&str]) -> Ap
     command
         .args(["-hide_banner", "-loglevel", "error"])
         .args(args)
+        .args(crate::video::LOCAL_ONLY)
         .arg("-i")
         .arg(path)
         .args(tail)

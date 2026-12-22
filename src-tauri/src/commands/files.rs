@@ -79,6 +79,51 @@ pub async fn file_write_bytes(request: tauri::ipc::Request<'_>) -> AppResult<()>
     .map_err(|e| AppError::Internal(e.to_string()))?
 }
 
+/// Writes part of a file at a position (recordings, which grow while they are
+/// made). Body: the bytes. Headers: `x-path` (URI-encoded), `x-position`, and
+/// `x-create: 1` for the first call, which makes the file and refuses one
+/// that has contents already.
+#[tauri::command]
+pub async fn file_write_part(request: tauri::ipc::Request<'_>) -> AppResult<()> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(AppError::InvalidArgument("expected file bytes".into()));
+    };
+    let header = |name: &str| request.headers().get(name).and_then(|v| v.to_str().ok());
+    let path = PathBuf::from(crate::commands::images::percent_decode(header("x-path").ok_or_else(|| AppError::InvalidArgument("missing path".into()))?)?);
+    let position: u64 = header("x-position").and_then(|v| v.parse().ok()).ok_or_else(|| AppError::InvalidArgument("missing position".into()))?;
+    let create = header("x-create") == Some("1");
+    let bytes = bytes.clone();
+    tauri::async_runtime::spawn_blocking(move || write_part(&path, position, &bytes, create)).await.map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+fn write_part(path: &std::path::Path, position: u64, bytes: &[u8], create: bool) -> AppResult<()> {
+    use std::io::{Seek, SeekFrom, Write};
+    if create && std::fs::metadata(path).is_ok_and(|m| m.is_dir() || m.len() > 0) {
+        return Err(AppError::InvalidArgument(format!("{} already exists", path.display())));
+    }
+    let mut file = std::fs::OpenOptions::new().write(true).create(create).truncate(false).open(path)?;
+    file.seek(SeekFrom::Start(position))?;
+    file.write_all(bytes)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_part;
+
+    #[test]
+    fn writes_in_parts_and_never_over_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.mp4");
+        assert!(write_part(&path, 0, b"x", false).is_err());
+        write_part(&path, 0, b"", true).unwrap();
+        write_part(&path, 4, b"data", false).unwrap();
+        write_part(&path, 0, b"head", false).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"headdata");
+        assert!(write_part(&path, 0, b"", true).is_err());
+    }
+}
+
 /// Raw bytes of a file (also inside a browsed archive), sent as a binary body.
 #[tauri::command]
 pub async fn file_read_bytes(path: String) -> AppResult<tauri::ipc::Response> {

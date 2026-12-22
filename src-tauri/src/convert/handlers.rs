@@ -277,6 +277,7 @@ impl Programs {
                 if still {
                     args.extend(["-loop".into(), "1".into()]);
                 }
+                args.extend(crate::video::LOCAL_ONLY.map(String::from));
                 args.extend(["-i".into(), path_arg(input)]);
                 let to_audio = VIDEO.contains(&from) && AUDIO.contains(&to);
                 if to_audio {

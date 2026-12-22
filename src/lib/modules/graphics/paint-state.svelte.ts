@@ -1,7 +1,8 @@
 import { PersistedDocument } from '#lib/core/persistence/persisted-document.ts';
 import type { StateStorage } from '#lib/core/persistence/state-storage.ts';
+import { MAX_PALETTE, uniqueName, type SavedPalette } from './palettes';
 
-export type ToolId = 'select' | 'crop' | 'pencil' | 'brush' | 'soft' | 'spray' | 'marker' | 'eraser' | 'fill' | 'picker' | 'shape' | 'text' | 'pan';
+export type ToolId = 'select' | 'lasso' | 'wand' | 'crop' | 'pencil' | 'brush' | 'soft' | 'spray' | 'marker' | 'eraser' | 'fill' | 'picker' | 'shape' | 'text' | 'pan';
 export type ShapeKind = 'line' | 'arrow' | 'rectangle' | 'rounded' | 'ellipse' | 'triangle' | 'diamond' | 'star' | 'hexagon';
 
 export interface PaintSettings {
@@ -15,6 +16,8 @@ export interface PaintSettings {
 	hardness: number;
 	/** 0 to 255, for the fill bucket. */
 	tolerance: number;
+	/** What a new selection does with the one there is. Shift and Alt choose for one selection. */
+	selectMode: 'new' | 'add' | 'subtract';
 	contiguous: boolean;
 	antialias: boolean;
 	shape: ShapeKind;
@@ -27,6 +30,9 @@ export interface PaintSettings {
 	showGrid: boolean;
 	favorites: string[];
 	custom: string[];
+	/** Saved palettes, also offered by the colour fields of other editors. */
+	palettes: SavedPalette[];
+	palette: string;
 	/** Collapsed sections of the colours panel. */
 	collapsed: string[];
 	/** How many colours "In this image" extracts. */
@@ -53,6 +59,7 @@ const DEFAULTS: PaintSettings = {
 	opacity: 1,
 	hardness: 0.5,
 	tolerance: 16,
+	selectMode: 'new',
 	contiguous: true,
 	antialias: true,
 	shape: 'rectangle',
@@ -65,6 +72,8 @@ const DEFAULTS: PaintSettings = {
 	showGrid: true,
 	favorites: [],
 	custom: [],
+	palettes: [],
+	palette: '',
 	collapsed: [],
 	paletteSize: 16,
 	resizeLock: true,
@@ -86,6 +95,7 @@ export class PaintState {
 	async load(): Promise<void> {
 		await this.#doc.load();
 		this.settings = { ...structuredClone(DEFAULTS), ...this.#doc.value, sizes: { ...DEFAULTS.sizes, ...this.#doc.value.sizes } };
+		this.#share();
 	}
 
 	/** Changes settings and stores them. */
@@ -93,6 +103,7 @@ export class PaintState {
 		Object.assign(this.settings, change);
 		const snapshot = $state.snapshot(this.settings) as PaintSettings;
 		this.#doc.set(snapshot);
+		if (change.palettes || change.palette !== undefined) this.#share();
 	}
 
 	get size(): number {
@@ -103,6 +114,31 @@ export class PaintState {
 	setSize(value: number): void {
 		const group = this.settings.tool;
 		this.update({ sizes: { ...this.settings.sizes, [group]: Math.max(1, Math.min(256, Math.round(value))) } });
+	}
+
+	get palette(): SavedPalette | undefined {
+		return this.settings.palettes.find((p) => p.name === this.settings.palette) ?? this.settings.palettes[0];
+	}
+
+	addPalette(palette: SavedPalette): void {
+		const name = uniqueName(palette.name, this.settings.palettes.map((p) => p.name));
+		this.update({ palettes: [...this.settings.palettes, { name, colors: palette.colors.slice(0, MAX_PALETTE) }], palette: name });
+	}
+
+	setPalette(name: string, colors: string[] | undefined): void {
+		this.update({ palettes: this.settings.palettes.flatMap((p) => (p.name !== name ? [p] : colors ? [{ name, colors: [...new Set(colors)].slice(0, MAX_PALETTE) }] : [])) });
+	}
+
+	/** Colour fields with `list="cc-palette"` show the chosen palette in the colour window of the system. */
+	#share(): void {
+		if (typeof document === 'undefined') return;
+		let list = document.getElementById('cc-palette');
+		if (!list) {
+			list = document.createElement('datalist');
+			list.id = 'cc-palette';
+			document.body.append(list);
+		}
+		list.replaceChildren(...(this.palette?.colors ?? []).map((c) => new Option('', c.slice(0, 7))));
 	}
 
 	swapColors(): void {

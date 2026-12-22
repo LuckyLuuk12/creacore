@@ -68,9 +68,12 @@ pub fn parse_probe(report: &str) -> MediaInfo {
     info
 }
 
+/// Before every input: a "video" can be a playlist that names addresses on the internet.
+pub(crate) const LOCAL_ONLY: [&str; 2] = ["-protocol_whitelist", "file,pipe,data,crypto"];
+
 pub fn probe(ffmpeg: &Path, path: &Path) -> AppResult<MediaInfo> {
     let mut command = Command::new(ffmpeg);
-    command.args(["-hide_banner", "-i"]).arg(path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    command.arg("-hide_banner").args(LOCAL_ONLY).arg("-i").arg(path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     hide_window(&mut command);
     // ffmpeg exits with an error when no output is given; the report is all we need.
     let output = command.output()?;
@@ -136,11 +139,64 @@ pub struct Geometry {
     pub fade_in: f64,
     #[serde(default)]
     pub fade_out: f64,
+    /// Movement in the clip's own time (`motion.ts`); the size above is then the largest one.
+    #[serde(default)]
+    pub motion: Vec<Motion>,
+}
+
+/// A moment of a movement; between two of them everything goes in straight lines.
+#[derive(Deserialize, Debug, Clone, Copy)]
+pub struct Motion {
+    pub t: f64,
+    pub cx: f64,
+    pub cy: f64,
+    pub scale: f64,
+    pub rotation: f64,
+    pub opacity: f64,
+}
+
+/// `value` of the points as an FFmpeg expression over `t`, which is timeline
+/// time; nothing when it never changes. Halving keeps the nesting shallow.
+fn motion_expr(points: &[Motion], start: f64, value: impl Fn(&Motion) -> f64 + Copy) -> Option<String> {
+    let first = value(points.first()?);
+    if points.iter().all(|p| (value(p) - first).abs() < 1e-6) {
+        return None;
+    }
+    fn part(points: &[Motion], start: f64, value: impl Fn(&Motion) -> f64 + Copy) -> String {
+        if points.len() == 2 {
+            let (a, b) = (value(&points[0]), value(&points[1]));
+            if (a - b).abs() < 1e-6 {
+                return num(a);
+            }
+            return format!("{}+({})*(t-{})", num(a), precise((b - a) / (points[1].t - points[0].t).max(1e-6)), num(start + points[0].t));
+        }
+        let middle = points.len() / 2;
+        format!("if(lt(t,{}),{},{})", num(start + points[middle].t), part(&points[..=middle], start, value), part(&points[middle..], start, value))
+    }
+    let last = points.last()?;
+    Some(format!(
+        "if(lt(t,{}),{},if(gte(t,{}),{},{}))",
+        num(start + points[0].t),
+        num(first),
+        num(start + last.t),
+        num(value(last)),
+        part(points, start, value)
+    ))
 }
 
 impl Geometry {
+    /// Where the middle of the picture is, as FFmpeg expressions.
+    fn center(&self, start: f64) -> (String, String) {
+        let at = |fixed: f64, value: fn(&Motion) -> f64| motion_expr(&self.motion, start, value).unwrap_or_else(|| num(self.motion.first().map_or(fixed, value)));
+        (at(self.cx, |m| m.cx), at(self.cy, |m| m.cy))
+    }
+
     /// Filters from the cropped, scaled picture to its finished look (RGBA, transparent where turned).
-    fn filters(&self, start: f64, duration: f64) -> Vec<String> {
+    /// `name` tells this clip's filters apart in the graph.
+    fn filters(&self, start: f64, duration: f64, name: usize) -> Vec<String> {
+        let still = self.motion.first().copied().unwrap_or(Motion { t: 0.0, cx: self.cx, cy: self.cy, scale: 1.0, rotation: self.rotation, opacity: self.opacity });
+        let turning = motion_expr(&self.motion, start, |m| m.rotation.to_radians());
+        let fading = motion_expr(&self.motion, start, |m| m.opacity.clamp(0.0, 1.0)).is_some();
         let mut f = Vec::new();
         let full = self.crop_x <= 0.0 && self.crop_y <= 0.0 && self.crop_w >= 1.0 && self.crop_h >= 1.0;
         if !full {
@@ -184,8 +240,21 @@ impl Geometry {
         if self.blur > 0.0 {
             f.push(format!("gblur=sigma={}", num(self.blur)));
         }
-        if self.opacity < 1.0 {
-            f.push(format!("colorchannelmixer=aa={}", num(self.opacity.clamp(0.0, 1.0))));
+        if fading {
+            // One command per stretch, worked out again for every frame in it.
+            let mut commands: Vec<String> = self
+                .motion
+                .windows(2)
+                .map(|pair| {
+                    let (a, b) = (pair[0].opacity.clamp(0.0, 1.0), pair[1].opacity.clamp(0.0, 1.0));
+                    format!("{}-{} [expr] colorchannelmixer@o{name} aa {}+({})*TI", num(start + pair[0].t), num(start + pair[1].t), num(a), num(b - a))
+                })
+                .collect();
+            let last = self.motion[self.motion.len() - 1];
+            commands.push(format!("{} colorchannelmixer@o{name} aa {}", num(start + last.t), num(last.opacity.clamp(0.0, 1.0))));
+            f.push(format!("sendcmd=c='{}',colorchannelmixer@o{name}=aa={}", commands.join(";"), num(still.opacity.clamp(0.0, 1.0))));
+        } else if still.opacity < 1.0 {
+            f.push(format!("colorchannelmixer=aa={}", num(still.opacity.clamp(0.0, 1.0))));
         }
         if self.flip_h {
             f.push("hflip".into());
@@ -193,9 +262,11 @@ impl Geometry {
         if self.flip_v {
             f.push("vflip".into());
         }
-        let turn = self.rotation.rem_euclid(360.0);
-        if turn > 1e-6 && (360.0 - turn) > 1e-6 {
-            let a = num(self.rotation.to_radians());
+        let turn = still.rotation.rem_euclid(360.0);
+        if let Some(angle) = turning {
+            f.push(format!("rotate='{angle}':ow='hypot(iw,ih)':oh='hypot(iw,ih)':c=none"));
+        } else if turn > 1e-6 && (360.0 - turn) > 1e-6 {
+            let a = num(still.rotation.to_radians());
             f.push(format!("rotate={a}:ow=rotw({a}):oh=roth({a}):c=none"));
         }
         if self.fade_in > 0.0 {
@@ -204,6 +275,10 @@ impl Geometry {
         if self.fade_out > 0.0 {
             let d = self.fade_out.min(duration);
             f.push(format!("fade=t=out:st={}:d={}:alpha=1", num(start + duration - d), num(d)));
+        }
+        // Last, as everything before it needs a size that stays the same.
+        if let Some(scale) = motion_expr(&self.motion, start, |m| m.scale) {
+            f.push(format!("scale=w='max(2,iw*({scale}))':h='max(2,ih*({scale}))':eval=frame"));
         }
         f
     }
@@ -232,6 +307,15 @@ pub struct ExportClip {
     /// Sound: bass, mids and treble in decibels.
     #[serde(default)]
     pub eq: Option<Equalizer>,
+    /// Seconds the picture stays after its end, while the next one comes in over it.
+    #[serde(default)]
+    pub hold: f64,
+    /// Sound: less background noise.
+    #[serde(default)]
+    pub denoise: bool,
+    /// Sound: quiet and loud parts closer together.
+    #[serde(default)]
+    pub even: bool,
 }
 
 /// Three bands with the editor's crossovers (`crate::video_analysis`): a low
@@ -277,12 +361,65 @@ pub struct ExportProject {
     pub fps: f64,
     pub duration: f64,
     pub clips: Vec<ExportClip>,
+    #[serde(default)]
+    pub captions: Option<Captions>,
+}
+
+/// Captions as pictures of one size drawn at one place, each for a while.
+/// They are one input to FFmpeg however many there are: a list for its
+/// concat reader, with `blank` in between.
+#[derive(Deserialize, Debug, Clone)]
+pub struct Captions {
+    pub x: f64,
+    pub y: f64,
+    pub blank: String,
+    pub frames: Vec<CaptionFrame>,
+    /// The list file, once written.
+    #[serde(skip)]
+    pub list: Option<PathBuf>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct CaptionFrame {
+    pub source: String,
+    pub start: f64,
+    pub end: f64,
+}
+
+/// The concat list that shows each picture (by index) from its start to its end.
+pub fn caption_list(captions: &Captions, total: f64, file_of: impl Fn(&str) -> String) -> String {
+    let mut list = String::from("ffconcat version 1.0\n");
+    let mut show = |source: &str, seconds: f64| {
+        if seconds > 0.0005 {
+            list.push_str(&format!("file '{}'\nduration {}\n", file_of(source).replace('\\', "/").replace('\'', "'\\''"), num(seconds)));
+        }
+    };
+    let mut at = 0.0;
+    for frame in &captions.frames {
+        let start = frame.start.max(at);
+        let end = frame.end.min(total);
+        if end - start < 0.001 {
+            continue;
+        }
+        show(&captions.blank, start - at);
+        show(&frame.source, end - start);
+        at = end;
+    }
+    show(&captions.blank, (total - at).max(0.0) + 1.0);
+    // The reader ignores the last length unless something follows.
+    list.push_str(&format!("file '{}'\n", file_of(&captions.blank).replace('\\', "/").replace('\'', "'\\''")));
+    list
 }
 
 fn num(v: f64) -> String {
     let s = format!("{v:.4}");
     let s = s.trim_end_matches('0').trim_end_matches('.');
     if s.is_empty() || s == "-" { "0".into() } else { s.to_string() }
+}
+
+/// As `num`, for slopes: small ones still add up over a long clip.
+fn precise(v: f64) -> String {
+    format!("{v:.8}")
 }
 
 /// `atempo` takes 0.5 to 2 per filter; other speeds chain several.
@@ -319,6 +456,9 @@ pub fn envelope_expr(points: &[Point]) -> Option<String> {
     Some(format!("if(lt(t,{}),{},{})", num(first.t), num(first.gain), expr))
 }
 
+const GRAPH: &str = "-filter_complex";
+/// Windows takes about 32,000 characters for a whole command.
+const LONG_GRAPH: usize = 16_000;
 const AUDIO_ONLY: &[&str] = &["mp3", "wav", "m4a", "aac", "ogg", "oga", "opus", "flac"];
 
 /// The ffmpeg arguments that render `project` into `output` (its extension picks the format).
@@ -333,9 +473,14 @@ pub fn build_args(project: &ExportProject, output: &Path) -> AppResult<Vec<Strin
 
     for clip in &project.clips {
         if clip.kind == "image" {
-            args.extend(["-loop".into(), "1".into(), "-framerate".into(), num(fps), "-t".into(), num(clip.duration() + 0.1)]);
+            args.extend(["-loop".into(), "1".into(), "-framerate".into(), num(fps), "-t".into(), num(clip.duration() + clip.hold + 0.1)]);
         }
+        args.extend(LOCAL_ONLY.map(String::from));
         args.extend(["-i".into(), clip.source.clone()]);
+    }
+    let captions = project.captions.as_ref().filter(|_| !audio_only).and_then(|c| c.list.as_ref().map(|list| (c, list)));
+    if let Some((_, list)) = captions {
+        args.extend(["-f".into(), "concat".into(), "-safe".into(), "0".into(), "-i".into(), list.display().to_string()]);
     }
 
     let mut video: Vec<(usize, &ExportClip)> = project.clips.iter().enumerate().filter(|(_, c)| c.kind != "audio").collect();
@@ -348,24 +493,28 @@ pub fn build_args(project: &ExportProject, output: &Path) -> AppResult<Vec<Strin
             // Transparent bars, so lower tracks show around a smaller picture (as in the preview).
             let fit = format!("scale={w}:{h}:force_original_aspect_ratio=decrease,format=yuva420p,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1");
             let timing = if clip.kind == "image" {
-                format!("trim=duration={},setpts=PTS-STARTPTS+{}/TB", num(clip.duration()), num(clip.start))
+                format!("trim=duration={},setpts=PTS-STARTPTS+{}/TB", num(clip.duration() + clip.hold), num(clip.start))
             } else {
+                // Held clips play on, or show their last frame when the file ends.
+                let hold = if clip.hold > 0.0 { format!(",tpad=stop_mode=clone:stop_duration={}", num(clip.hold * clip.speed.max(0.01))) } else { String::new() };
                 format!(
-                    "trim=start={}:end={},setpts=(PTS-STARTPTS)/{}+{}/TB",
+                    "trim=start={}:end={}{hold},setpts=(PTS-STARTPTS)/{}+{}/TB",
                     num(clip.in_point),
-                    num(clip.out),
+                    num(clip.out + clip.hold * clip.speed.max(0.01)),
                     num(clip.speed.max(0.01)),
                     num(clip.start)
                 )
             };
-            let enable = format!("enable='between(t,{},{})'", num(clip.start), num(clip.start + clip.duration()));
+            let enable = format!("enable='between(t,{},{})'", num(clip.start), num(clip.start + clip.duration() + clip.hold));
             if let Some(g) = &clip.geometry {
-                let look = g.filters(clip.start, clip.duration()).join(",");
+                let look = g.filters(clip.start, clip.duration(), k).join(",");
+                let (cx, cy) = g.center(clip.start);
+                let quoted = |s: String, side: &str| if s.contains('(') { format!("'{s}-{side}/2'") } else { format!("{s}-{side}/2") };
                 graph.push(format!("[{i}:v]{timing},fps={},{look}[v{k}]", num(fps)));
                 graph.push(format!(
-                    "[base{k}][v{k}]overlay=x={}-w/2:y={}-h/2:eof_action=pass:{enable}[base{}]",
-                    num(g.cx),
-                    num(g.cy),
+                    "[base{k}][v{k}]overlay=x={}:y={}:eof_action=pass:{enable}[base{}]",
+                    quoted(cx, "w"),
+                    quoted(cy, "h"),
                     k + 1
                 ));
             } else {
@@ -373,7 +522,12 @@ pub fn build_args(project: &ExportProject, output: &Path) -> AppResult<Vec<Strin
                 graph.push(format!("[base{k}][v{k}]overlay=eof_action=pass:{enable}[base{}]", k + 1));
             }
         }
-        let last = video.len();
+        let mut last = video.len();
+        if let Some((captions, _)) = captions {
+            graph.push(format!("[{}:v]fps={},format=rgba[captions]", project.clips.len(), num(fps)));
+            graph.push(format!("[base{last}][captions]overlay=x={}:y={}:eof_action=pass[base{}]", num(captions.x), num(captions.y), last + 1));
+            last += 1;
+        }
         if gif {
             graph.push(format!("[base{last}]fps={},split[g0][g1];[g0]palettegen[p];[g1][p]paletteuse[vout]", num(fps.min(15.0))));
         } else {
@@ -392,6 +546,12 @@ pub fn build_args(project: &ExportProject, output: &Path) -> AppResult<Vec<Strin
                 ];
                 chain.extend(atempo(clip.speed));
                 chain.push("aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo".into());
+                if clip.denoise {
+                    chain.push("highpass=f=80,afftdn=nr=16:nf=-40".into());
+                }
+                if clip.even {
+                    chain.push("dynaudnorm=f=250:g=11:m=20:p=0.9".into());
+                }
                 if let Some(eq) = clip.eq {
                     chain.extend(eq.filters());
                 }
@@ -413,7 +573,7 @@ pub fn build_args(project: &ExportProject, output: &Path) -> AppResult<Vec<Strin
         }
     }
 
-    args.extend(["-filter_complex".into(), graph.join(";")]);
+    args.extend([GRAPH.into(), graph.join(";")]);
     if !audio_only {
         args.extend(["-map".into(), "[vout]".into()]);
     }
@@ -436,6 +596,74 @@ pub fn build_args(project: &ExportProject, output: &Path) -> AppResult<Vec<Strin
     args.extend(["-t".into(), num(total)]);
     args.push(output.display().to_string());
     Ok(args)
+}
+
+/// A graph too long for the command line, in a file that goes away with this.
+struct LongGraph(Option<PathBuf>);
+
+impl LongGraph {
+    fn shorten(ffmpeg: &Path, args: &mut [String], id: &str) -> AppResult<Self> {
+        let Some(at) = args.iter().position(|a| a == GRAPH).filter(|at| args[at + 1].len() > LONG_GRAPH) else { return Ok(Self(None)) };
+        let file = std::env::temp_dir().join(format!("creacore-{id}-graph.txt"));
+        std::fs::write(&file, &args[at + 1])?;
+        // FFmpeg 7 reads any option from a file with a slash; versions before it have an option of their own.
+        let mut command = Command::new(ffmpeg);
+        command.arg("-version").stdin(Stdio::null());
+        hide_window(&mut command);
+        let version = String::from_utf8_lossy(&command.output()?.stdout).split_whitespace().nth(2).unwrap_or_default().trim_start_matches('n').to_string();
+        let old = version.split('.').next().and_then(|v| v.parse::<u32>().ok()).is_some_and(|v| v < 7);
+        args[at] = if old { "-filter_complex_script" } else { "-/filter_complex" }.into();
+        args[at + 1] = file.display().to_string();
+        Ok(Self(Some(file)))
+    }
+}
+
+impl Drop for LongGraph {
+    fn drop(&mut self) {
+        if let Some(file) = &self.0 {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+/// Writes the caption pictures (each once) and their list to the temporary folder.
+fn write_captions(captions: &Captions, total: f64, id: &str, written: &mut Vec<PathBuf>) -> AppResult<PathBuf> {
+    use base64::Engine;
+    let mut files: HashMap<&str, String> = HashMap::new();
+    for source in std::iter::once(&captions.blank).chain(captions.frames.iter().map(|f| &f.source)) {
+        if files.contains_key(source.as_str()) {
+            continue;
+        }
+        let data = source.strip_prefix("data:image/png;base64,").ok_or_else(|| AppError::InvalidArgument("a caption is not a picture".into()))?;
+        let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| AppError::InvalidArgument(format!("caption picture: {e}")))?;
+        let file = std::env::temp_dir().join(format!("creacore-{id}-caption-{}.png", files.len()));
+        written.push(file.clone());
+        std::fs::write(&file, bytes)?;
+        files.insert(source, file.display().to_string());
+    }
+    let list = std::env::temp_dir().join(format!("creacore-{id}-captions.txt"));
+    written.push(list.clone());
+    std::fs::write(&list, caption_list(captions, total, |source| files.get(source).cloned().unwrap_or_default()))?;
+    Ok(list)
+}
+
+/// A stretch of a file's sound as 16 kHz mono, 16-bit samples: what speech recognition reads.
+pub fn speech_samples(ffmpeg: &Path, path: &Path, start: f64, seconds: f64) -> AppResult<Vec<u8>> {
+    let mut command = Command::new(ffmpeg);
+    command
+        .args(["-hide_banner", "-loglevel", "error", "-ss", &num(start.max(0.0)), "-t", &num(seconds.clamp(0.0, 6.0 * 3600.0))])
+        .args(LOCAL_ONLY)
+        .arg("-i")
+        .arg(path)
+        .args(["-map", "0:a:0", "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"])
+        .stdin(Stdio::null());
+    hide_window(&mut command);
+    let output = command.output()?;
+    if !output.status.success() {
+        let text = String::from_utf8_lossy(&output.stderr);
+        return Err(AppError::Command(text.lines().last().unwrap_or("FFmpeg could not read the sound").to_string()));
+    }
+    Ok(output.stdout)
 }
 
 /// Running exports by id, so they can be cancelled.
@@ -482,20 +710,62 @@ impl Exports {
                 written.push(file);
             }
         }
-        let result = self.render(ffmpeg, &project, output, &temp, id, progress);
+        let total = project.duration.max(0.04);
+        if let Some(captions) = project.captions.as_mut() {
+            match write_captions(captions, total, id, &mut written) {
+                Ok(list) => captions.list = Some(list),
+                Err(error) => {
+                    cleanup(&written);
+                    return Err(error);
+                }
+            }
+        }
+        let result = build_args(&project, &temp).and_then(|args| self.render(ffmpeg, args, total, output, &temp, id, progress));
         cleanup(&written);
         result
     }
 
-    fn render(&self, ffmpeg: &Path, project: &ExportProject, output: &Path, temp: &Path, id: &str, progress: impl Fn(f64) + Send + 'static) -> AppResult<()> {
-        let args = build_args(project, temp)?;
+    /// A small copy of a video that plays smoothly, and in the webview
+    /// whatever its format. `folder` keeps them by path, size and change time.
+    pub fn preview_copy(&self, ffmpeg: &Path, path: &Path, folder: &Path, make: bool, id: &str, progress: impl Fn(f64) + Send + 'static) -> AppResult<Option<PathBuf>> {
+        let output = folder.join(crate::video_analysis::cache_name(path, "mp4")?);
+        if output.exists() {
+            return Ok(Some(output));
+        }
+        if !make {
+            return Ok(None);
+        }
+        std::fs::create_dir_all(folder)?;
+        // Copies of a month ago make room.
+        for old in std::fs::read_dir(folder)?.flatten() {
+            let age = old.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
+            if age.is_some_and(|a| a.as_secs() > 30 * 24 * 3600) {
+                let _ = std::fs::remove_file(old.path());
+            }
+        }
+        let info = probe(ffmpeg, path)?;
+        let temp = output.with_extension("part.mp4");
+        let mut args: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y", LOCAL_ONLY[0], LOCAL_ONLY[1], "-i"].map(String::from).to_vec();
+        args.push(path.display().to_string());
+        // A key frame every half second or so makes jumping around quick.
+        args.extend(
+            ["-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale='min(960,iw)':-2,setsar=1", "-c:v", "libx264", "-preset", "veryfast", "-crf", "26", "-g", "12", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart"]
+                .map(String::from),
+        );
+        args.push(temp.display().to_string());
+        self.render(ffmpeg, args, info.duration.max(0.04), &output, &temp, id, progress)?;
+        Ok(Some(output))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render(&self, ffmpeg: &Path, mut args: Vec<String>, total: f64, output: &Path, temp: &Path, id: &str, progress: impl Fn(f64) + Send + 'static) -> AppResult<()> {
+        let graph = LongGraph::shorten(ffmpeg, &mut args, id)?;
         let mut command = Command::new(ffmpeg);
         command.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         hide_window(&mut command);
         let mut child = command.spawn()?;
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        let total = project.duration.max(0.04);
         let reader = std::thread::spawn(move || {
             let Some(stdout) = stdout else { return };
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
@@ -524,6 +794,7 @@ impl Exports {
             std::thread::sleep(std::time::Duration::from_millis(100));
         };
         self.running.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        drop(graph);
         let _ = reader.join();
         let stderr = errors.join().unwrap_or_default();
         if !status.success() {
@@ -542,6 +813,140 @@ impl Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn captions() -> Captions {
+        serde_json::from_str(r#"{"x":10,"y":80,"blank":"b","frames":[{"source":"one","start":1,"end":2},{"source":"two","start":2,"end":3.5}]}"#).unwrap()
+    }
+
+    #[test]
+    fn lists_captions_with_gaps() {
+        let list = caption_list(&captions(), 5.0, |s| format!("C:\\it's\\{s}.png"));
+        let shown: Vec<&str> = list.lines().skip(1).collect();
+        assert_eq!(shown[..4], ["file 'C:/it'\\''s/b.png'", "duration 1", "file 'C:/it'\\''s/one.png'", "duration 1"]);
+        assert_eq!(shown[4..], ["file 'C:/it'\\''s/two.png'", "duration 1.5", "file 'C:/it'\\''s/b.png'", "duration 2.5", "file 'C:/it'\\''s/b.png'"]);
+    }
+
+    /// Renders with a real FFmpeg: `cargo test captions_render -- --ignored`, with ffmpeg on the PATH.
+    #[test]
+    #[ignore]
+    fn captions_render() {
+        let ffmpeg = Path::new("ffmpeg");
+        let dir = tempfile::tempdir().unwrap();
+        let picture = |color: &str| {
+            let file = dir.path().join(format!("{}.png", color.replace('@', "_")));
+            assert!(Command::new(ffmpeg).args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", &format!("color=c={color}:s=40x20,format=rgba"), "-frames:v", "1"]).arg(&file).status().unwrap().success());
+            use base64::Engine;
+            format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(std::fs::read(file).unwrap()))
+        };
+        let project: ExportProject = serde_json::from_value(serde_json::json!({
+            "width": 100, "height": 100, "fps": 10, "duration": 4,
+            "clips": [{ "source": picture("blue"), "kind": "image", "layer": 0, "start": 0, "in": 0, "out": 4, "speed": 1, "volume": 1 }],
+            "captions": { "x": 30, "y": 50, "blank": picture("black@0"), "frames": [{ "source": picture("red"), "start": 1, "end": 2 }, { "source": picture("white"), "start": 2, "end": 3 }] }
+        }))
+        .unwrap();
+        let output = dir.path().join("out.mp4");
+        Exports::default().run(ffmpeg, &project, &output, "caption-test", |_| {}).unwrap();
+        let pixel = |t: &str| {
+            let raw = Command::new(ffmpeg).args(["-loglevel", "error", "-ss", t, "-i"]).arg(&output).args(["-frames:v", "1", "-vf", "crop=2:2:50:60", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]).output().unwrap().stdout;
+            [raw[0] > 128, raw[1] > 128, raw[2] > 128]
+        };
+        assert_eq!([pixel("0.5"), pixel("1.5"), pixel("2.5"), pixel("3.5")], [[false, false, true], [true, false, false], [true, true, true], [false, false, true]]);
+    }
+
+    /// `cargo test motion_render -- --ignored`: a red square that moves, grows and fades in over a held blue one.
+    #[test]
+    #[ignore]
+    fn motion_render() {
+        let ffmpeg = Path::new("ffmpeg");
+        let dir = tempfile::tempdir().unwrap();
+        let source = |color: &str| {
+            let file = dir.path().join(format!("{color}.mp4"));
+            assert!(Command::new(ffmpeg).args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", &format!("color=c={color}:s=100x100:r=10:d=2")]).arg(&file).status().unwrap().success());
+            file.display().to_string()
+        };
+        let point = |t: f64, cx: f64, scale: f64, opacity: f64| serde_json::json!({ "t": t, "cx": cx, "cy": 50, "scale": scale, "rotation": 0, "opacity": opacity });
+        // Enough points to need a file for the graph.
+        let mut points = vec![point(0.0, 0.0, 0.5, 0.0), point(1.0, 50.0, 1.0, 1.0)];
+        points.extend((1..200).map(|i| point(1.0 + i as f64 / 200.0, 50.0 + (i % 2) as f64 * 0.5, 1.0 - (i % 2) as f64 * 0.01, 1.0)));
+        let geometry = |size: u32, motion: serde_json::Value| serde_json::json!({ "width": size, "height": size, "cx": 50, "cy": 50, "motion": motion });
+        let project: ExportProject = serde_json::from_value(serde_json::json!({
+            "width": 100, "height": 100, "fps": 10, "duration": 4,
+            "clips": [
+                { "source": source("blue"), "kind": "video", "layer": 0, "start": 0, "in": 0, "out": 2, "speed": 1, "volume": 1, "hold": 1, "geometry": geometry(100, serde_json::json!([])) },
+                { "source": source("red"), "kind": "video", "layer": 0, "start": 2, "in": 0, "out": 2, "speed": 1, "volume": 1, "geometry": geometry(40, serde_json::Value::Array(points)) }
+            ]
+        }))
+        .unwrap();
+        assert!(build_args(&project, Path::new("o.mp4")).unwrap().iter().any(|a| a.len() > LONG_GRAPH));
+        let output = dir.path().join("out.mp4");
+        Exports::default().run(ffmpeg, &project, &output, "motion-test", |_| {}).unwrap();
+        assert!(!std::env::temp_dir().join("creacore-motion-test-graph.txt").exists());
+        let pixel = |t: &str, x: u32| {
+            let raw = Command::new(ffmpeg).args(["-loglevel", "error", "-ss", t, "-i"]).arg(&output).args(["-frames:v", "1", "-vf", &format!("crop=2:2:{x}:50"), "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]).output().unwrap().stdout;
+            [raw[0], raw[1], raw[2]]
+        };
+        // Half way: at 25, half faded, over the held blue.
+        let [r, _, b] = pixel("2.5", 25);
+        assert!((90..170).contains(&r) && (90..170).contains(&b), "{r} {b}");
+        assert!(pixel("2.5", 60)[2] > 200);
+        // In place, blue gone.
+        assert!(pixel("3.5", 50)[0] > 200);
+        assert_eq!(pixel("3.5", 5).map(|v| v > 40), [false; 3]);
+    }
+
+    /// `cargo test preview_copy -- --ignored`
+    #[test]
+    #[ignore]
+    fn makes_a_preview_copy() {
+        let ffmpeg = Path::new("ffmpeg");
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("in.mkv");
+        assert!(Command::new(ffmpeg).args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=1921x1081:r=25:d=2", "-f", "lavfi", "-i", "sine=d=2", "-c:v", "ffv1", "-c:a", "pcm_s16le"]).arg(&input).status().unwrap().success());
+        let folder = dir.path().join("copies");
+        let exports = Exports::default();
+        assert_eq!(exports.preview_copy(ffmpeg, &input, &folder, false, "copy", |_| {}).unwrap(), None);
+        let copy = exports.preview_copy(ffmpeg, &input, &folder, true, "copy", |_| {}).unwrap().unwrap();
+        let info = probe(ffmpeg, &copy).unwrap();
+        assert_eq!((info.width, info.height, info.has_audio), (960, 540, true));
+        assert!((info.duration - 2.0).abs() < 0.1);
+        assert_eq!(exports.preview_copy(ffmpeg, &input, &folder, false, "copy", |_| {}).unwrap(), Some(copy));
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    }
+
+    /// `cargo test sound_cleanup -- --ignored`: the filters exist and give sound.
+    #[test]
+    #[ignore]
+    fn sound_cleanup() {
+        let ffmpeg = Path::new("ffmpeg");
+        let dir = tempfile::tempdir().unwrap();
+        let input = dir.path().join("in.wav");
+        // Quiet, then loud.
+        assert!(Command::new(ffmpeg).args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=8", "-af", "volume='if(lt(t,4),0.15,1)':eval=frame"]).arg(&input).status().unwrap().success());
+        let noise = dir.path().join("noise.wav");
+        assert!(Command::new(ffmpeg).args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "anoisesrc=a=0.01:d=8:c=white:seed=1"]).arg(&noise).status().unwrap().success());
+        let clean = |input: &Path, name: &str| {
+            let project: ExportProject = serde_json::from_value(serde_json::json!({
+                "width": 100, "height": 100, "fps": 10, "duration": 8,
+                "clips": [{ "source": input.display().to_string(), "kind": "audio", "layer": 0, "start": 0, "in": 0, "out": 8, "speed": 1, "volume": 1, name: true }]
+            }))
+            .unwrap();
+            let output = dir.path().join(format!("{name}.wav"));
+            Exports::default().run(ffmpeg, &project, &output, &format!("sound-{name}"), |_| {}).unwrap();
+            output
+        };
+        let output = clean(&input, "even");
+        let quiet = clean(&noise, "denoise");
+        let level = |file: &Path, start: &str| {
+            let raw = Command::new(ffmpeg).args(["-loglevel", "error", "-ss", start, "-t", "1", "-i"]).arg(file).args(["-ac", "1", "-f", "s16le", "pipe:1"]).output().unwrap().stdout;
+            let samples: Vec<f64> = raw.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as f64).collect();
+            (samples.iter().map(|s| s * s).sum::<f64>() / samples.len() as f64).sqrt()
+        };
+        let before = level(&input, "6") / level(&input, "1.5");
+        let after = level(&output, "6") / level(&output, "1.5");
+        assert!(before > 6.0 && after < before / 2.0 && after > 0.2, "{before} {after}");
+        let (noisy, cleaned) = (level(&noise, "5"), level(&quiet, "5"));
+        assert!(cleaned < noisy / 2.0, "{noisy} {cleaned}");
+    }
 
     #[test]
     fn reads_ffmpeg_reports() {
@@ -577,10 +982,13 @@ mod tests {
             envelope: vec![],
             geometry: None,
             eq: None,
+            hold: 0.0,
+            denoise: false,
+            even: false,
         };
         let mut sound = clip("audio", 0, 0.0, 2.0);
         sound.eq = Some(Equalizer { low: 6.0, mid: 0.0, high: -3.0 });
-        let project = ExportProject { width: 1280, height: 720, fps: 30.0, duration: 8.0, clips: vec![clip("video", 0, 0.0, 2.0), sound, clip("image", 1, 2.0, 1.0)] };
+        let project = ExportProject { width: 1280, height: 720, fps: 30.0, duration: 8.0, clips: vec![clip("video", 0, 0.0, 2.0), sound, clip("image", 1, 2.0, 1.0)], captions: None };
         let args = build_args(&project, Path::new("out.mp4")).unwrap();
         let graph = &args[args.iter().position(|a| a == "-filter_complex").unwrap() + 1];
         assert!(graph.contains("[0:v]trim=start=1:end=5,setpts=(PTS-STARTPTS)/2+0/TB"));
@@ -611,8 +1019,9 @@ mod tests {
             blur: 3.0,
             fade_in: 1.0,
             fade_out: 0.5,
+            motion: vec![],
         });
-        let project = ExportProject { width: 1280, height: 720, fps: 30.0, duration: 8.0, clips: vec![placed] };
+        let project = ExportProject { width: 1280, height: 720, fps: 30.0, duration: 8.0, clips: vec![placed], captions: None };
         let args = build_args(&project, Path::new("out.mp4")).unwrap();
         let graph = &args[args.iter().position(|a| a == "-filter_complex").unwrap() + 1];
         assert!(graph.contains("crop=w=iw*0.8:h=ih*1:x=iw*0.1:y=ih*0,scale=640:360,setsar=1,format=rgba"), "{graph}");

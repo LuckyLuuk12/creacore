@@ -9,7 +9,9 @@
 	import Music from '@lucide/svelte/icons/music';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import FilePlus from '@lucide/svelte/icons/file-plus';
-	import { importMedia } from '../actions';
+	import Gauge from '@lucide/svelte/icons/gauge';
+	import { isTauri } from '#lib/core/platform/platform.ts';
+	import { findMedia, importMedia, makePreviewCopies } from '../actions';
 	import { mediaUrl, PATHS_MIME } from '../media';
 	import { formatTime, type Asset } from '../timeline';
 	import { VideoModel } from '../video-model.svelte';
@@ -70,6 +72,11 @@
 		<HideableGroup group="video.media" label="Media Panel">
 			<div class="head">
 				<span>{model.project.assets.length} {model.project.assets.length === 1 ? 'file' : 'files'}</span>
+				{#if isTauri() && model.project.assets.some((a) => a.kind === 'video')}
+					<Hideable id="video.media.copies" label="Preview Copies">
+						<IconButton icon={Gauge} size={14} label="Make Preview Copies: small copies that play smoothly; the export uses the originals" onclick={() => void makePreviewCopies(app, model!, model!.project.assets)} />
+					</Hideable>
+				{/if}
 				<Hideable id="video.media.import" label="Import">
 					<IconButton icon={FilePlus} size={14} label="Import Media" onclick={() => importMedia(app, model!, false)} />
 				</Hideable>
@@ -103,9 +110,13 @@
 								{asset.kind === 'image' ? 'Picture' : formatTime(asset.duration, model.project.fps)}
 								{#if asset.width}· {asset.width}×{asset.height}{/if}
 								{#if asset.kind === 'video' && !asset.hasAudio}· no sound{/if}
+								{#if model.copies[asset.path]}· preview copy{/if}
 							</span>
 						</span>
 					</button>
+					{#if model.missing.includes(asset.id)}
+						<button type="button" class="find" onclick={() => void findMedia(app, model!, asset)}>Not where it was. Find File</button>
+					{/if}
 				</li>
 			{/each}
 		</ul>
@@ -140,6 +151,12 @@
 		margin: 0;
 		padding: 0 4px;
 		overflow: auto;
+	}
+
+	li .find {
+		padding-left: 52px;
+		color: var(--cc-warning, #e0a030);
+		font-size: var(--cc-font-size-xs);
 	}
 
 	li button {

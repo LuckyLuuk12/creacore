@@ -206,7 +206,7 @@ export class GitModel {
 		if (!this.root || !isTauri()) return;
 		const minutes = this.app.settings.get('git.autoFetch');
 		if (!minutes) return;
-		this.#fetchTimer = setInterval(() => void this.remote('fetch', undefined, { quiet: true }), minutes * 60_000);
+		this.#fetchTimer = setInterval(() => void this.remote('autoFetch', undefined, { quiet: true }), minutes * 60_000);
 	}
 
 	/** Runs an operation with a busy state and error reporting. */
@@ -259,6 +259,7 @@ export class GitModel {
 			cancelId: 'cancel'
 		});
 		if (choice !== 'discard') return;
+		for (const { change } of items) await this.app.files.beforeWrite(change.path, 'discard');
 		await this.run('Discard', (root) => git.discard(root, tracked, untracked));
 	}
 
@@ -337,6 +338,7 @@ export class GitModel {
 	async remote(action: GitRemoteAction, branch?: string, options: { quiet?: boolean } = {}): Promise<boolean> {
 		const labels: Record<GitRemoteAction, string> = {
 			fetch: 'Fetch',
+			autoFetch: 'Fetch',
 			pull: 'Pull',
 			pullRebase: 'Pull (rebase)',
 			push: 'Push',

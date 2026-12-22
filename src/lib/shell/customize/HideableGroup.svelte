@@ -5,6 +5,7 @@
 	import Check from '@lucide/svelte/icons/check';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { getApp } from '#lib/app/app-context.ts';
+	import ButtonStyleMenu from './ButtonStyleMenu.svelte';
 	import { setHideableGroup } from './hideable-context';
 
 	/**
@@ -44,8 +45,9 @@
 					<span class="cc-menu-check"></span>
 					<span class="cc-menu-label">Hide "{target.label}"</span>
 				</ContextMenu.Item>
-				<ContextMenu.Separator class="cc-menu-separator" />
 			{/if}
+			<ButtonStyleMenu {target} ids={items.filter((i) => !i.hidden).map((i) => i.id)} {label} />
+			<ContextMenu.Separator class="cc-menu-separator" />
 			<ContextMenu.Sub>
 				<ContextMenu.SubTrigger class="cc-menu-item">
 					<span class="cc-menu-check"></span>

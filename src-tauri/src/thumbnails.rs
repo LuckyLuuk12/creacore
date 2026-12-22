@@ -201,7 +201,9 @@ fn video(path: &Path, ffmpeg: &Path) -> AppResult<Vec<u8>> {
     let frame = |at: &str| -> AppResult<Vec<u8>> {
         let mut command = Command::new(ffmpeg);
         command
-            .args(["-hide_banner", "-loglevel", "error", "-ss", at, "-i"])
+            .args(["-hide_banner", "-loglevel", "error", "-ss", at])
+            .args(crate::video::LOCAL_ONLY)
+            .arg("-i")
             .arg(path)
             .args(["-frames:v", "1", "-vf", &format!("scale='min({SIZE},iw)':'min({SIZE},ih)':force_original_aspect_ratio=decrease"), "-f", "image2pipe", "-vcodec", "png", "-"])
             .stdin(Stdio::null())

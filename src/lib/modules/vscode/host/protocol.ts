@@ -37,6 +37,12 @@ export interface HostState {
 	colorScheme: 'light' | 'dark';
 	/** Folder where extensions keep data (Node.js host only). */
 	storageRoot?: string;
+	/** Address webviews load files from, ending in "/" (desktop app only). */
+	webviewBase?: string;
+	/** The link scheme that runs commands, new in every session (see `trustedLinks`). */
+	commandScheme?: string;
+	/** Colors the extensions declare, by id. */
+	colors?: Record<string, { dark?: string; light?: string }>;
 }
 
 /** Language features the app asks the host for. */
@@ -55,7 +61,16 @@ export type Feature =
 	| 'rename'
 	| 'formatting'
 	| 'signatureHelp'
-	| 'documentHighlights';
+	| 'documentHighlights'
+	| 'codeActions'
+	| 'applyCodeAction'
+	| 'codeLenses'
+	| 'inlayHints'
+	| 'documentLinks'
+	| 'openDocumentLink'
+	| 'semanticTokens'
+	| 'willSave'
+	| 'runStored';
 
 export interface ProvideRequest {
 	feature: Feature;
@@ -92,6 +107,11 @@ export type ToHost =
 	| { type: 'activate'; id: string; requestId: number }
 	| { type: 'command'; command: string; args: unknown[]; requestId: number }
 	| ({ type: 'provide'; requestId: number } & ProvideRequest)
+	/** The answer is no longer needed. */
+	| { type: 'cancel'; requestId: number }
+	/** Something happened in what an extension shows (see ui.ts). */
+	| { type: 'ui'; name: string; args: unknown[] }
+	| { type: 'askUi'; name: string; args: unknown[]; requestId: number }
 	| { type: 'result'; requestId: number; value?: unknown; error?: string };
 
 export interface DiagnosticData {
@@ -114,6 +134,14 @@ export interface DecorationStyle {
 	after?: { contentText?: string; css: Record<string, string> };
 }
 
+/** Text and look of one decorated range, over those of its type. */
+export interface DecorationItem {
+	range: RangeData;
+	style?: DecorationStyle;
+	/** Markdown shown when pointing at it. */
+	hover?: string;
+}
+
 export type FromHost =
 	/** A call into the app; requestId 0 expects no answer. */
 	| { type: 'call'; requestId: number; method: string; args: unknown[] }
@@ -122,7 +150,9 @@ export type FromHost =
 	| { type: 'log'; id: string; level: 'info' | 'warn' | 'error'; message: string }
 	| { type: 'diagnostics'; owner: string; entries: [string, DiagnosticData[]][]; clear?: boolean }
 	| { type: 'decorationType'; key: string; style: DecorationStyle | null }
-	| { type: 'decorations'; path: string; key: string; ranges: RangeData[] }
+	| { type: 'decorations'; path: string; key: string; ranges: (RangeData | DecorationItem)[] }
+	/** A provider appeared or has new answers. */
+	| { type: 'refresh'; feature: Feature }
 	| { type: 'completionTriggers'; characters: string[] }
 	| { type: 'ready' };
 
@@ -158,6 +188,8 @@ export interface CompletionData {
 	sortText?: string;
 	preselect?: boolean;
 	additionalEdits?: EditData[];
+	/** A command runs after inserting (`runStored` with this number). */
+	command?: number;
 	/** Index into the host's last list, for resolving details later. */
 	index: number;
 }
@@ -179,4 +211,73 @@ export interface SignatureData {
 	documentation?: string;
 	parameters: { label: string | [number, number]; documentation?: string }[];
 	activeParameter: number;
+}
+
+export interface CodeActionData {
+	title: string;
+	/** "quickfix", "refactor.extract", ... */
+	kind?: string;
+	preferred?: boolean;
+	/** Why it cannot be used now. */
+	disabled?: string;
+	/** For `applyCodeAction`. */
+	index: number;
+}
+
+export interface CodeLensData {
+	range: RangeData;
+	title: string;
+	tooltip?: string;
+	/** For `runStored`; without it the lens only shows text. */
+	command?: number;
+}
+
+export interface InlayHintData {
+	position: PositionData;
+	label: string;
+	/** 1 type, 2 parameter. */
+	kind?: number;
+	before?: boolean;
+	after?: boolean;
+	tooltip?: string;
+}
+
+export interface DocumentLinkData {
+	range: RangeData;
+	target?: string;
+	tooltip?: string;
+	index: number;
+}
+
+export interface SemanticTokensData {
+	types: string[];
+	modifiers: string[];
+	/** Five numbers per token: line, character, length, index into `types`, modifier bits. */
+	data: number[];
+}
+
+/** A row of an extension's tree view. */
+export interface TreeItemData {
+	handle: string;
+	label: string;
+	description?: string;
+	tooltip?: string;
+	icon?: { codicon: string } | { light: string; dark: string };
+	/** File whose icon and name it takes. */
+	resource?: string;
+	/** 0 no children, 1 collapsed, 2 expanded. */
+	state: number;
+	/** `viewItem` in menu conditions. */
+	context?: string;
+	/** Clicking it runs a command. */
+	runs?: boolean;
+	checked?: boolean;
+}
+
+export interface WebviewData {
+	id: string;
+	viewType: string;
+	title: string;
+	focus: boolean;
+	options: { enableScripts?: boolean; localResourceRoots?: readonly unknown[]; retainContextWhenHidden?: boolean };
 }

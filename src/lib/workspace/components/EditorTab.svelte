@@ -13,16 +13,10 @@
 
 	const title = $derived(document?.title ?? 'Unavailable');
 	const dirty = $derived(document?.dirty ?? false);
-
-	function onAuxClick(event: MouseEvent) {
-		if (event.button === 1) {
-			event.preventDefault();
-			onClose();
-		}
-	}
 </script>
 
-<div class="tab" class:dirty title={document?.resource ?? title} onauxclick={onAuxClick} role="presentation">
+<!-- The middle button closes the tab: `dockview/tab-wheel.ts`. -->
+<div class="tab" class:dirty title={document?.resource ?? title}>
 	{#if document}<span class="icon"><DocumentIcon {document} /></span>{/if}
 	<span class="title">{title}</span>
 	<button

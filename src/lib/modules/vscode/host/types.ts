@@ -363,9 +363,19 @@ export class SnippetTextEdit {
 	}
 }
 
+export interface FileOperation {
+	kind: 'create' | 'rename' | 'delete';
+	from?: Uri;
+	to?: Uri;
+	overwrite?: boolean;
+	ignoreIfExists?: boolean;
+	recursive?: boolean;
+	contents?: Uint8Array;
+}
+
 export class WorkspaceEdit {
 	#edits: [Uri, TextEdit[]][] = [];
-	#files: { kind: 'create' | 'rename' | 'delete'; from?: Uri; to?: Uri }[] = [];
+	#files: FileOperation[] = [];
 	#entry(uri: Uri) {
 		let entry = this.#edits.find(([u]) => u.toString() === uri.toString());
 		if (!entry) {
@@ -404,14 +414,14 @@ export class WorkspaceEdit {
 	entries(): [Uri, TextEdit[]][] {
 		return this.#edits.map(([u, e]) => [u, [...e]]);
 	}
-	createFile(uri: Uri) {
-		this.#files.push({ kind: 'create', to: uri });
+	createFile(uri: Uri, options: { overwrite?: boolean; ignoreIfExists?: boolean; contents?: Uint8Array } = {}) {
+		this.#files.push({ kind: 'create', to: uri, overwrite: options.overwrite, ignoreIfExists: options.ignoreIfExists, contents: options.contents });
 	}
-	renameFile(from: Uri, to: Uri) {
-		this.#files.push({ kind: 'rename', from, to });
+	renameFile(from: Uri, to: Uri, options: { overwrite?: boolean } = {}) {
+		this.#files.push({ kind: 'rename', from, to, overwrite: options.overwrite });
 	}
-	deleteFile(uri: Uri) {
-		this.#files.push({ kind: 'delete', from: uri });
+	deleteFile(uri: Uri, options: { recursive?: boolean } = {}) {
+		this.#files.push({ kind: 'delete', from: uri, recursive: options.recursive });
 	}
 	get fileOperations() {
 		return this.#files;
@@ -622,13 +632,31 @@ export class SemanticTokens {
 }
 
 export class SemanticTokensBuilder {
-	#data: number[] = [];
+	#tokens: [number, number, number, number, number][] = [];
 	constructor(readonly legend?: SemanticTokensLegend) {}
-	push(...args: number[]) {
-		this.#data.push(...args);
+	/** Either (line, character, length, type, modifiers) or (range, type name, modifier names). */
+	push(a: number | Range, b: number | string, c?: number | readonly string[], d = 0, e = 0) {
+		if (typeof a === 'number') {
+			this.#tokens.push([a, Number(b), Number(c), d, e]);
+			return;
+		}
+		const type = this.legend?.tokenTypes.indexOf(String(b)) ?? -1;
+		if (type < 0) throw new Error(`Unknown token type "${String(b)}"`);
+		const modifiers = ((c ?? []) as readonly string[]).reduce((bits, name) => bits | (1 << Math.max(0, this.legend!.tokenModifiers.indexOf(name))), 0);
+		this.#tokens.push([a.start.line, a.start.character, a.end.character - a.start.character, type, modifiers]);
 	}
+	/** Positions are stored relative to the token before, as VS Code does. */
 	build(resultId?: string) {
-		return new SemanticTokens(new Uint32Array(this.#data), resultId);
+		const sorted = [...this.#tokens].sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+		const data: number[] = [];
+		let line = 0;
+		let character = 0;
+		for (const [l, ch, length, type, modifiers] of sorted) {
+			data.push(l - line, l === line ? ch - character : ch, length, type, modifiers);
+			line = l;
+			character = ch;
+		}
+		return new SemanticTokens(new Uint32Array(data), resultId);
 	}
 }
 
@@ -645,17 +673,23 @@ export class RelativePattern {
 }
 
 export class TreeItem {
+	label?: unknown;
 	id?: string;
 	description?: string | boolean;
 	tooltip?: unknown;
 	iconPath?: unknown;
 	command?: unknown;
 	contextValue?: string;
+	checkboxState?: unknown;
 	resourceUri?: Uri;
 	constructor(
-		public label: unknown,
+		label: unknown,
 		public collapsibleState = 0
-	) {}
+	) {
+		// A file may stand in for the label.
+		if (label instanceof Uri) this.resourceUri = label;
+		else this.label = label;
+	}
 }
 
 export class ThemeIcon {
@@ -722,6 +756,7 @@ export const enums = {
 	ViewColumn: { Active: -1, Beside: -2, One: 1, Two: 2, Three: 3, Four: 4, Five: 5, Six: 6, Seven: 7, Eight: 8, Nine: 9 },
 	ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
 	TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
+	TreeItemCheckboxState: { Unchecked: 0, Checked: 1 },
 	DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
 	DiagnosticTag: { Unnecessary: 1, Deprecated: 2 },
 	FileType: { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 },

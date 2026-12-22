@@ -11,7 +11,8 @@
  *   or         := and ('||' and)*
  *   and        := unary ('&&' unary)*
  *   unary      := '!' unary | primary
- *   primary    := '(' expr ')' | key (('==' | '!=') literal)?
+ *   primary    := '(' expr ')' | key (('==' | '!=') literal | '=~' regex | ('<' | '<=' | '>' | '>=') number | 'not'? 'in' key)?
+ *   regex      := /pattern/flags
  *   literal    := 'string' | "string" | number | true | false | bareword
  *   key        := [A-Za-z_][A-Za-z0-9_.:-]*
  */
@@ -32,10 +33,15 @@ export class WhenSyntaxError extends Error {
 type Token =
 	| { type: 'and' | 'or' | 'not' | 'lparen' | 'rparen' | 'eq' | 'neq' | 'eof' }
 	| { type: 'ident'; value: string }
-	| { type: 'literal'; value: string | number | boolean };
+	| { type: 'literal'; value: string | number | boolean }
+	| { type: 'match'; value: RegExp }
+	| { type: 'compare'; value: '<' | '<=' | '>' | '>=' };
 
 const IDENT = /[A-Za-z_][A-Za-z0-9_.:-]*/y;
 const NUMBER = /-?\d+(\.\d+)?/y;
+const MATCH = /=~\s*\/((?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\[])*)\/([a-z]*)/y;
+/** An unquoted value after a comparison, such as `.py` in `resourceExtname == .py`. */
+const BARE = /[^\s()&|'"]+/y;
 
 function tokenize(source: string): Token[] {
 	const tokens: Token[] = [];
@@ -46,11 +52,36 @@ function tokenize(source: string): Token[] {
 			i++;
 			continue;
 		}
+		const last = tokens.at(-1)?.type;
+		if ((last === 'eq' || last === 'neq') && /[.*/\\@#]/.test(ch)) {
+			BARE.lastIndex = i;
+			const value = BARE.exec(source)![0];
+			tokens.push({ type: 'literal', value });
+			i += value.length;
+			continue;
+		}
 		const two = source.slice(i, i + 2);
+		if (two === '=~') {
+			MATCH.lastIndex = i;
+			const match = MATCH.exec(source);
+			if (!match) throw new WhenSyntaxError('Expected a /pattern/', source);
+			try {
+				tokens.push({ type: 'match', value: new RegExp(match[1]!, match[2]!.replace(/[gy]/g, '')) });
+			} catch {
+				throw new WhenSyntaxError('Invalid pattern', source);
+			}
+			i += match[0].length;
+			continue;
+		}
 		if (two === '&&') tokens.push({ type: 'and' }), (i += 2);
 		else if (two === '||') tokens.push({ type: 'or' }), (i += 2);
-		else if (two === '==') tokens.push({ type: 'eq' }), (i += 2);
-		else if (two === '!=') tokens.push({ type: 'neq' }), (i += 2);
+		else if (two === '==') tokens.push({ type: 'eq' }), (i += source[i + 2] === '=' ? 3 : 2);
+		else if (two === '!=') tokens.push({ type: 'neq' }), (i += source[i + 2] === '=' ? 3 : 2);
+		else if (ch === '<' || ch === '>') {
+			const value = source[i + 1] === '=' ? (`${ch}=` as '<=' | '>=') : ch;
+			tokens.push({ type: 'compare', value });
+			i += value.length;
+		}
 		else if (ch === '!') tokens.push({ type: 'not' }), i++;
 		else if (ch === '(') tokens.push({ type: 'lparen' }), i++;
 		else if (ch === ')') tokens.push({ type: 'rparen' }), i++;
@@ -79,6 +110,8 @@ function tokenize(source: string): Token[] {
 	tokens.push({ type: 'eof' });
 	return tokens;
 }
+
+const isWord = (token: Token | undefined, word: string) => token?.type === 'ident' && token.value === word;
 
 function parse(source: string): WhenEvaluator {
 	const tokens = tokenize(source);
@@ -140,6 +173,34 @@ function parse(source: string): WhenEvaluator {
 			else throw new WhenSyntaxError('Expected a value after comparison', source);
 			const negate = op === 'neq';
 			return (ctx) => (ctx.get(key) === expected) !== negate;
+		}
+		if (op === 'match') {
+			const pattern = (next() as { value: RegExp }).value;
+			return (ctx) => pattern.test(String(ctx.get(key) ?? ''));
+		}
+		if (op === 'compare') {
+			const compare = (next() as { value: string }).value;
+			const rhs = next();
+			const limit = rhs.type === 'literal' ? Number(rhs.value) : NaN;
+			if (Number.isNaN(limit)) throw new WhenSyntaxError('Expected a number', source);
+			return (ctx) => {
+				const value = Number(ctx.get(key));
+				return compare === '<' ? value < limit : compare === '<=' ? value <= limit : compare === '>' ? value > limit : value >= limit;
+			};
+		}
+		// `key in list` and `key not in list`; the list is another key (an array, or an object's keys).
+		const negated = isWord(peek(), 'not') && isWord(tokens[pos + 1], 'in');
+		if (negated) next();
+		if (negated || isWord(peek(), 'in')) {
+			next();
+			const list = next();
+			if (list.type !== 'ident') throw new WhenSyntaxError('Expected a context key after "in"', source);
+			return (ctx) => {
+				const values = ctx.get(list.value);
+				const value = ctx.get(key);
+				const found = Array.isArray(values) ? values.includes(value) : !!values && typeof values === 'object' && String(value) in values;
+				return found !== negated;
+			};
 		}
 		return (ctx) => Boolean(ctx.get(key));
 	};

@@ -62,9 +62,37 @@ pub async fn video_export(
     .map_err(|e| AppError::Internal(e.to_string()))?
 }
 
+/// A small copy of a video for the preview: its path, or nothing when there
+/// is none and `make` is off. Progress and cancelling are as for exports.
+#[tauri::command]
+pub async fn video_preview_copy(app: AppHandle, converter: State<'_, Arc<Converter>>, exports: State<'_, Exports>, path: String, make: bool, id: String) -> AppResult<Option<String>> {
+    let converter = converter.inner().clone();
+    let exports = exports.inner().clone();
+    let folder = app.path().app_cache_dir().map_err(|e| AppError::Internal(e.to_string()))?.join("video-previews");
+    tauri::async_runtime::spawn_blocking(move || {
+        let events = id.clone();
+        let copy = exports.preview_copy(&ffmpeg(&converter)?, &PathBuf::from(path), &folder, make, &id, move |progress| {
+            let _ = app.emit("video://export-progress", ExportProgress { id: events.clone(), progress });
+        })?;
+        Ok(copy.map(|p| p.display().to_string()))
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
 #[tauri::command]
 pub fn video_export_cancel(exports: State<'_, Exports>, id: String) {
     exports.cancel(&id);
+}
+
+/// A stretch of a file's sound for speech recognition: 16 kHz mono, 16-bit samples.
+#[tauri::command]
+pub async fn video_speech_samples(converter: State<'_, Arc<Converter>>, path: String, start: f64, seconds: f64) -> AppResult<Response> {
+    let converter = converter.inner().clone();
+    let bytes = tauri::async_runtime::spawn_blocking(move || crate::video::speech_samples(&ffmpeg(&converter)?, &PathBuf::from(path), start, seconds))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))??;
+    Ok(Response::new(bytes))
 }
 
 fn analysis(app: &AppHandle) -> AppResult<PathBuf> {

@@ -36,7 +36,11 @@
 		[`${mod}+Shift+P or F1`, 'Command palette: every action by name'],
 		[`${mod}+P`, 'Go to a file, open editor or layout'],
 		[`${mod}+S`, 'Save'],
-		[`${mod}+W`, 'Close the editor'],
+		[`${mod}+Shift+F`, 'Find in Files'],
+		[`${mod}+Shift+H`, 'Replace in Files'],
+		['F4 / Shift+F4', 'Next or previous search result'],
+		[`${mod}+.`, 'Quick fixes at the cursor, in code'],
+		[`${mod}+W`, 'Close the editor (or click its tab with the middle mouse button)'],
 		[`${mod}+\\`, 'Split the editor to the right'],
 		['Ctrl+Tab / Ctrl+Shift+Tab', 'Next or previous editor'],
 		[`${mod}+J`, 'Hide or show the bottom panel'],
@@ -97,7 +101,7 @@
 		<p>The window is built from a few parts that are the same everywhere:</p>
 		<ul>
 			<li><strong>Title bar and menus</strong> at the top: File, View and Help, plus the CreaCore button with the version and what's new.</li>
-			<li><strong>Toolbar</strong>: buttons for panels and actions. Right-click it to move it to another side or hide and show buttons.</li>
+			<li><strong>Toolbar</strong>: buttons for panels and actions. Right-click it to move it to another side, hide and show buttons, or show them as an icon, as text or both. The buttons of an editor's own tools have the same choice.</li>
 			<li><strong>Side panels</strong>: Explorer, File Explorer, Source Control, Devices and others. Drag a panel's tab to move it to the other side or the bottom.</li>
 			<li><strong>Editors</strong> in the middle, as tabs. Drag a tab next to another to split, or use <kbd>{mod}+\</kbd>. A tab can also move to a new window.</li>
 			<li><strong>Bottom panel</strong> for output, notifications and the terminal; <kbd>{mod}+J</kbd> hides it.</li>
@@ -116,15 +120,24 @@
 			manager, with your standard folders and drives.
 		</p>
 		<p>Dropping or pasting files into the window opens them, even from outside the open folder.</p>
+		<ul>
+			<li><strong>Find in Files</strong> (<kbd>{mod}+Shift+F</kbd>) searches the text of the whole folder. Replacing shows every change first and can be undone.</li>
+			<li><strong>Local History</strong> keeps earlier versions of the files you save in CreaCore for a month: right-click a file or its tab to compare them and put one back.</li>
+			<li><strong>File Tools</strong> rename many files at once, find duplicates and show what takes the space.</li>
+			<li><strong>Automations</strong> resize, convert, rename and sort many files with steps you save. You see every result before it is made.</li>
+		</ul>
 
 		<h2 id="editors">Editors</h2>
 		<p>Opening a file picks the editor that fits it. <strong>Open With</strong> in the file's menu picks another.</p>
 		<table>
 			<thead><tr><th>Files</th><th>Editor</th></tr></thead>
 			<tbody>
-				<tr><td>PNG, JPEG, WebP and more</td><td>Image editor: layers, brushes, fill, shapes, text, selections, effects, resizing, background removal, comparison.</td></tr>
-				<tr><td>MP4, WebM, MP3, WAV and more</td><td>Video editor: several tracks, cut, trim, move, speed and volume curves, export.</td></tr>
+				<tr><td>PNG, JPEG, WebP and more</td><td>Image editor: layers, brushes, fill, shapes, text, selections, effects, resizing, background removal, enlarging, reading text, comparison. Photoshop files open with their layers.</td></tr>
+				<tr><td>MP4, WebM, MP3, WAV and more</td><td>Video editor: several tracks, cut, trim, move, speed and volume curves, movement, transitions, captions (also made from speech), export.</td></tr>
+				<tr><td>.canvas</td><td>Board: notes, pictures, video, models and links on an endless canvas, with lines between them. Obsidian opens the same files.</td></tr>
+				<tr><td>CSV, TSV</td><td>Table: edit, sort, filter and chart.</td></tr>
 				<tr><td>.bbmodel, Minecraft models</td><td>3D model editor: cubes, groups, textures, UV and animations, export as image or glTF.</td></tr>
+				<tr><td>glTF, OBJ, STL, FBX and more</td><td>3D viewer, with animations and pictures of the model.</td></tr>
 				<tr><td>Code and text</td><td>Highlighting, folding, search and replace, go to line, symbols.</td></tr>
 				<tr><td>Markdown</td><td>Notes in the style of Obsidian: callouts, [[links]], embeds, math and Mermaid diagrams, with a live preview.</td></tr>
 				<tr><td>HTML</td><td>Source and a live preview side by side.</td></tr>
@@ -154,8 +167,8 @@
 
 		<h2 id="customize">Settings and themes</h2>
 		<p>
-			Settings (<kbd>{mod}+,</kbd>) are grouped by feature and searchable; changes apply at once. The theme button switches between light and dark, and the
-			<strong>Theme Editor</strong> changes any colour of either. Keyboard shortcuts can be changed in Help, Keyboard Shortcuts Reference: click a command and press the new keys.
+			Settings (<kbd>{mod}+,</kbd>) are grouped by feature and searchable; changes apply at once. The theme button picks one of the built-in themes, and the
+			<strong>Theme Editor</strong> changes any colour. How fast tooltips appear is a setting too. Keyboard shortcuts can be changed in Help, Keyboard Shortcuts Reference: click a command and press the new keys, one combination or two after each other.
 		</p>
 
 		<h2 id="sync">Device Sync</h2>
@@ -170,8 +183,13 @@
 			Only folders you share are reachable, and CreaCore's own data never is. Connections are encrypted end to end, and devices are trusted by their key: forgetting one is
 			final until you pair it again. Turning sync off disconnects everything.
 		</p>
+		<ul>
+			<li><strong>Send to Device</strong>, in a file's right-click menu, sends it without sharing a folder. The other device asks first and puts it in its Downloads folder.</li>
+			<li><strong>Back Up Photos</strong>, on the phone, copies new photos and videos to your computer, once or by itself whenever the two are connected.</li>
+			<li><strong>Share the clipboard</strong> is off until you turn it on for the device on both sides. Then text you copy in CreaCore on one can be pasted on the other.</li>
+		</ul>
 		<div class="callout">
-			The web version can pair too: it opens the folders your computer or phone shares with it, connecting directly on the same network without any server. It shares nothing
+			The web version can pair too: it opens the folders your computer or phone shares with it, connecting directly on the same network without any server, and can send files to them. It shares nothing
 			itself.
 		</div>
 
@@ -181,7 +199,7 @@
 			<li><strong>Browser storage</strong> keeps files inside this browser. They stay until you clear the site's data. Use upload and download to move files in and out.</li>
 			<li><strong>Real folders</strong> on your computer can be opened in Chrome and Edge; CreaCore asks the browser for access to that folder only.</li>
 			<li>Source control works on your files, but fetching, pulling and pushing need the desktop app.</li>
-			<li>A few plugins need the desktop app: Terminal, Accounts, File Converter, File Types, Discord and VS Code Extensions.</li>
+			<li>A few plugins need the desktop app: Terminal, Accounts, File Converter, File Types, Discord, Project Scripts and API Client among them. Plugins that are app only are marked above.</li>
 		</ul>
 
 		<h2 id="shortcuts">Keyboard shortcuts</h2>

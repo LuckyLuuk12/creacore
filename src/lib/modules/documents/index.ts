@@ -1,3 +1,4 @@
+import ScanText from '@lucide/svelte/icons/scan-text';
 import FileText from '@lucide/svelte/icons/file-text';
 import type { Application } from '#lib/app/application.svelte.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
@@ -60,6 +61,7 @@ export const documentsModule: ModuleDefinition = {
 	id: 'documents',
 	name: 'Documents',
 	category: 'Editors',
+	dependencies: ['text-files'],
 	description: 'PDF editor (text, images, drawing, shapes, form fields, pages), and Office files (Word, Excel, PowerPoint) shown as PDFs through LibreOffice.',
 
 	register(ctx) {
@@ -84,6 +86,20 @@ export const documentsModule: ModuleDefinition = {
 		const pdfKeys = `activeEditorType == ${PDF_VIEWER} && !inputFocus`;
 		subs.add(app.commands.register({ id: 'documents.undo', title: 'Undo PDF Edit', category: 'Documents', keybinding: 'Mod+Z', when: pdfKeys, owner: ctx.id, handler: () => activePdf()?.undo() }));
 		subs.add(app.commands.register({ id: 'documents.redo', title: 'Redo PDF Edit', category: 'Documents', keybinding: ['Mod+Y', 'Mod+Shift+Z'], when: pdfKeys, owner: ctx.id, handler: () => activePdf()?.redo() }));
+		subs.add(
+			app.commands.register({
+				id: 'documents.readText',
+				title: 'Copy All Text to a Text File (Also Scans)',
+				category: 'Documents',
+				icon: ScanText,
+				when: `activeEditorType == ${PDF_VIEWER} || activeEditorType == ${OFFICE_VIEWER}`,
+				owner: ctx.id,
+				handler: async () => {
+					const model = app.editorArea.activeDocument?.model;
+					if (model instanceof DocumentModel) await (await import('./pdf-text')).readPdfText(app, model);
+				}
+			})
+		);
 		for (const [typeId, label, extensions] of [
 			[PDF_VIEWER, 'PDF Editor', PDF_EXTENSIONS],
 			[OFFICE_VIEWER, 'Office Document (PDF preview)', OFFICE_EXTENSIONS]

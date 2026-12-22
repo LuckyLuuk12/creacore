@@ -14,6 +14,7 @@ pub mod storage;
 pub mod terminal;
 pub mod project;
 pub mod git;
+mod http_client;
 pub mod convert;
 pub mod media;
 pub mod p2r3;
@@ -128,6 +129,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(media::MediaServer::default())
         .manage(preview::PreviewServer::default())
+        .manage(commands::search::Searches::default())
         .manage(commands::mobile_update::PendingUpdate::default())
         .manage(commands::file_types::LaunchPaths(std::sync::Mutex::new(launch)))
         // Live previews of HTML files (see preview.rs).
@@ -199,9 +201,20 @@ pub fn run() {
             commands::net::net_connect,
             commands::net::net_disconnect,
             commands::net::net_remote,
+            commands::net::net_send_files,
+            commands::net::net_cancel_send,
+            commands::net::net_send_clipboard,
+            commands::net::net_set_peer_options,
+            commands::net::net_set_receive_folder,
+            commands::external_files::clipboard_set_text,
             commands::mobile_update::mobile_update_check,
             commands::mobile_update::mobile_update_download,
             commands::app::open_devtools,
+            commands::search::search_start,
+            commands::search::search_cancel,
+            commands::search::folder_usage,
+            commands::search::folder_duplicates,
+            commands::net_tools::http_send,
             commands::app::window_open,
             commands::files::file_read_bytes,
             commands::files::file_read_head,
@@ -226,6 +239,7 @@ pub fn run() {
             commands::images::image_write,
             commands::files::file_write_text,
             commands::files::file_write_bytes,
+            commands::files::file_write_part,
             commands::files::known_paths,
             commands::terminal::terminal_spawn,
             commands::terminal::terminal_write,
@@ -250,6 +264,9 @@ pub fn run() {
             commands::git::git_branches,
             commands::git::git_diff,
             commands::git::git_log,
+            commands::git::git_file_log,
+            commands::git::git_commit_diff,
+            commands::git::git_blame,
             commands::git::git_remote,
             commands::convert::convert_catalog,
             commands::convert::convert_targets,
@@ -259,7 +276,9 @@ pub fn run() {
             commands::video::video_probe,
             commands::video::video_export,
             commands::video::video_export_cancel,
+            commands::video::video_preview_copy,
             commands::video::video_sound_bands,
+            commands::video::video_speech_samples,
             commands::video::video_frame_colors,
             commands::preview::html_preview_set,
             commands::preview::html_preview_close,

@@ -2,15 +2,18 @@ import DOMPurify from 'dompurify';
 import { indentUnit } from '@codemirror/language';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { openExternalUrl, pickOpenPath, pickSavePath } from '#lib/app/native.ts';
-import { createPath, deletePaths, listDir, listFiles, nativeErrorMessage, pickFolder, readBytes, readText, renamePath, statPath, writeText } from '#lib/app/native-project.ts';
+import { createPath, deletePaths, listDir, listFiles, nativeErrorMessage, pickFolder, readBytes, readText, renamePath, statPath, writeBytes } from '#lib/app/native-project.ts';
 import { DisposableStore, toDisposable, type Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { samePath } from '#lib/core/paths/paths.ts';
 import { PersistedDocument } from '#lib/core/persistence/persisted-document.ts';
+import { isTauri } from '#lib/core/platform/platform.ts';
 import { renderMarkdown } from '#lib/modules/markdown/render.ts';
 import { applyCodeEdits, openLocation, showLocations } from '#lib/modules/text-files/code/commands.ts';
-import { decorations, diagnostics, onEditorActivity, registerLanguageFeatures, type CodeCompletion, type CodeLocation, type LanguageFeatureProvider } from '#lib/modules/text-files/code/intelligence.svelte.ts';
+import { decorations, diagnostics, insertSnippet, onEditorActivity, registerLanguageFeatures, type CodeCompletion, type CodeLocation, type CodeRange, type DecoratedRange, type LanguageFeatureProvider } from '#lib/modules/text-files/code/intelligence.svelte.ts';
 import { reveal } from '#lib/modules/text-files/code/navigation.ts';
 import { codeView } from '#lib/modules/text-files/code/views.ts';
+import { fits, parseSnippets, type Snippet } from '#lib/modules/snippets/snippets.ts';
+import { fileDocument, TEXT_FILE_TYPE } from '#lib/modules/text-files/index.ts';
 import { TextFileModel } from '#lib/modules/text-files/model.svelte.ts';
 import type { EditorDocument } from '#lib/workspace/documents/document-service.svelte.ts';
 import { matchGlob } from '../glob';
@@ -22,7 +25,9 @@ import { resolveTheme, schemeOf, themeTokens, type VsTheme } from '../themes';
 import { startNodeHost, startWebHost, type HostConnection, type HostKind } from './connection';
 import { nodeAvailable, pickNode, resolveNode } from './node.svelte';
 import { textChange } from './text-change';
-import type { CompletionData, DocumentData, EditData, EditorData, Feature, FromHost, HostState, HoverData, LocationData, RangeData, SignatureData, SymbolData, ToHost } from './protocol';
+import type { CodeActionData, CodeLensData, CompletionData, DocumentData, DocumentLinkData, EditData, EditorData, Feature, FromHost, HostState, HoverData, InlayHintData, LocationData, RangeData, SemanticTokensData, SignatureData, SymbolData, ToHost } from './protocol';
+import { ExtensionViews, type HostLink } from './views.svelte';
+import { WhenBridge, type Subject } from './when-bridge';
 
 export type RunState = 'inactive' | 'loading' | 'active' | 'failed';
 
@@ -52,6 +57,11 @@ interface Host {
 	loaded: Set<string>;
 	documents: Map<string, SyncedDocument>;
 	triggers: string[];
+	/** The last request per feature and file, cancelled by the next. */
+	latest: Map<string, number>;
+	/** Editors to tell when lenses, hints and the like changed. */
+	refresh: Set<() => void>;
+	link: HostLink;
 	provider: Disposable;
 	/** The path last sent as the active editor. */
 	editor?: string;
@@ -92,6 +102,15 @@ export class ExtensionService {
 	#nodeLookup: Promise<{ path: string; version: string } | undefined> | undefined;
 	#dirtyDocuments = new Set<string>();
 	#syncTimer: ReturnType<typeof setTimeout> | undefined;
+	/**
+	 * Links that run commands carry this scheme, new in every session. Only the
+	 * hosts write it, and only into text the extension marked as trusted.
+	 */
+	readonly #commandScheme = `cccommand${crypto.randomUUID().replace(/-/g, '')}`;
+	readonly when: WhenBridge;
+	readonly views: ExtensionViews;
+	#snippets = new Map<string, Snippet[]>();
+	#progressPopups = new Map<string, { done(): void; report(p: { fraction?: number; message?: string }): void }>();
 	#fileList: { root: string; files: Promise<string[]> } | undefined;
 
 	constructor(private readonly app: Application) {
@@ -105,7 +124,36 @@ export class ExtensionService {
 			}
 		});
 		const d = this.#disposables;
-		d.add(app.events.on('editor:activeChanged', () => this.#onActiveEditor()));
+		this.when = d.add(new WhenBridge(app, { languageOf: (path) => this.#languageId(path), setting: (key) => this.#settings()[key] ?? this.#declaredDefaults()[key] }, () => this.views.version++));
+		this.views = d.add(
+			new ExtensionViews(
+				app,
+				this.when,
+				async (id) => {
+					await this.activate(id);
+					const host = this.#hostOf(id);
+					if (!host) throw new Error('Its extension is not running');
+					return host.link;
+				},
+				(command, args) => this.#runAny(command, args),
+				(markdown) => this.#renderMarkdown(markdown.replace(/\]\(\s*command:/gi, `](${this.#commandScheme}:`)),
+				(href) => {
+					if (this.#followCommand(href)) return true;
+					if (/^(https?|mailto):/i.test(href)) void openExternalUrl(href);
+					return true;
+				}
+			)
+		);
+		d.add(registerLanguageFeatures(this.#snippetProvider()));
+		// Extensions may clean up a file before it is written (format on save, final newline).
+		const before = app.documents.beforeSave;
+		const beforeSave = async (path: string) => {
+			await before?.(path);
+			await this.#willSave(path).catch(() => undefined);
+		};
+		app.documents.beforeSave = beforeSave;
+		d.add(toDisposable(() => app.documents.beforeSave === beforeSave && (app.documents.beforeSave = before)));
+		d.add(app.events.on('editor:activeChanged', () => (this.when.update(), this.#onActiveEditor())));
 		d.add(onEditorActivity(({ path }) => this.#sendEditor(path)));
 		d.add(app.events.on('document:opened', ({ documentId }) => this.#whenLoaded(documentId)));
 		d.add(app.events.on('document:saved', ({ documentId }) => this.#onSaved(documentId)));
@@ -233,23 +281,44 @@ export class ExtensionService {
 			}
 		}
 
-		const keys = new Map<string, string>();
-		for (const k of Array.isArray(contributes.keybindings) ? (contributes.keybindings as { command?: string; key?: string; win?: string; mac?: string; linux?: string }[]) : []) {
-			const key = keybinding(k.win ?? k.key);
-			if (k.command && key && !keys.has(k.command)) keys.set(k.command, key);
-		}
-		const commands = Array.isArray(contributes.commands) ? (contributes.commands as { command?: string; title?: string; category?: string }[]) : [];
+		/** The app's key for a condition, kept until the extension goes. */
+		const condition = (when: string | undefined, subject?: Subject): string | undefined => {
+			if (!when) return undefined;
+			const bound = this.when.key(when, subject);
+			store.add(bound);
+			return bound.key;
+		};
+		const keys = new Map<string, string[]>();
+		const os = /mac/i.test(navigator.platform) ? 'mac' : /linux/i.test(navigator.platform) ? 'linux' : 'win';
+		(Array.isArray(contributes.keybindings) ? (contributes.keybindings as { command?: string; key?: string; win?: string; mac?: string; linux?: string; when?: string; args?: unknown }[]) : []).forEach((k, i) => {
+			const key = keybinding(k[os] ?? k.key);
+			if (!k.command || !key) return;
+			if (!k.when && k.args === undefined) {
+				keys.set(k.command, [...(keys.get(k.command) ?? []), key]);
+				return;
+			}
+			// A shortcut with a condition is a hidden command of its own, so it only takes the key when it holds.
+			const command = k.command;
+			store.add(this.app.commands.register({ id: `vscode.key.${ext.id}.${i}`, title: `${command} (shortcut)`, category: label, keybinding: key, when: condition(k.when), hideFromPalette: true, owner: 'vscode', handler: () => this.#runAny(command, k.args === undefined ? [] : [k.args]) }));
+		});
+		const menus = (contributes.menus ?? {}) as Record<string, { command?: string; when?: string; group?: string }[]>;
+		// "false" there hides commands that only make sense from a menu.
+		const palette = new Map((Array.isArray(menus.commandPalette) ? menus.commandPalette : []).map((m) => [m.command, m.when]));
+		const commands = Array.isArray(contributes.commands) ? (contributes.commands as { command?: string; title?: string; category?: string; icon?: unknown; enablement?: string }[]) : [];
 		for (const c of commands) {
 			if (!c.command || this.app.commands.get(c.command)) continue;
 			try {
 				store.add(
 					this.app.commands.register({
 						id: c.command,
-						title: typeof c.title === 'string' ? c.title : c.command,
+						title: typeof c.title === 'string' ? c.title.replace(/\$\([^)]+\)\s*/g, '') : c.command,
 						category: c.category ?? label,
+						icon: this.views.icon(ext.id, c.icon),
 						keybinding: keys.get(c.command),
+						enablement: condition(c.enablement),
+						hideFromPalette: palette.get(c.command) === 'false',
 						owner: 'vscode',
-						handler: (...args: unknown[]) => this.runCommand(ext.id, c.command!, args)
+						handler: (...args: unknown[]) => this.runCommand(ext.id, c.command!, this.#menuArguments(args))
 					})
 				);
 			} catch (error) {
@@ -257,10 +326,139 @@ export class ExtensionService {
 			}
 		}
 		if (commands.length) contributed.push(`${commands.length} command${commands.length === 1 ? '' : 's'}`);
+		const places: [string, string, Subject][] = [['editor/title', 'editor/title', 'editor'], ['editor/title/run', 'editor/title', 'editor'], ['editor/context', 'editor/context', 'editor'], ['editor/title/context', 'editor/tab/context', 'editor'], ['explorer/context', 'explorer/context', 'explorer']];
+		for (const [from, menu, subject] of places) {
+			const items = (Array.isArray(menus[from]) ? menus[from] : []).filter((m) => m?.command);
+			store.add(
+				this.app.menus.registerItems(
+					items.map((m) => {
+						const [group, order] = (m.group ?? '').split('@');
+						return { menu, command: m.command!, group: `8_${ext.id}_${group}`, order: Number(order) || 0, when: condition(m.when, subject), args: [{ $menu: subject }] };
+					})
+				)
+			);
+		}
+		const views = this.views.contribute(ext, store);
+		if (views) contributed.push(`${views} view${views === 1 ? '' : 's'}`);
+		await this.#loadSnippets(ext, contributes.snippets, store);
 		if (contributes.configuration) contributed.push('Settings');
 		if (Array.isArray(contributes.languages) && contributes.languages.length) contributed.push('Languages');
 		if (Array.isArray(contributes.snippets) && contributes.snippets.length) contributed.push('Snippets');
 		this.#setStatus(ext.id, { contributed });
+	}
+
+	/** What a menu gives its commands, as VS Code would: the file, and all chosen files. */
+	#menuArguments(args: unknown[]): unknown[] {
+		const from = (args.at(-1) as { $menu?: Subject } | undefined)?.$menu;
+		if (!from) return args;
+		const uri = (path: unknown) => ({ $uri: String(path) });
+		if (from === 'explorer') {
+			const path = args[0] ?? this.app.project.root;
+			return path ? [uri(path), (Array.isArray(args[1]) && args[1].length ? (args[1] as unknown[]) : [path]).map(uri)] : [];
+		}
+		const path = (typeof args[0] === 'string' ? this.app.editorArea.documentOfView(args[0]) : this.app.editorArea.activeDocument)?.resource;
+		return path ? [uri(path)] : [];
+	}
+
+	async #loadSnippets(ext: InstalledExtension, list: unknown, store: DisposableStore): Promise<void> {
+		if (!Array.isArray(list)) return;
+		const byLanguage = new Map<string, Snippet[]>();
+		for (const { language, path } of list as { language?: string; path?: string }[]) {
+			if (!path) continue;
+			try {
+				const found = parseSnippets(parseJsonc(await registry.readText(ext.id, registry.normalize(path))));
+				byLanguage.set(language ?? '', [...(byLanguage.get(language ?? '') ?? []), ...found]);
+			} catch (error) {
+				this.app.log.warn(`${ext.id}: snippets ${path} could not be read: ${nativeErrorMessage(error)}`);
+			}
+		}
+		for (const [language, snippets] of byLanguage) this.#snippets.set(`${ext.id}\n${language}`, snippets);
+		store.add(toDisposable(() => byLanguage.forEach((_, language) => this.#snippets.delete(`${ext.id}\n${language}`))));
+	}
+
+	#snippetProvider(): LanguageFeatureProvider {
+		const find = (path: string) => {
+			const language = this.#languageId(path);
+			return [...this.#snippets].flatMap(([key, list]) => {
+				const wanted = key.split('\n')[1];
+				return !wanted || wanted === language ? list.filter((s) => fits(s, path) || s.scope?.split(',').some((x) => x.trim() === language)) : [];
+			});
+		};
+		return {
+			id: 'vscode-snippets',
+			handles: (path) => this.#snippets.size > 0 && find(path).length > 0,
+			renderMarkdown: (text) => {
+				const pre = document.createElement('pre');
+				pre.textContent = text;
+				return pre.outerHTML;
+			},
+			completion: async (path) => ({ items: find(path).map((s) => ({ label: s.prefix, kind: 14, detail: s.description ?? s.name, documentation: s.body, insertText: s.body, snippet: true })) })
+		};
+	}
+
+	/** Runs a command of the app, an extension's manifest, or one only its host knows. */
+	async #runAny(command: string, args: unknown[]): Promise<unknown> {
+		const mapped = BUILTIN_COMMANDS[command] ?? command;
+		if (this.app.commands.get(mapped)) return this.app.run(mapped, ...args);
+		for (const host of Object.values(this.#hosts)) {
+			if (!host) continue;
+			try {
+				return await this.#request(host, { type: 'command', command, args: JSON.parse(JSON.stringify(args)) as unknown[], requestId: 0 }, 0);
+			} catch (error) {
+				if (!/is not available$/.test(nativeErrorMessage(error))) {
+					this.app.reportError(error, `${command} failed`);
+					return undefined;
+				}
+			}
+		}
+		this.app.log.info(`"${command}" is not available`);
+		return undefined;
+	}
+
+	/** Runs the command of a link the hosts made. */
+	#followCommand(href: string): boolean {
+		const prefix = `${this.#commandScheme}:`;
+		if (!href.toLowerCase().startsWith(prefix)) return false;
+		const [command, query] = href.slice(prefix.length).split(/\?(.*)/s);
+		let args: unknown[] = [];
+		if (query) {
+			try {
+				const value = JSON.parse(decodeURIComponent(query)) as unknown;
+				args = Array.isArray(value) ? value : [value];
+			} catch {
+				this.app.log.info(`The arguments of ${command} could not be read`);
+			}
+		}
+		void this.#runAny(decodeURIComponent(command!), args);
+		return true;
+	}
+
+	/** Safe HTML; of links only web, mail and this session's command links are left. */
+	#renderMarkdown(markdown: string): string {
+		return DOMPurify.sanitize(renderMarkdown(markdown.replace(/\$\([a-z0-9-~]+\)/g, '')).html, {
+			FORBID_TAGS: ['style', 'iframe', 'form', 'input', 'script', 'img'],
+			ALLOWED_URI_REGEXP: new RegExp(`^(?:https?|mailto|${this.#commandScheme}):`, 'i')
+		});
+	}
+
+	/** Lets extensions change a file that is about to be written. */
+	async #willSave(path: string): Promise<void> {
+		this.#flushDocuments();
+		await Promise.all(Object.values(this.#hosts).map((host) => host?.documents.has(keyOf(path)) && this.#request(host, { type: 'provide', feature: 'willSave', path, requestId: 0 }, 3000).catch(() => undefined)));
+	}
+
+	#declaredDefaults(): Record<string, unknown> {
+		return Object.assign({}, ...this.#enabled().map((e) => this.#defaults(e.manifest))) as Record<string, unknown>;
+	}
+
+	/** Colors extensions declare, with their values per theme kind. */
+	#colors(): HostState['colors'] {
+		const out: NonNullable<HostState['colors']> = {};
+		for (const ext of this.#enabled()) {
+			const list = (ext.manifest.contributes as { colors?: { id?: string; defaults?: { dark?: string; light?: string } }[] } | undefined)?.colors;
+			for (const c of Array.isArray(list) ? list : []) if (c?.id && c.defaults) out[c.id] = { dark: c.defaults.dark, light: c.defaults.light };
+		}
+		return $state.snapshot(out) as HostState['colors'];
 	}
 
 	/** Default values of every setting an extension declares. */
@@ -368,6 +566,11 @@ export class ExtensionService {
 		if (!ext) throw new Error(`${id} is not installed`);
 		const name = ext.manifest.displayName ?? ext.manifest.name;
 		this.#setStatus(id, { state: 'loading', error: undefined });
+		// Extensions it builds on start first; a missing one is its own problem.
+		for (const other of ext.manifest.extensionDependencies ?? []) {
+			const needed = this.installed.find((e) => e.id === other.toLowerCase());
+			if (needed && needed.id !== id && this.isEnabled(needed.id) && this.runnable(needed.manifest) && !this.#activations.has(needed.id)) await this.activate(needed.id).catch(() => undefined);
+		}
 		try {
 			let kind: HostKind | undefined = ext.manifest.main && nodeAvailable() ? 'node' : ext.manifest.browser ? 'web' : undefined;
 			if (kind === 'node' && !(await this.#node(`"${name}" needs Node.js.`))) kind = ext.manifest.browser ? 'web' : undefined;
@@ -455,10 +658,17 @@ export class ExtensionService {
 			if (!node) throw new Error('No Node.js was chosen');
 			connection = await startNodeHost(node.path, this.app.project.root, callbacks);
 		} else connection = startWebHost(callbacks);
-		host = { connection, pending: new Map(), loaded: new Set(), documents: new Map(), triggers: [], provider: toDisposable(() => undefined) };
+		host = { connection, pending: new Map(), loaded: new Set(), documents: new Map(), triggers: [], latest: new Map(), refresh: new Set(), link: undefined as never, provider: toDisposable(() => undefined) };
+		const started = host;
+		host.link = {
+			kind,
+			send: (name, ...args) => connection.post({ type: 'ui', name, args: plainArguments(args) }),
+			ask: <T>(name: string, ...args: unknown[]) => this.#request(started, { type: 'askUi', name, args: plainArguments(args), requestId: 0 }, 30_000) as Promise<T>
+		};
 		host.provider = registerLanguageFeatures(this.#provider(host));
 		this.#hosts[kind] = host;
-		const state: HostState = { workspaceFolder: this.app.project.root, settings: this.#settings(), colorScheme: this.app.theme.current.kind, storageRoot: connection.storageRoot };
+		const webviewBase = isTauri() ? (await import('@tauri-apps/api/core')).convertFileSrc('', 'preview') : undefined;
+		const state: HostState = { workspaceFolder: this.app.project.root, settings: this.#settings(), colorScheme: this.app.theme.current.kind, storageRoot: connection.storageRoot, webviewBase, commandScheme: this.#commandScheme, colors: this.#colors() };
 		connection.post({ type: 'init', state });
 		for (const document of this.app.documents.all()) this.#syncDocument(host, document);
 		this.#sendEditor(this.app.editorArea.activeDocument?.resource);
@@ -473,6 +683,8 @@ export class ExtensionService {
 		host.provider.dispose();
 		for (const waiting of host.pending.values()) waiting.reject(new Error('The extension host stopped'));
 		host.pending.clear();
+		this.views.dropHost(kind);
+		for (const [id, popup] of this.#progressPopups) if ([...host.loaded].some((x) => id.startsWith(`${x}.`))) popup.done();
 		for (const id of host.loaded) {
 			this.#activations.delete(id);
 			diagnostics.clearOwners(`${kind}:${id}:`);
@@ -500,8 +712,20 @@ export class ExtensionService {
 
 	#request(host: Host, message: Extract<ToHost, { requestId: number }>, timeout = REQUEST_TIMEOUT): Promise<unknown> {
 		const requestId = this.#nextRequest++;
+		if (message.type === 'provide' && REPLACED.has(message.feature)) {
+			// Typing on makes the last question pointless: say so, servers can stop working on it.
+			const key = `${message.feature}:${message.path ?? ''}`;
+			const before = host.latest.get(key);
+			if (before !== undefined && host.pending.has(before)) host.connection.post({ type: 'cancel', requestId: before });
+			host.latest.set(key, requestId);
+		}
 		return new Promise((resolve, reject) => {
-			const timer = timeout ? setTimeout(() => host.pending.get(requestId)?.reject(new Error('The extension did not answer in time')), timeout) : undefined;
+			const timer = timeout
+				? setTimeout(() => {
+						host.connection.post({ type: 'cancel', requestId });
+						host.pending.get(requestId)?.reject(new Error('The extension did not answer in time'));
+					}, timeout)
+				: undefined;
 			host.pending.set(requestId, {
 				resolve: (v) => {
 					clearTimeout(timer);
@@ -672,11 +896,23 @@ export class ExtensionService {
 				return null;
 			}
 		};
+		const runStored = (command: number) => void this.#request(host, { type: 'provide', feature: 'runStored', argument: command, requestId: 0 }, 0).catch((error: unknown) => this.app.reportError(error, 'The command failed'));
 		const kind = host.connection.kind;
 		return {
 			id: `vscode-${kind}`,
 			handles: (path) => this.#hosts[kind] === host && [...host.loaded].some((id) => this.statusOf(id).state === 'active') && !!this.#documentOf(path),
-			renderMarkdown: (markdown) => DOMPurify.sanitize(renderMarkdown(markdown.replace(/\$\([a-z0-9-~]+\)/g, '')).html, { FORBID_TAGS: ['style', 'iframe', 'form', 'input', 'script', 'img'] }),
+			renderMarkdown: (markdown) => this.#renderMarkdown(markdown),
+			followLink: (href) => this.#followCommand(href),
+			onDidChange: (listener) => {
+				host.refresh.add(listener);
+				return () => host.refresh.delete(listener);
+			},
+			codeActions: async (path, range, only) => ((await ask<CodeActionData[]>('codeActions', path, undefined, { range, only })) ?? []).map((a) => ({ ...a, run: () => this.#request(host, { type: 'provide', feature: 'applyCodeAction', argument: a.index, requestId: 0 }, 60_000).catch((error: unknown) => this.app.reportError(error, `${a.title} failed`)) })),
+			lenses: async (path) => (await ask<CodeLensData[]>('codeLenses', path))?.map((l) => ({ ...l, run: l.command === undefined ? undefined : () => runStored(l.command!) })) ?? null,
+			hints: (path, range) => ask<InlayHintData[]>('inlayHints', path, undefined, range),
+			links: async (path) => (await ask<DocumentLinkData[]>('documentLinks', path))?.map((l) => ({ ...l, open: () => void this.#request(host, { type: 'provide', feature: 'openDocumentLink', argument: l.index, requestId: 0 }).catch((error: unknown) => this.app.reportError(error, 'The link could not be opened')) })) ?? null,
+			highlights: async (path, position) => (await ask<{ range: RangeData }[]>('documentHighlights', path, position))?.map((h) => h.range) ?? null,
+			tokens: (path) => ask<SemanticTokensData>('semanticTokens', path),
 			definition: async (path, position, which) => (await ask<LocationData[]>(which, path, position)) ?? [],
 			references: async (path, position) => (await ask<LocationData[]>('references', path, position, true)) ?? [],
 			hover: async (path, position) => {
@@ -688,6 +924,7 @@ export class ExtensionService {
 				if (!result) return null;
 				const items: CodeCompletion[] = result.items.map((item) => ({
 					...item,
+					after: item.command === undefined ? undefined : () => runStored(item.command!),
 					resolve: () => ask<{ detail?: string; documentation?: string; additionalEdits?: EditData[] }>('resolveCompletion', undefined, undefined, item.index)
 				}));
 				return { items, incomplete: result.incomplete };
@@ -737,7 +974,14 @@ export class ExtensionService {
 				decorations.setType(message.key, message.style);
 				return;
 			case 'decorations':
-				decorations.set(message.path, message.key, message.ranges);
+				decorations.set(
+					message.path,
+					message.key,
+					message.ranges.map((r): CodeRange | DecoratedRange => (Array.isArray(r) ? r : { range: r.range, style: r.style, hover: r.hover ? () => this.#renderMarkdown(r.hover!) : undefined }))
+				);
+				return;
+			case 'refresh':
+				for (const listener of host.refresh) listener();
 				return;
 			case 'completionTriggers':
 				host.triggers = message.characters;
@@ -746,7 +990,7 @@ export class ExtensionService {
 				let value: unknown;
 				let error: string | undefined;
 				try {
-					value = await this.#handle(message.method, message.args);
+					value = this.views.handle(host.link, message.method, message.args) ? undefined : await this.#handle(message.method, message.args, kind);
 				} catch (e) {
 					error = nativeErrorMessage(e);
 				}
@@ -757,15 +1001,34 @@ export class ExtensionService {
 	}
 
 	/** What the `vscode` API asks of the app. */
-	async #handle(method: string, args: unknown[]): Promise<unknown> {
+	async #handle(method: string, args: unknown[], kind: HostKind): Promise<unknown> {
 		const app = this.app;
 		const str = (i: number) => String(args[i] ?? '');
 		switch (method) {
 			case 'message': {
-				const [level, text, items] = args as ['info' | 'warning' | 'error', string, string[]];
+				const [level, text, items, modal] = args as ['info' | 'warning' | 'error', string, string[], { detail?: string } | undefined];
+				if (modal) {
+					const picked = await app.dialogs.confirm({ title: text, message: modal.detail, buttons: [...items.map((label, i) => ({ id: String(i), label, kind: i ? undefined : ('primary' as const) })), { id: 'cancel', label: items.length ? 'Cancel' : 'Close' }], cancelId: 'cancel' });
+					return picked === 'cancel' ? undefined : Number(picked);
+				}
 				if (items.length) {
-					const picked = await app.quickInput.show({ placeholder: text, items: items.map((label, i) => ({ id: String(i), label })) });
-					return picked ? Number(picked.id) : undefined;
+					// Stays in the notifications until it is answered or dismissed, without taking the keyboard.
+					return new Promise<number | undefined>((resolve) => {
+						const note = app.notifications.notify({
+							severity: level,
+							title: text,
+							timeout: 20_000,
+							actions: items.map((label, i) => ({
+								label,
+								primary: i === 0,
+								run: () => {
+									resolve(i);
+									note.close();
+								}
+							})),
+							onClose: () => resolve(undefined)
+						});
+					});
 				}
 				if (level === 'error') app.notifications.error(text);
 				else if (level === 'warning') app.notifications.warn(text);
@@ -777,9 +1040,23 @@ export class ExtensionService {
 				const picked = await app.quickInput.show({ placeholder, items: items.map((item, i) => ({ id: String(i), label: item.label.replace(/\$\([^)]+\)\s*/g, ''), description: item.description })), matchOnDescription: true });
 				return picked ? Number(picked.id) : undefined;
 			}
+			case 'quickPickMany': {
+				const [items, placeholder] = args as [{ label: string; description?: string; picked?: boolean }[], string | undefined];
+				const chosen = new Set(items.flatMap((item, i) => (item.picked ? [i] : [])));
+				for (;;) {
+					const picked = await app.quickInput.show({
+						placeholder: placeholder ?? 'Choose one or more',
+						keepOrder: true,
+						items: [{ id: 'done', label: `OK (${chosen.size} chosen)`, description: undefined as string | undefined }, ...items.map((item, i) => ({ id: String(i), label: `${chosen.has(i) ? '✓ ' : '    '}${item.label.replace(/\$\([^)]+\)\s*/g, '')}`, description: item.description }))]
+					});
+					if (!picked) return undefined;
+					if (picked.id === 'done') return [...chosen].sort((a, b) => a - b);
+					if (!chosen.delete(Number(picked.id))) chosen.add(Number(picked.id));
+				}
+			}
 			case 'inputBox': {
-				const o = (args[0] ?? {}) as { prompt?: string; value?: string; placeHolder?: string; password?: boolean; title?: string };
-				return app.dialogs.prompt({ title: o.title ?? o.prompt ?? 'Input', message: o.title ? o.prompt : undefined, placeholder: o.placeHolder, value: o.value, password: o.password });
+				const o = (args[0] ?? {}) as { problem?: string; prompt?: string; value?: string; placeHolder?: string; password?: boolean; title?: string };
+				return app.dialogs.prompt({ title: o.title ?? o.prompt ?? 'Input', message: [o.title ? o.prompt : undefined, o.problem].filter(Boolean).join('\n') || undefined, placeholder: o.placeHolder, value: o.value, password: o.password });
 			}
 			case 'openDialog': {
 				const o = (args[0] ?? {}) as { folder?: boolean; title?: string };
@@ -804,7 +1081,13 @@ export class ExtensionService {
 				return undefined;
 			}
 			case 'progress': {
-				const [id, text] = args as [string, string | null];
+				const [id, state] = args as [string, { title: string; message?: string; fraction?: number; popup: boolean; cancellable: boolean } | null];
+				if (state?.popup || this.#progressPopups.has(id)) {
+					if (!state) this.#progressPopups.get(id)?.done();
+					else (this.#progressPopups.get(id) ?? this.#openProgress(id, kind, state)).report({ fraction: state.fraction, message: state.message });
+					return undefined;
+				}
+				const text = state ? `${state.title} ${state.message ?? ''}`.trim() : '';
 				this.#progress.get(id)?.dispose();
 				this.#progress.delete(id);
 				if (text) this.#progress.set(id, app.statusBar.register({ id: `vscode.progress.${id}`, alignment: 'left', priority: 500, text: () => text.replace(/\$\([^)]+\)\s*/g, '') }));
@@ -812,6 +1095,12 @@ export class ExtensionService {
 			}
 			case 'executeCommand': {
 				const [command, commandArgs] = args as [string, unknown[]];
+				if (command === 'editor.action.insertSnippet') {
+					const view = codeView(app.editorArea.activeViewId);
+					const body = (commandArgs?.[0] as { snippet?: string } | undefined)?.snippet;
+					if (view && body) insertSnippet(view, body, app.editorArea.activeDocument?.resource);
+					return undefined;
+				}
 				const mapped = BUILTIN_COMMANDS[command] ?? command;
 				if (!app.commands.get(mapped)) {
 					app.log.info(`An extension ran "${command}", which CreaCore does not have`);
@@ -825,6 +1114,31 @@ export class ExtensionService {
 				else next[str(0)] = args[1];
 				app.settings.set('vscode.settings', next);
 				return undefined;
+			}
+			case 'setContext':
+				this.when.set(str(0), args[1]);
+				return undefined;
+			case 'commandIds':
+				return [...app.commands.all().map((c) => c.id), ...Object.keys(BUILTIN_COMMANDS)];
+			case 'languageOf':
+				return this.#languageId(str(0));
+			case 'openText': {
+				const [title, text, languageId] = args as [string, string, string];
+				const ext = /\.[^.\\/]+$/.test(title) ? '' : (EXTENSION_OF[languageId] ?? '');
+				app.editorArea.open(fileDocument(app, undefined, new TextFileModel(text), `${title}${ext}`, false, TEXT_FILE_TYPE));
+				return undefined;
+			}
+			case 'insertSnippet': {
+				const view = this.#viewOf(str(0));
+				if (!view || view.state.readOnly) return false;
+				const doc = view.state.doc;
+				const at = (l: number, c: number) => (l >= doc.lines ? doc.length : Math.min(doc.line(l + 1).from + c, doc.line(l + 1).to));
+				const [fromLine, fromChar, toLine, toChar] = args[2] as RangeData;
+				const [from, to] = [at(fromLine, fromChar), at(toLine, toChar)];
+				view.dispatch({ selection: { anchor: from, head: to } });
+				insertSnippet(view, str(1), str(0));
+				view.focus();
+				return true;
 			}
 			case 'openFile': {
 				const range = args[1] as RangeData | undefined;
@@ -896,8 +1210,7 @@ export class ExtensionService {
 			case 'fs.readFile':
 				return Array.from(new Uint8Array(await readBytes(str(0))));
 			case 'fs.writeFile':
-				// Text only for now: bytes are written as UTF-8.
-				await writeText(str(0), new TextDecoder().decode(new Uint8Array(args[1] as number[])));
+				await writeBytes(str(0), new Uint8Array(args[1] as number[]));
 				return undefined;
 			case 'fs.stat': {
 				const entry = await statPath(str(0));
@@ -930,6 +1243,23 @@ export class ExtensionService {
 			default:
 				throw new Error(`CreaCore does not support "${method}" yet`);
 		}
+	}
+
+	/** A progress notification that lives until its extension says it is done. */
+	#openProgress(id: string, kind: HostKind, state: { title: string; cancellable: boolean }) {
+		let done!: () => void;
+		let report: (p: { fraction?: number; message?: string }) => void = () => undefined;
+		const finished = new Promise<void>((resolve) => (done = resolve));
+		void this.app.notifications
+			.withProgress({ title: state.title || 'Working', cancellable: state.cancellable }, (progress) => {
+				report = (p) => progress.report(p);
+				return finished;
+			})
+			.catch(() => this.#hosts[kind]?.link.send('progress.cancel', id))
+			.finally(() => this.#progressPopups.delete(id));
+		const popup = { done, report: (p: { fraction?: number; message?: string }) => report(p) };
+		this.#progressPopups.set(id, popup);
+		return popup;
 	}
 
 	#viewOf(path: string) {
@@ -976,6 +1306,28 @@ export class ExtensionService {
 		if (installed.manifest.main && nodeAvailable() && !(await (this.#nodeLookup ??= resolveNode(this.app)))) {
 			this.#askedForNode = true;
 			if (await pickNode(this.app, `"${installed.manifest.displayName ?? installed.manifest.name}" needs Node.js.`)) this.#nodeLookup = undefined;
+		}
+		const missing = [...new Set([...(installed.manifest.extensionDependencies ?? []), ...(installed.manifest.extensionPack ?? [])])].filter((id) => !id.startsWith('vscode.') && !this.installed.some((e) => e.id === id.toLowerCase()));
+		if (missing.length) {
+			const note = this.app.notifications.notify({
+				title: `${installed.manifest.displayName ?? installed.manifest.name} works with ${missing.length} other extension${missing.length === 1 ? '' : 's'}`,
+				message: missing.join(', '),
+				timeout: 0,
+				actions: [
+					{
+						label: 'Install',
+						primary: true,
+						run: async () => {
+							note.close();
+							for (const id of missing) {
+								const [namespace, ...name] = id.split('.');
+								await this.install(namespace!, name.join('.')).catch((error: unknown) => this.app.reportError(error, `${id} could not be installed`));
+							}
+						}
+					},
+					{ label: 'Not Now', run: () => note.close() }
+				]
+			});
 		}
 		const events = installed.manifest.activationEvents ?? [];
 		if (this.isEnabled(installed.id) && this.runnable(installed.manifest) && events.some((e) => e === '*' || e === 'onStartupFinished')) void this.activate(installed.id).catch(() => undefined);
@@ -1032,6 +1384,14 @@ export class ExtensionService {
 	}
 }
 
+const plainArguments = (args: unknown[]): unknown[] => JSON.parse(JSON.stringify(args.map((a) => a ?? null))) as unknown[];
+
+/** Features where a new question makes the one before it pointless. */
+const REPLACED = new Set<Feature>(['completion', 'hover', 'signatureHelp', 'documentHighlights', 'codeLenses', 'inlayHints', 'documentLinks', 'semanticTokens']);
+
+/** File endings for text an extension opens without a name, so it is colored. */
+const EXTENSION_OF: Record<string, string> = { json: '.json', jsonc: '.json', markdown: '.md', typescript: '.ts', javascript: '.js', html: '.html', css: '.css', python: '.py', rust: '.rs', java: '.java', xml: '.xml', yaml: '.yaml', sql: '.sql', shellscript: '.sh', svelte: '.svelte', diff: '.diff', csharp: '.cs', cpp: '.cpp', c: '.c', go: '.go', php: '.php', toml: '.toml', plaintext: '.txt' };
+
 /** VS Code command ids extensions call, as CreaCore commands. */
 const BUILTIN_COMMANDS: Record<string, string> = {
 	'workbench.action.quickOpen': 'workbench.quickOpen',
@@ -1047,6 +1407,17 @@ const BUILTIN_COMMANDS: Record<string, string> = {
 	'editor.action.referenceSearch.trigger': 'editor.findReferences',
 	'editor.action.rename': 'editor.renameSymbol',
 	'editor.action.formatDocument': 'editor.formatDocument',
+	'editor.action.quickFix': 'editor.quickFix',
+	'editor.action.refactor': 'editor.refactor',
+	'editor.action.organizeImports': 'editor.organizeImports',
+	'editor.action.clipboardCopyAction': 'editor.copy',
+	'editor.action.clipboardCutAction': 'editor.cut',
+	'editor.action.clipboardPasteAction': 'editor.paste',
+	'workbench.action.closeActiveEditor': 'editor.close',
+	'workbench.action.reloadWindow': 'vscode.restartExtensionHost',
+	'workbench.view.extensions': 'vscode.showExtensions',
+	'workbench.action.terminal.new': 'terminal.new',
+	'revealFileInOS': 'file.revealInFileManager',
 	'workbench.actions.view.problems': 'editor.showProblems',
 	'workbench.action.gotoSymbol': 'editor.goToSymbol',
 	'workbench.action.showAllSymbols': 'editor.goToWorkspaceSymbol',

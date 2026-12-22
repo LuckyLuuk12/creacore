@@ -9,6 +9,7 @@
 	import CommandPalette from './CommandPalette.svelte';
 	import Toasts from './Toasts.svelte';
 	import DialogHost from './DialogHost.svelte';
+	import Tooltips from './Tooltips.svelte';
 
 	const app = getApp();
 
@@ -52,6 +53,7 @@
 <CommandPalette />
 <DialogHost />
 <Toasts />
+<Tooltips />
 
 <style>
 	.shell {
@@ -92,7 +94,8 @@
 	}
 	.toolbar-column {
 		flex: none;
-		width: var(--cc-size-activitybar);
+		/* Wider when buttons show their text. */
+		min-width: var(--cc-size-activitybar);
 		background: var(--cc-bg-toolbar);
 		border-right: var(--cc-border-width) solid var(--cc-border);
 	}

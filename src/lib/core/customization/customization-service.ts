@@ -36,12 +36,17 @@ export interface ZoneArrangement<T extends CustomizableItem> {
 	hidden: T[];
 }
 
+/** How an icon button is shown. */
+export type ButtonDisplay = 'icon' | 'both' | 'text';
+
 interface CustomizationData {
 	/** User order per zone. Lists may contain ids of items that are not registered right now. */
 	zones: Record<string, string[]>;
 	hidden: string[];
 	/** Items hidden by default that the user showed. */
 	shown: string[];
+	/** Buttons not shown as just their icon. */
+	display: Record<string, ButtonDisplay>;
 }
 
 const VERSION = 1;
@@ -71,13 +76,16 @@ export class CustomizationService implements Disposable {
 	 */
 	#hideables = new Map<string, Map<string, { label: string; count: number }>>();
 
+	/** Mounted icon buttons per item. */
+	#buttons = new Map<string, number>();
+
 	readonly onDidChange = this.#onDidChange.event;
 
 	constructor(storage: StateStorage, onError?: (error: unknown, phase: 'load' | 'save') => void) {
 		this.#store = new PersistedDocument<CustomizationData>(storage, {
 			key: 'customization',
 			version: VERSION,
-			defaults: () => ({ zones: {}, hidden: [], shown: [] }),
+			defaults: () => ({ zones: {}, hidden: [], shown: [], display: {} }),
 			validate: (raw) => {
 				const d = (raw ?? {}) as Partial<CustomizationData>;
 				const zones: Record<string, string[]> = {};
@@ -87,7 +95,8 @@ export class CustomizationService implements Disposable {
 					}
 				}
 				const ids = (list: unknown) => (Array.isArray(list) ? list.filter((id): id is string => typeof id === 'string') : []);
-				return { zones, hidden: ids(d.hidden), shown: ids(d.shown) };
+				const display = Object.fromEntries(Object.entries(d.display ?? {}).filter(([, v]) => v === 'both' || v === 'text'));
+				return { zones, hidden: ids(d.hidden), shown: ids(d.shown), display };
 			},
 			onError
 		});
@@ -211,20 +220,51 @@ export class CustomizationService implements Disposable {
 			.map(([id, e]) => ({ id, label: e.label, hidden: hidden.has(id) }));
 	}
 
-	/** Shows every control of a hideable group again (hidden-by-default ones stay hidden). */
+	/** Notes that item `id` has an icon button while it is mounted, so its style can be chosen. */
+	registerButton(id: string): Disposable {
+		this.#buttons.set(id, (this.#buttons.get(id) ?? 0) + 1);
+		this.#tracker.notify();
+		return toDisposable(() => {
+			this.#buttons.set(id, this.#buttons.get(id)! - 1);
+			this.#tracker.notify();
+		});
+	}
+
+	hasButton(id: string): boolean {
+		this.#tracker.track();
+		return (this.#buttons.get(id) ?? 0) > 0;
+	}
+
+	displayOf(id: string): ButtonDisplay {
+		this.#tracker.track();
+		return this.#store.value.display[id] ?? 'icon';
+	}
+
+	setDisplay(ids: readonly string[], display: ButtonDisplay): void {
+		this.#update((data) => {
+			data.display = { ...data.display };
+			for (const id of ids) {
+				if (display === 'icon') delete data.display[id];
+				else data.display[id] = display;
+			}
+		});
+	}
+
+	/** Shows every control of a hideable group again (hidden-by-default ones stay hidden), as icons. */
 	resetHideables(group: string): void {
 		const ids = new Set(this.#hideables.get(group)?.keys() ?? []);
 		this.#update((data) => {
 			data.hidden = data.hidden.filter((id) => !ids.has(id));
 			data.shown = data.shown.filter((id) => !ids.has(id));
+			data.display = Object.fromEntries(Object.entries(data.display).filter(([id]) => !ids.has(id)));
 		});
 	}
 
 	hideablesCustomized(group: string): boolean {
 		this.#tracker.track();
 		const ids = this.#hideables.get(group);
-		const { hidden, shown } = this.#store.value;
-		return !!ids && [...hidden, ...shown].some((id) => ids.has(id));
+		const { hidden, shown, display } = this.#store.value;
+		return !!ids && [...hidden, ...shown, ...Object.keys(display)].some((id) => ids.has(id));
 	}
 
 	/**
@@ -265,6 +305,7 @@ export class CustomizationService implements Disposable {
 			for (const zone of zones) delete data.zones[zone];
 			data.hidden = data.hidden.filter((id) => !ids.has(id));
 			data.shown = data.shown.filter((id) => !ids.has(id));
+			data.display = Object.fromEntries(Object.entries(data.display).filter(([id]) => !ids.has(id)));
 		});
 	}
 
@@ -272,8 +313,8 @@ export class CustomizationService implements Disposable {
 		this.#tracker.track();
 		const zones = this.zonesOf(group).map((z) => z.id);
 		const ids = new Set(zones.flatMap((z) => this.#lastOrder.get(z) ?? []));
-		const { zones: placed, hidden, shown } = this.#store.value;
-		return zones.some((z) => placed[z]) || [...hidden, ...shown].some((id) => ids.has(id));
+		const { zones: placed, hidden, shown, display } = this.#store.value;
+		return zones.some((z) => placed[z]) || [...hidden, ...shown, ...Object.keys(display)].some((id) => ids.has(id));
 	}
 
 	/** Hidden items of a container as last arranged, with their labels. */

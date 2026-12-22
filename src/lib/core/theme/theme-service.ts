@@ -1,6 +1,7 @@
 import { Emitter } from '../events/emitter';
 import { ChangeTracker } from '../events/reactive';
 import { toDisposable, type Disposable } from '../lifecycle/disposable';
+import { BUILTIN_THEMES } from './builtin-themes';
 import { PersistedDocument } from '../persistence/persisted-document';
 import type { StateStorage } from '../persistence/state-storage';
 
@@ -13,9 +14,11 @@ export interface ThemeDefinition {
 	kind: ColorScheme;
 	/**
 	 * Token overrides applied on top of the base scheme, keyed by CSS custom
-	 * property name (e.g. `--cc-accent`). Built-in themes define none.
+	 * property name (e.g. `--cc-accent`). The Light and Dark themes define none.
 	 */
 	tokens?: Readonly<Record<string, string>>;
+	/** The same colours for the other scheme: where "Toggle Light/Dark" goes. */
+	pair?: string;
 	/** User themes are stored in the theme library and can be edited. */
 	custom?: boolean;
 }
@@ -72,8 +75,7 @@ export class ThemeService {
 		storage?: StateStorage,
 		onError?: (error: unknown, phase: 'load' | 'save') => void
 	) {
-		this.register({ id: 'dark', label: 'Dark', kind: 'dark' });
-		this.register({ id: 'light', label: 'Light', kind: 'light' });
+		for (const theme of BUILTIN_THEMES) this.register(theme);
 		this.#systemSubscription = env.onPrefersDarkChange(() => {
 			if (this.#preference === SYSTEM_THEME) this.#apply();
 		});
@@ -208,6 +210,12 @@ export class ThemeService {
 	get current(): ThemeDefinition {
 		this.#tracker.track();
 		return this.#current ?? this.#resolve();
+	}
+
+	/** The theme to go to when switching between light and dark. */
+	get opposite(): string {
+		const { pair, kind } = this.current;
+		return pair && this.#themes.has(pair) ? pair : kind === 'dark' ? 'light' : 'dark';
 	}
 
 	setPreference(themeId: string): void {

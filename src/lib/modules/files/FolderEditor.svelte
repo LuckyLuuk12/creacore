@@ -18,7 +18,7 @@
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import FileIcon from '#lib/components/ui/FileIcon.svelte';
 	import SearchInput from '#lib/components/ui/SearchInput.svelte';
-	import { join } from '#lib/core/paths/paths.ts';
+	import { join, samePath } from '#lib/core/paths/paths.ts';
 	import { isMobile, isTauri } from '#lib/core/platform/platform.ts';
 	import { onBack } from '#lib/core/platform/back.ts';
 	import { compactLayout } from '#lib/core/platform/compact.svelte.ts';
@@ -50,6 +50,14 @@
 			}
 			return model.stepBack();
 		});
+	});
+
+	// Files changed from elsewhere in the app (Rename Several, an export).
+	$effect(() => {
+		const sub = app.project.onDidChangeFiles((folders) => {
+			if (folders.some((f) => samePath(f, model.path))) void model.refresh();
+		});
+		return () => sub.dispose();
 	});
 
 	const rows = $derived(model.rows);
@@ -458,11 +466,18 @@
 					<ContextMenu.Separator class="cc-menu-separator" />
 					{#if single}
 						<ContextMenu.Item class="cc-menu-item" onSelect={rename}><span class="cc-menu-label">Rename…</span><span class="cc-menu-shortcut">F2</span></ContextMenu.Item>
+					{:else}
+						<ContextMenu.Item class="cc-menu-item" onSelect={() => app.run('fileTools.rename', undefined, menuEntries.map((e) => e.path))}><span class="cc-menu-label">Rename Several…</span></ContextMenu.Item>
+					{/if}
+					{#if app.context.get('syncEnabled') && menuEntries.some((e) => !e.isDir)}
+						<ContextMenu.Item class="cc-menu-item" onSelect={() => app.run('sync.send', undefined, menuEntries.map((e) => e.path))}><span class="cc-menu-label">Send to Device…</span></ContextMenu.Item>
 					{/if}
 					<ContextMenu.Item class="cc-menu-item" onSelect={() => remove()}><span class="cc-menu-label">Delete</span><span class="cc-menu-shortcut">Del</span></ContextMenu.Item>
 				{:else}
 					<ContextMenu.Item class="cc-menu-item" onSelect={newFolder}><span class="cc-menu-label">New Folder…</span></ContextMenu.Item>
 					<ContextMenu.Item class="cc-menu-item" onSelect={() => model.refresh()}><span class="cc-menu-label">Refresh</span><span class="cc-menu-shortcut">F5</span></ContextMenu.Item>
+					<ContextMenu.Item class="cc-menu-item" onSelect={() => app.run('fileTools.usage', model.path)}><span class="cc-menu-label">Disk Usage</span></ContextMenu.Item>
+					<ContextMenu.Item class="cc-menu-item" onSelect={() => app.run('fileTools.duplicates', model.path)}><span class="cc-menu-label">Find Duplicates</span></ContextMenu.Item>
 					<ContextMenu.Separator class="cc-menu-separator" />
 					<ContextMenu.RadioGroup value={view} onValueChange={(v) => (model.view = v as FolderView)}>
 						{#each views as v (v.value)}

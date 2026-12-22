@@ -244,32 +244,34 @@ async function convertNative(source: string, target: string, steps: ConvertStep[
 }
 
 /**
- * Converts `source` to `target` (a path) with a progress notification that
- * can be cancelled. Tries p2r3/convert first and the native converter when
- * that fails. Throws with a readable message on failure.
+ * Converts `source` to `target` (a path). Tries p2r3/convert first and the
+ * native converter when that fails. Throws with a readable message on failure.
  */
+export async function convertFile(app: Application, source: string, target: string, route: Target, signal: AbortSignal): Promise<ConversionResult> {
+	let result: ConversionResult;
+	if (route.web) {
+		try {
+			result = await convertWeb(source, target, route.web.format, signal);
+		} catch (error) {
+			if (signal.aborted || (error instanceof Error && error.name === 'AbortError')) throw new OperationCancelledError();
+			if (!route.native || !nativeEnabled(app)) throw error;
+			app.log.warn(`convert.to.it failed, trying the installed programs: ${error instanceof Error ? error.message : String(error)}`);
+			result = await convertNative(source, target, route.native.steps);
+		}
+	} else if (route.native) {
+		result = await convertNative(source, target, route.native.steps);
+	} else {
+		throw new Error('There is no way to make this conversion.');
+	}
+	app.project.notifyChanged([dirname(target)]);
+	return result;
+}
+
+/** {@link convertFile} with a progress notification that can be cancelled. */
 export async function runConversion(app: Application, source: string, target: string, route: Target): Promise<ConversionResult> {
 	return app.notifications.withProgress(
 		{ title: `Converting ${basename(source)} to ${basename(target)}`, source: 'Converter', cancellable: !!route.web },
-		async (_progress, signal) => {
-			let result: ConversionResult;
-			if (route.web) {
-				try {
-					result = await convertWeb(source, target, route.web.format, signal);
-				} catch (error) {
-					if (signal.aborted || (error instanceof Error && error.name === 'AbortError')) throw new OperationCancelledError();
-					if (!route.native || !nativeEnabled(app)) throw error;
-					app.log.warn(`convert.to.it failed, trying the installed programs: ${error instanceof Error ? error.message : String(error)}`);
-					result = await convertNative(source, target, route.native.steps);
-				}
-			} else if (route.native) {
-				result = await convertNative(source, target, route.native.steps);
-			} else {
-				throw new Error('There is no way to make this conversion.');
-			}
-			app.project.notifyChanged([dirname(target)]);
-			return result;
-		}
+		(_progress, signal) => convertFile(app, source, target, route, signal)
 	);
 }
 

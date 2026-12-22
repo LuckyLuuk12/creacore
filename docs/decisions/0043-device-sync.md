@@ -27,10 +27,25 @@ given) access to the system.
 - No Tauri command is exposed to the network. Another device can only make
   these requests, each checked against the access its user gave: `fs.shares`,
   `fs.list`, `fs.stat`, `fs.read`, `fs.write`, `fs.mkdir`, `fs.rename`,
-  `fs.delete`, and `access.request` (asks this device's user; rate limited).
+  `fs.delete`, `access.request` (asks this device's user; rate limited),
+  and the ones below.
   Terminal, git, Node and the rest stay local because they would amount to
   running code on the other machine. A future MCP or automation API adds
   methods to this list deliberately, each with its own permission.
+- **Sending files** (`send.offer`, `send.data`, `send.done`; `net/transfer.rs`)
+  needs no access to shared folders, but this device's user says yes to each
+  offer. The files go to one folder chosen here (Downloads at first), under
+  names cleaned here, never over an existing file, and never more than was
+  offered. The sender cannot name a folder. After a no, the same device has
+  to wait before it can ask again.
+- **Photo backup** is a send that goes to "CreaCore Backup" in the Pictures
+  folder, by month, without photos that are already there. The first one
+  asks; the yes is kept per device and can be taken back in Devices. The
+  phone starts one by itself only when that is turned on there. Nothing is
+  ever deleted on either side.
+- **Shared clipboard** (`clipboard.set`) is off until turned on for a device
+  on both sides. Only text copied inside CreaCore is sent: watching the
+  system clipboard would pass on what a password manager puts there.
 - Files are reachable only inside named shared folders. Paths are relative,
   checked component by component (no `..`, separators, drive letters,
   reserved Windows names) and canonicalized; the result must stay under the
@@ -56,6 +71,7 @@ given) access to the system.
 - The web version connects over WebRTC on the same port (UDP), with the
   same Noise handshake inside the data channel (docs/decisions/0044).
   Invitations then also carry the WebRTC certificate's fingerprint.
+  It can send files; it receives none and has no shared clipboard.
 - In the app, another device's files have paths `/@device/<id>/<share>/...`;
   `native-project.ts` sends those to the device, so folder windows and
   editors work on them unchanged. Copying between devices, watching and

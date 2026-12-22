@@ -23,19 +23,19 @@
 	const fromApp = appRunning() || isTauri();
 
 	const tools = [
-		{ icon: Image, color: '#e2558f', title: 'Image editing', text: 'Layers, brushes, selections and one-click background removal that runs on your own device.' },
-		{ icon: Film, color: '#f08a3c', title: 'Video editing', text: 'Cut, trim and arrange clips on several tracks, with speed and volume curves. Export to MP4, WebM and more.' },
+		{ icon: Image, color: '#e2558f', title: 'Image editing', text: 'Layers, brushes, selections, reading text and one-click background removal, all on your own device.' },
+		{ icon: Film, color: '#f08a3c', title: 'Video editing', text: 'Cut, trim and arrange clips on several tracks, with movement, transitions and captions from speech. Export to MP4, WebM and more.' },
 		{ icon: Box, color: '#22b8a8', title: '3D models', text: 'Open and edit Blockbench and Minecraft models: cubes, groups, textures and animations.' },
-		{ icon: Code, color: '#5b9bff', title: 'Code and notes', text: 'A code editor with highlighting and search, and notes with callouts, links, math and diagrams.' },
+		{ icon: Code, color: '#5b9bff', title: 'Code and notes', text: 'A code editor with search across files, and notes with links, a graph, tasks, math and diagrams.' },
 		{ icon: GitBranch, color: '#7c6cf5', title: 'Source control', text: 'See changes, stage, commit and switch branches without leaving your work.' },
-		{ icon: MonitorSmartphone, color: '#3fb950', title: 'Device sync', text: 'Pair your phone and computer and edit each other\'s shared folders, encrypted.' }
+		{ icon: MonitorSmartphone, color: '#3fb950', title: 'Device sync', text: 'Pair your phone and computer: edit shared folders, send files and back up photos, encrypted.' }
 	];
 
 	const principles = [
 		{ icon: Lock, title: 'Your files stay yours', text: 'No accounts, no uploads, no tracking. CreaCore works on the files on your device, even in the browser.' },
 		{ icon: LayoutDashboard, title: 'Arrange it your way', text: 'Dock panels anywhere, split editors, save layouts and move or hide every toolbar button.' },
 		{ icon: Puzzle, title: 'Only what you need', text: 'Every feature is a plugin. Turn them on and off without restarting.' },
-		{ icon: Palette, title: 'Make it look right', text: 'Light and dark themes, and a theme editor to change every colour.' }
+		{ icon: Palette, title: 'Make it look right', text: 'A set of light and dark themes, and a theme editor to change every colour.' }
 	];
 
 	const platforms = [

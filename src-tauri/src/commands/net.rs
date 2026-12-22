@@ -6,7 +6,7 @@ use serde_json::Value;
 use tauri::{AppHandle, State};
 
 use crate::error::{AppError, AppResult};
-use crate::net::service::{Answer, InviteInfo, NetStatus};
+use crate::net::service::{Answer, InviteInfo, NetStatus, SendResult};
 use crate::net::NetService;
 
 #[tauri::command]
@@ -116,6 +116,36 @@ pub async fn net_remote(net: State<'_, NetService>, id: String, method: String, 
     net.call(&id, &method, params).await
 }
 
+/// Sends files to a connected device once its user agrees. `transfer` names
+/// this send in `net://transfer` events and `net_cancel_send`.
+#[tauri::command]
+pub async fn net_send_files(net: State<'_, NetService>, id: String, paths: Vec<String>, backup: bool, transfer: u64) -> AppResult<SendResult> {
+    let paths: Vec<std::path::PathBuf> = paths.into_iter().map(Into::into).collect();
+    net.send_files(&id, &paths, backup, transfer).await
+}
+
+#[tauri::command]
+pub fn net_cancel_send(net: State<'_, NetService>, transfer: u64) {
+    net.cancel_send(transfer);
+}
+
+#[tauri::command]
+pub async fn net_send_clipboard(net: State<'_, NetService>, text: String) -> AppResult<()> {
+    net.send_clipboard(text).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn net_set_peer_options(net: State<'_, NetService>, id: String, clipboard: bool, allow_backup: bool) -> AppResult<()> {
+    net.set_peer_options(&id, clipboard, allow_backup)
+}
+
+/// Where received files go; null for the Downloads folder.
+#[tauri::command]
+pub fn net_set_receive_folder(net: State<'_, NetService>, path: Option<String>) -> AppResult<()> {
+    net.set_receive_folder(path)
+}
+
 /// Starts listening and reconnecting when sync was left on. The Sync module
 /// calls this when it loads, so a disabled module means no networking at all.
 #[tauri::command]
@@ -144,5 +174,13 @@ pub fn setup(app: &AppHandle) -> AppResult<NetService> {
     let service = NetService::new(dir, &protected, std::sync::Arc::new(move |event: &str, payload: Value| {
         let _ = handle.emit(event, payload);
     }))?;
+    // On Android the paths Tauri knows are inside the app's own folder, which no file app shows.
+    let (downloads, pictures) = if cfg!(target_os = "android") {
+        ("/storage/emulated/0/Download".into(), "/storage/emulated/0/Pictures".into())
+    } else {
+        let home = paths.home_dir().unwrap_or_default();
+        (paths.download_dir().unwrap_or_else(|_| home.clone()), paths.picture_dir().unwrap_or(home))
+    };
+    service.set_folders(downloads, pictures);
     Ok(service)
 }

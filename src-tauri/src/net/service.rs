@@ -11,10 +11,12 @@
 //! - A paired device can only call the methods in `handle_request`, each
 //!   checked against the access the user gave it, on the shared folders only
 //!   (`fs_api`). Nothing runs programs or reaches other app commands.
+//! - Files it sends (`transfer`) need this user's yes, and go only into the
+//!   folder chosen here. Clipboard text is taken only when turned on here.
 //! - Failed handshakes are counted per address; too many in a minute and
 //!   that address is ignored for a while.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -33,6 +35,7 @@ use super::channel::{self, Mode, Transport};
 use super::config::{NetConfig, Peer};
 use super::fs_api;
 use super::identity::{device_id, from_hex, to_hex, Identity};
+use super::transfer::{self, Incoming, Offered};
 use super::webrtc;
 use crate::error::{AppError, AppResult};
 
@@ -54,6 +57,11 @@ const INVITE_PREFIX: &str = "creacore-pair:";
 pub const CHANGED_EVENT: &str = "net://changed";
 pub const PROMPT_EVENT: &str = "net://prompt";
 pub const PAIRING_EVENT: &str = "net://pairing";
+pub const TRANSFER_EVENT: &str = "net://transfer";
+pub const RECEIVED_EVENT: &str = "net://received";
+pub const CLIPBOARD_EVENT: &str = "net://clipboard";
+/// The longest text the shared clipboard passes on.
+const MAX_CLIPBOARD: usize = 1024 * 1024;
 
 /// Sends an event to the app's windows (or a test).
 pub type Emit = Arc<dyn Fn(&str, Value) + Send + Sync>;
@@ -175,6 +183,12 @@ struct Inner {
     next_id: AtomicU64,
     failures: Mutex<HashMap<IpAddr, Vec<Instant>>>,
     handshakes: Arc<Semaphore>,
+    /// Downloads and Pictures of this system.
+    folders: Mutex<(PathBuf, PathBuf)>,
+    /// Accepted offers that are still arriving, by their id.
+    incoming: Mutex<HashMap<u64, Arc<Mutex<Incoming>>>>,
+    /// Ids of the sends running here; taking one out stops it.
+    sending: Mutex<HashSet<u64>>,
 }
 
 #[derive(Clone)]
@@ -191,6 +205,8 @@ pub struct PeerStatus {
     pub connected: bool,
     pub allow_read: bool,
     pub allow_write: bool,
+    pub clipboard: bool,
+    pub allow_backup: bool,
     /// What it lets this device do (while connected).
     pub remote: RemoteAccess,
 }
@@ -210,6 +226,20 @@ pub struct NetStatus {
     pub shares: Vec<super::config::Share>,
     pub peers: Vec<PeerStatus>,
     pub invite_expires_at: Option<u64>,
+    /// Where files other devices send go.
+    pub receive_folder: String,
+}
+
+/// What became of a send.
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct SendResult {
+    pub accepted: bool,
+    pub sent: usize,
+    /// Backups only: files it had already.
+    pub already: usize,
+    pub failed: Vec<String>,
+    pub cancelled: bool,
 }
 
 #[derive(Serialize, Debug)]
@@ -298,6 +328,9 @@ impl NetService {
                 asking: Mutex::new(HashMap::new()),
                 next_id: AtomicU64::new(1),
                 failures: Mutex::new(HashMap::new()),
+                folders: Mutex::new((std::env::temp_dir(), std::env::temp_dir())),
+                incoming: Mutex::new(HashMap::new()),
+                sending: Mutex::new(HashSet::new()),
                 handshakes: Arc::new(Semaphore::new(MAX_HANDSHAKES)),
             }),
         })
@@ -332,6 +365,7 @@ impl NetService {
             device_name: config.device_name.clone(),
             platform: std::env::consts::OS.into(),
             port: listener.as_ref().map(|l| l.port),
+            receive_folder: self.receive_folder(&config).to_string_lossy().into_owned(),
             web: listener.as_ref().is_some_and(|l| l.webrtc.is_some()),
             addresses: if config.enabled { local_addresses() } else { Vec::new() },
             shares: config.shares.clone(),
@@ -347,6 +381,8 @@ impl NetService {
                         connected: conn.is_some(),
                         allow_read: p.allow_read,
                         allow_write: p.allow_write,
+                        clipboard: p.clipboard,
+                        allow_backup: p.allow_backup,
                         remote: conn.map(|c| c.remote.lock().unwrap().clone()).unwrap_or_default(),
                     }
                 })
@@ -504,6 +540,215 @@ impl NetService {
         self.send_access(id);
         self.changed();
         Ok(())
+    }
+
+    /// Downloads and Pictures of this system, for received files and photo backups.
+    pub fn set_folders(&self, downloads: PathBuf, pictures: PathBuf) {
+        *self.inner.folders.lock().unwrap() = (downloads, pictures);
+    }
+
+    fn receive_folder(&self, config: &NetConfig) -> PathBuf {
+        config.receive_folder.as_ref().map(PathBuf::from).unwrap_or_else(|| self.inner.folders.lock().unwrap().0.clone())
+    }
+
+    pub fn set_receive_folder(&self, path: Option<String>) -> AppResult<()> {
+        if let Some(path) = &path {
+            let real = fs_api::protect(std::path::Path::new(path));
+            if !real.is_dir() || self.inner.protected.iter().any(|p| fs_api::under(&real, p)) {
+                return Err(AppError::InvalidArgument("files cannot be received in that folder".into()));
+            }
+        }
+        self.inner.config.lock().unwrap().receive_folder = path;
+        self.save()?;
+        self.changed();
+        Ok(())
+    }
+
+    pub fn set_peer_options(&self, id: &str, clipboard: bool, allow_backup: bool) -> AppResult<()> {
+        {
+            let mut config = self.inner.config.lock().unwrap();
+            let peer = config.peer_mut(id).ok_or_else(|| AppError::InvalidArgument("unknown device".into()))?;
+            peer.clipboard = clipboard;
+            peer.allow_backup = allow_backup;
+        }
+        self.save()?;
+        self.changed();
+        Ok(())
+    }
+
+    // ---- sending -----------------------------------------------------------------
+
+    /// Sends copied text to the connected devices whose shared clipboard is on here.
+    /// They only take it when it is on there too.
+    pub async fn send_clipboard(&self, text: String) {
+        if text.is_empty() || text.len() > MAX_CLIPBOARD {
+            return;
+        }
+        let peers: Vec<String> = self.inner.config.lock().unwrap().peers.iter().filter(|p| p.clipboard).map(|p| p.id.clone()).collect();
+        for id in peers {
+            let this = self.clone();
+            let text = text.clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = this.call(&id, "clipboard.set", json!({ "text": text })).await;
+            });
+        }
+    }
+
+    pub fn cancel_send(&self, transfer: u64) {
+        self.inner.sending.lock().unwrap().remove(&transfer);
+    }
+
+    /// Offers files to a device and sends those it wants. `transfer` names
+    /// the send in `TRANSFER_EVENT` and `cancel_send`.
+    pub async fn send_files(&self, peer_id: &str, paths: &[PathBuf], backup: bool, transfer: u64) -> AppResult<SendResult> {
+        let mut files = Vec::new();
+        for path in paths {
+            let meta = std::fs::metadata(path)?;
+            if !meta.is_file() {
+                return Err(AppError::InvalidArgument("only files can be sent, not folders".into()));
+            }
+            let modified = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64);
+            files.push(Offered { name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), size: meta.len(), modified });
+        }
+        transfer::check_offer(&files)?;
+        self.inner.sending.lock().unwrap().insert(transfer);
+        let result = self.send_offered(peer_id, paths, &files, backup, transfer).await;
+        self.inner.sending.lock().unwrap().remove(&transfer);
+        result
+    }
+
+    async fn send_offered(&self, peer_id: &str, paths: &[PathBuf], files: &[Offered], backup: bool, transfer: u64) -> AppResult<SendResult> {
+        let reply = self.call(peer_id, "send.offer", json!({ "files": files, "backup": backup })).await?;
+        let mut result = SendResult { accepted: reply["accepted"].as_bool().unwrap_or(false), sent: 0, already: 0, failed: Vec::new(), cancelled: false };
+        if !result.accepted {
+            return Ok(result);
+        }
+        let id = reply["id"].as_u64().ok_or_else(|| AppError::Command("malformed answer from the other device".into()))?;
+        let wanted: Vec<usize> = reply["wanted"].as_array().map(|a| a.iter().filter_map(Value::as_u64).map(|i| i as usize).filter(|i| *i < files.len()).collect()).unwrap_or_default();
+        result.already = files.len() - wanted.len();
+        let total: u64 = wanted.iter().map(|i| files[*i].size).sum();
+        let mut sent = 0u64;
+        for index in wanted {
+            match self.send_file(peer_id, id, index, &paths[index], &files[index], transfer, &mut sent, total).await {
+                Ok(true) => result.sent += 1,
+                Ok(false) => {
+                    result.cancelled = true;
+                    break;
+                }
+                Err(e) => {
+                    // A lost connection fails the rest too.
+                    if !self.inner.conns.lock().unwrap().contains_key(peer_id) {
+                        return Err(e);
+                    }
+                    result.failed.push(files[index].name.clone());
+                }
+            }
+        }
+        let _ = self.call(peer_id, "send.done", json!({ "id": id })).await;
+        Ok(result)
+    }
+
+    /// False when it was cancelled.
+    #[allow(clippy::too_many_arguments)]
+    async fn send_file(&self, peer_id: &str, id: u64, index: usize, path: &std::path::Path, offered: &Offered, transfer: u64, sent: &mut u64, total: u64) -> AppResult<bool> {
+        use tokio::io::AsyncReadExt;
+        let mut file = tokio::fs::File::open(path).await?;
+        let mut left = offered.size;
+        loop {
+            if !self.inner.sending.lock().unwrap().contains(&transfer) {
+                return Ok(false);
+            }
+            let mut piece = vec![0u8; left.min(transfer::PIECE as u64) as usize];
+            file.read_exact(&mut piece).await.map_err(|_| AppError::Command("the file changed while it was sent".into()))?;
+            left -= piece.len() as u64;
+            let data = base64::engine::general_purpose::STANDARD.encode(&piece);
+            self.call(peer_id, "send.data", json!({ "id": id, "file": index, "data": data, "last": left == 0 })).await?;
+            *sent += piece.len() as u64;
+            (self.inner.emit)(TRANSFER_EVENT, json!({ "transfer": transfer, "sent": *sent, "total": total, "file": offered.name }));
+            if left == 0 {
+                return Ok(true);
+            }
+        }
+    }
+
+    // ---- receiving ---------------------------------------------------------------
+
+    async fn receive_offer(&self, peer: &Peer, p: &Value) -> AppResult<Value> {
+        let files: Vec<Offered> = serde_json::from_value(p.get("files").cloned().unwrap_or(Value::Null)).map_err(|_| AppError::InvalidArgument("bad offer".into()))?;
+        let total = transfer::check_offer(&files)?;
+        let backup = p.get("backup").and_then(Value::as_bool).unwrap_or(false);
+        // Forgotten ones make room; a device has two at once at most.
+        let mine = {
+            let mut incoming = self.inner.incoming.lock().unwrap();
+            incoming.retain(|_, i| i.try_lock().map_or(true, |i| i.last.elapsed() < transfer::SILENCE));
+            incoming.values().filter(|i| i.try_lock().map_or(true, |i| i.peer_id == peer.id)).count()
+        };
+        if mine >= 2 {
+            return Err(AppError::Command("other files are still being sent".into()));
+        }
+        if !(backup && peer.allow_backup) {
+            let key = format!("send:{}", peer.id);
+            {
+                let mut asking = self.inner.asking.lock().unwrap();
+                // One question at a time; after a no, half a minute of rest.
+                if asking.get(&key).is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
+                    return Err(AppError::Command("wait a moment before asking again".into()));
+                }
+                asking.insert(key.clone(), Instant::now() + APPROVAL_TIMEOUT);
+            }
+            let names: Vec<String> = files.iter().take(5).map(|f| transfer::safe_name(&f.name)).collect();
+            let answer = self
+                .ask(json!({ "kind": if backup { "backup" } else { "send" }, "peerId": peer.id, "peerName": peer.name, "platform": peer.platform, "names": names, "count": files.len(), "size": total }))
+                .await;
+            let accepted = answer.is_some_and(|a| a.accept);
+            {
+                let mut asking = self.inner.asking.lock().unwrap();
+                if accepted { asking.remove(&key) } else { asking.insert(key, Instant::now()) };
+            }
+            if !accepted {
+                return Ok(json!({ "accepted": false }));
+            }
+            if backup {
+                // Only this: other options may have changed while the question was open.
+                if let Some(p) = self.inner.config.lock().unwrap().peer_mut(&peer.id) {
+                    p.allow_backup = true;
+                }
+                self.save()?;
+                self.changed();
+            }
+        }
+        let folder = if backup {
+            self.inner.folders.lock().unwrap().1.join("CreaCore Backup").join(transfer::safe_name(&peer.name))
+        } else {
+            let config = self.inner.config.lock().unwrap().clone();
+            self.receive_folder(&config)
+        };
+        let peer_id = peer.id.clone();
+        let incoming = tauri::async_runtime::spawn_blocking(move || Incoming::new(&peer_id, folder, files, backup)).await.map_err(|e| AppError::Internal(e.to_string()))??;
+        let wanted = incoming.wanted();
+        let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst);
+        if !wanted.is_empty() {
+            self.inner.incoming.lock().unwrap().insert(id, Arc::new(Mutex::new(incoming)));
+        }
+        Ok(json!({ "accepted": true, "id": id, "wanted": wanted }))
+    }
+
+    /// An accepted offer of this device; another device's id says nothing.
+    fn incoming_of(&self, peer: &Peer, p: &Value) -> AppResult<(u64, Arc<Mutex<Incoming>>)> {
+        let id = p.get("id").and_then(Value::as_u64).ok_or_else(|| AppError::InvalidArgument("missing id".into()))?;
+        let found = self.inner.incoming.lock().unwrap().get(&id).cloned();
+        found.filter(|i| i.lock().unwrap().peer_id == peer.id).map(|i| (id, i)).ok_or_else(|| AppError::Command("this transfer is over".into()))
+    }
+
+    fn receive_done(&self, peer: &Peer, p: &Value) -> AppResult<Value> {
+        let Ok((id, incoming)) = self.incoming_of(peer, p) else { return Ok(Value::Null) };
+        self.inner.incoming.lock().unwrap().remove(&id);
+        let incoming = incoming.lock().unwrap();
+        if !incoming.received.is_empty() {
+            let paths: Vec<String> = incoming.received.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+            (self.inner.emit)(RECEIVED_EVENT, json!({ "peerName": peer.name, "backup": incoming.backup, "paths": paths }));
+        }
+        Ok(Value::Null)
     }
 
     pub fn forget_peer(&self, id: &str) -> AppResult<()> {
@@ -696,6 +941,8 @@ impl NetService {
             addresses,
             allow_read: answer.allow_read || answer.allow_write,
             allow_write: answer.allow_write,
+            clipboard: false,
+            allow_backup: false,
             paired_at: now_ms(),
         })?;
         self.start_session(read, write, transport, peer_id, Some(address), false).await;
@@ -830,6 +1077,8 @@ impl NetService {
             addresses: known,
             allow_read: allow_read || allow_write,
             allow_write,
+            clipboard: false,
+            allow_backup: false,
             paired_at: now_ms(),
         })?;
         self.start_session(read, write, transport, peer_id.clone(), Some(address), true).await;
@@ -1025,6 +1274,8 @@ impl NetService {
             }
         }
         conn.close();
+        // Unfinished files from it are given up (their parts are deleted).
+        self.inner.incoming.lock().unwrap().retain(|_, i| i.try_lock().map_or(true, |i| i.peer_id != conn.peer_id));
         self.changed();
     }
 
@@ -1049,7 +1300,7 @@ impl NetService {
             return Err(AppError::InvalidArgument("request too large".into()));
         }
         conn.out.send(message).await.map_err(|_| AppError::Command("the device disconnected".into()))?;
-        let timeout = if method == "access.request" { APPROVAL_TIMEOUT } else { CALL_TIMEOUT };
+        let timeout = if matches!(method, "access.request" | "send.offer") { APPROVAL_TIMEOUT } else { CALL_TIMEOUT };
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(Ok(v))) => Ok(v),
             Ok(Ok(Err(e))) => Err(AppError::Command(e)),
@@ -1133,6 +1384,26 @@ impl NetService {
                     .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
                     .unwrap_or_default();
                 blocking(Box::new(move || fs_api::delete(&shares, &share, &paths).map(|_| Value::Null))).await
+            }
+            // Files sent here need this user's yes, not access to the shared folders.
+            "send.offer" => self.receive_offer(&peer, &p).await,
+            "send.data" => {
+                let (_, incoming) = self.incoming_of(&peer, &p)?;
+                let index = p.get("file").and_then(Value::as_u64).unwrap_or(u64::MAX) as usize;
+                let last = p.get("last").and_then(Value::as_bool).unwrap_or(false);
+                let data = base64::engine::general_purpose::STANDARD
+                    .decode(str_param(&p, "data")?)
+                    .map_err(|_| AppError::InvalidArgument("bad data".into()))?;
+                blocking(Box::new(move || incoming.lock().unwrap().write(index, &data, last).map(|_| Value::Null))).await
+            }
+            "send.done" => self.receive_done(&peer, &p),
+            "clipboard.set" => {
+                let text = str_param(&p, "text")?;
+                if !peer.clipboard || text.len() > MAX_CLIPBOARD {
+                    return Err(AppError::Command("the shared clipboard is off here".into()));
+                }
+                (self.inner.emit)(CLIPBOARD_EVENT, json!({ "peerName": peer.name, "text": text }));
+                Ok(Value::Null)
             }
             "access.request" => self.access_request(&peer, p.get("write").and_then(Value::as_bool).unwrap_or(false)).await,
             _ => Err(AppError::Command(format!("unknown request: {method}"))),

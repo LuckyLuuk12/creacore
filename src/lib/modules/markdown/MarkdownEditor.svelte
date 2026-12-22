@@ -39,6 +39,13 @@
 		modes.set(editor.document.id, mode);
 	});
 
+	// Something wants to show a line of the source (a search result, a definition).
+	$effect(() => {
+		if (!model.showSource) return;
+		model.showSource = false;
+		if (mode === 'preview') mode = 'source';
+	});
+
 	const breaks = $derived(app.settings.get('markdown.lineBreaks') !== false);
 	const showProperties = $derived(app.settings.get('markdown.showProperties') !== false);
 	let reloadKey = $state(0);

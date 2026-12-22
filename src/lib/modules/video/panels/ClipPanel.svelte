@@ -1,9 +1,11 @@
 <script lang="ts">
 	import { getApp } from '#lib/app/app-context.ts';
+	import { isTauri } from '#lib/core/platform/platform.ts';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import type { PanelProps } from '#lib/workspace/registry/panel-registry.ts';
 	import { speedSelection, unlinkSelection, volumeSelection } from '../actions';
 	import { effectsOf, framed, MAX_SCALE, NO_EFFECTS, transformOf, withCenter, withCrop, withScale, type Crop, type Effects, type Transform } from '../layout';
+	import { ANIMATIONS, EASES, KEY_GAP, keyedAt, type AnimationKind, type Ease } from '../motion';
 	import { FONTS, textImage, type TextStyle } from '../text';
 	import {
 		BANDS,
@@ -11,6 +13,11 @@
 		EQ_MIN,
 		eqOf,
 		setEq,
+		addKey,
+		holds,
+		removeKeys,
+		setAnimation,
+		setCleanup,
 		assetOf,
 		clipBase,
 		clipLength,
@@ -56,7 +63,14 @@
 	const picture = $derived(pictures[0]);
 	const fps = $derived(model?.project.fps ?? 30);
 	const frame = $derived({ width: model?.project.width ?? 1920, height: model?.project.height ?? 1080 });
-	const t = $derived(transformOf(picture?.transform));
+	/** Seconds of the playhead into the picture. */
+	const inClip = $derived(picture && model ? Math.min(clipLength(picture), Math.max(0, model.time - picture.start)) : 0);
+	const t = $derived(picture ? keyedAt(picture, inClip) : transformOf(undefined));
+	const keys = $derived(picture?.keys ?? []);
+	/** The keyframe the playhead is on, and the one the movement goes on from. */
+	const onKey = $derived(keys.find((k) => Math.abs(k.t - inClip) < KEY_GAP));
+	const fromKey = $derived(onKey ?? keys.findLast((k) => k.t < inClip));
+	const cleanup = $derived(sounds[0]?.cleanup);
 	const fx = $derived(effectsOf(picture?.effects));
 	const text = $derived(picture?.text);
 	const speedable = $derived(!!clip && !clip.text && assetOf(model!.project, clip)?.kind !== 'image');
@@ -108,7 +122,7 @@
 		if (!model) return;
 		const project = model.project;
 		live(
-			setTransform(project, ids(), (current, c) => change(current, clipBase(project, c, textSize))),
+			setTransform(project, ids(), (current, c) => change(current, clipBase(project, c, textSize)), model.time),
 			label,
 			done
 		);
@@ -124,6 +138,24 @@
 
 	function crop(side: keyof Crop, percent: number, done: boolean) {
 		transform('Crop Picture', done, (current, base) => withCrop(frame, base, current, { ...current.crop, [side]: percent / 100 }));
+	}
+
+	function key(ease?: Ease) {
+		if (model) model.apply(addKey(model.project, ids(), ease && fromKey && picture ? picture.start + fromKey.t : model.time, ease), ease ? 'Change Movement' : 'Add Keyframe');
+	}
+
+	/** Moves the playhead to the keyframe before or after it. */
+	function toKey(step: 1 | -1) {
+		const next = step > 0 ? keys.find((k) => k.t > inClip + KEY_GAP) : keys.findLast((k) => k.t < inClip - KEY_GAP);
+		if (!model || !picture || !next) return;
+		model.playing = false;
+		model.time = picture.start + next.t;
+	}
+
+	function animate(side: 'enter' | 'leave', kind: string, seconds: number) {
+		if (!model) return;
+		const value = kind ? { kind: kind as AnimationKind, seconds: Math.min(60, Math.max(0.05, seconds || 0.5)) } : undefined;
+		model.apply(setAnimation(model.project, ids(), side, value), side === 'enter' ? 'Change Coming In' : 'Change Going Out');
 	}
 
 	const num = (e: Event) => Number((e.currentTarget as HTMLInputElement).value);
@@ -159,7 +191,7 @@
 					{#each FONTS.includes(text.font) ? FONTS : [text.font, ...FONTS] as f (f)}<option value={f} style:font-family={f}>{f}</option>{/each}
 				</select>
 				<input class="number" type="number" min="4" max="2000" value={text.size} title="Size in frame pixels" onchange={(e) => style({ size: Math.max(4, num(e)) })} />
-				<input type="color" value={text.color} title="Colour" oninput={(e) => style({ color: e.currentTarget.value }, false)} onchange={(e) => style({ color: e.currentTarget.value })} />
+				<input type="color" list="cc-palette" value={text.color} title="Colour" oninput={(e) => style({ color: e.currentTarget.value }, false)} onchange={(e) => style({ color: e.currentTarget.value })} />
 			</div>
 			<div class="chips">
 				<button type="button" class:active={text.bold} onclick={() => style({ bold: !text.bold })}><b>B</b></button>
@@ -171,17 +203,17 @@
 			<div class="row">
 				<span class="label">Outline</span>
 				<input type="range" min="0" max="40" step="1" value={text.outline} oninput={(e) => style({ outline: num(e) }, false)} onchange={(e) => style({ outline: num(e) })} />
-				<input type="color" value={text.outlineColor} oninput={(e) => style({ outlineColor: e.currentTarget.value }, false)} onchange={(e) => style({ outlineColor: e.currentTarget.value })} />
+				<input type="color" list="cc-palette" value={text.outlineColor} oninput={(e) => style({ outlineColor: e.currentTarget.value }, false)} onchange={(e) => style({ outlineColor: e.currentTarget.value })} />
 			</div>
 			<div class="row">
 				<span class="label">Shadow</span>
 				<input type="range" min="0" max="80" step="1" value={text.shadow} oninput={(e) => style({ shadow: num(e) }, false)} onchange={(e) => style({ shadow: num(e) })} />
-				<input type="color" value={text.shadowColor} oninput={(e) => style({ shadowColor: e.currentTarget.value }, false)} onchange={(e) => style({ shadowColor: e.currentTarget.value })} />
+				<input type="color" list="cc-palette" value={text.shadowColor} oninput={(e) => style({ shadowColor: e.currentTarget.value }, false)} onchange={(e) => style({ shadowColor: e.currentTarget.value })} />
 			</div>
 			<div class="row">
 				<label class="label check"><input type="checkbox" checked={text.background} onchange={(e) => style({ background: e.currentTarget.checked })} /> Box</label>
 				<input type="range" min="0" max="100" step="1" disabled={!text.background} value={Math.round(text.backgroundOpacity * 100)} title="Box opacity" oninput={(e) => style({ backgroundOpacity: num(e) / 100 }, false)} onchange={(e) => style({ backgroundOpacity: num(e) / 100 })} />
-				<input type="color" disabled={!text.background} value={text.backgroundColor} oninput={(e) => style({ backgroundColor: e.currentTarget.value }, false)} onchange={(e) => style({ backgroundColor: e.currentTarget.value })} />
+				<input type="color" list="cc-palette" disabled={!text.background} value={text.backgroundColor} oninput={(e) => style({ backgroundColor: e.currentTarget.value }, false)} onchange={(e) => style({ backgroundColor: e.currentTarget.value })} />
 			</div>
 		{/if}
 
@@ -222,6 +254,12 @@
 			{#if sounds.some((c) => c.envelope.length)}
 				<button type="button" class="wide" onclick={clearPoints}>Clear Volume Points</button>
 			{/if}
+
+			<h3>Clean up</h3>
+			{#if isTauri()}
+				<label class="check"><input type="checkbox" checked={!!cleanup?.denoise} onchange={(e) => model!.apply(setCleanup(model!.project, sounds.map((c) => c.id), { denoise: e.currentTarget.checked }), 'Change Background Noise')} /> Less background noise (heard in the export)</label>
+			{/if}
+			<label class="check"><input type="checkbox" checked={!!cleanup?.even} onchange={(e) => model!.apply(setCleanup(model!.project, sounds.map((c) => c.id), { even: e.currentTarget.checked }), 'Change Loudness')} /> Even loudness, for speech</label>
 
 			{@const eq = eqOf(sound)}
 			<h3>Equalizer</h3>
@@ -305,6 +343,51 @@
 				<button type="button" class:active={t.flipV} onclick={() => transform('Flip Picture', true, (c) => ({ ...c, flipV: !c.flipV }))}>Flip ↕</button>
 				<button type="button" onclick={() => transform('Reset Position', true, (c) => ({ ...c, x: 0, y: 0, scale: 1, rotation: 0, flipH: false, flipV: false, opacity: 1 }))}>Reset</button>
 			</div>
+
+			<h3>Movement</h3>
+			<div class="chips">
+				<button type="button" onclick={() => key()} disabled={!!onKey} title="Keeps this place, size, turn and opacity at the playhead">Add Keyframe</button>
+				<button type="button" onclick={() => toKey(-1)} disabled={!keys.some((k) => k.t < inClip - KEY_GAP)}>Previous</button>
+				<button type="button" onclick={() => toKey(1)} disabled={!keys.some((k) => k.t > inClip + KEY_GAP)}>Next</button>
+				{#if keys.length}
+					<button type="button" disabled={!onKey} onclick={() => model!.apply(removeKeys(model!.project, ids(), (k, c) => Math.abs(k.t - (model!.time - c.start)) < KEY_GAP), 'Remove Keyframe')}>Remove</button>
+					<button type="button" onclick={() => model!.apply(removeKeys(model!.project, ids(), () => true), 'Clear Keyframes')}>Clear</button>
+				{/if}
+			</div>
+			{#if fromKey}
+				<div class="row">
+					<span class="label">To the next</span>
+					<select class="grow" value={fromKey.ease} onchange={(e) => key(e.currentTarget.value as Ease)}>
+						{#each EASES as e (e.id)}<option value={e.id}>{e.label}</option>{/each}
+					</select>
+				</div>
+			{/if}
+			<p class="hint">
+				{#if keys.length}
+					Move the playhead and change position, size, turn or opacity: a keyframe is added there and the picture moves between them.
+				{:else}
+					Add a keyframe, move the playhead, then move or scale the picture to make it move.
+				{/if}
+			</p>
+			{#each [['enter', 'Comes in'], ['leave', 'Goes out']] as const as [side, name] (side)}
+				{@const now = picture[side]}
+				<div class="row">
+					<span class="label">{name}</span>
+					<select class="grow" value={now?.kind ?? ''} aria-label={name} onchange={(e) => animate(side, e.currentTarget.value, now?.seconds ?? 0.5)}>
+						<option value="">At once</option>
+						{#each ANIMATIONS as a (a.id)}<option value={a.id}>{a.label}</option>{/each}
+					</select>
+					<input class="number" type="number" min="0.05" max="60" step="0.1" disabled={!now} value={now?.seconds ?? 0.5} aria-label="{name}: seconds" onchange={(e) => animate(side, now!.kind, num(e))} />
+					<span>s</span>
+				</div>
+			{/each}
+			<p class="hint">
+				{#if picture.enter && [...holds(model.project).keys()].some((id) => model.project.clips.some((c) => c.id === id && c.trackId === picture.trackId && Math.abs(c.start + clipLength(c) - picture.start) < 0.02))}
+					The clip before it stays until this one is in place: a transition.
+				{:else}
+					Right after another clip on the same track, coming in makes a transition between the two.
+				{/if}
+			</p>
 
 			<h3>Crop</h3>
 			<div class="grid">

@@ -92,6 +92,23 @@ describe('when-expressions', () => {
 		expect(evaluateWhen(undefined, c)).toBe(true);
 	});
 
+	it('understands the conditions of VS Code extensions', () => {
+		const c = ctx({ lang: 'python', files: ['Cargo.toml', 'go.mod'], map: { a: true }, name: 'Cargo.toml', ext: '.py', n: 3, item: 'env-outdated', not: true, in: true });
+		expect(evaluateWhen('name in files', c)).toBe(true);
+		expect(evaluateWhen('name not in files', c)).toBe(false);
+		expect(evaluateWhen("lang not in map && name in files", c)).toBe(true);
+		expect(evaluateWhen('item =~ /^env-(out|in)dated$/', c)).toBe(true);
+		expect(evaluateWhen('item =~ /ENV/i && lang == python', c)).toBe(true);
+		expect(evaluateWhen('item =~ /[/]x/', c)).toBe(false);
+		expect(evaluateWhen('ext == .py', c)).toBe(true);
+		expect(evaluateWhen('ext === .py || n > 5', c)).toBe(true);
+		expect(evaluateWhen('n >= 3 && n < 4 && !(n > 3)', c)).toBe(true);
+		expect(evaluateWhen('missing < 4', c)).toBe(false);
+		expect(evaluateWhen('not && in', c)).toBe(true);
+		expect(() => compileWhen('a =~ /(/')).toThrow(WhenSyntaxError);
+		expect(() => compileWhen('a in')).toThrow(WhenSyntaxError);
+	});
+
 	it('reports syntax errors', () => {
 		expect(() => compileWhen('a &&')).toThrow(WhenSyntaxError);
 		expect(() => compileWhen('(a')).toThrow(WhenSyntaxError);
@@ -107,6 +124,9 @@ describe('keybinding parsing', () => {
 		expect(normalizeKeybinding('shift+ctrl+P', false)).toBe('ctrl+shift+p');
 		expect(normalizeKeybinding('Esc', false)).toBe('escape');
 		expect(normalizeKeybinding('Ctrl++', false)).toBe('ctrl+=');
+		expect(normalizeKeybinding('Mod+K Mod + T', false)).toBe('ctrl+k ctrl+t');
+		expect(formatKeybinding('ctrl+k ctrl+t', false)).toBe('Ctrl+K Ctrl+T');
+		expect(() => normalizeKeybinding('Ctrl+K Ctrl+T A', false)).toThrow();
 		expect(() => normalizeKeybinding('Ctrl+', false)).toThrow();
 		expect(() => normalizeKeybinding('Hyper+X', false)).toThrow();
 		expect(() => normalizeKeybinding('Ctrl+Shift', false)).toThrow();
@@ -179,6 +199,22 @@ describe('KeybindingService', () => {
 		context.set('inputFocus', true);
 		expect(service.handleKeyEvent(key('Delete', 'Delete'))).toBe(false);
 		expect(service.handleKeyEvent(key('KeyP', 'P', { ctrlKey: true, shiftKey: true }))).toBe(true);
+	});
+
+	it('waits for the second key of two', async () => {
+		const { commands, service, ran } = setup();
+		commands.register({ id: 'pair', title: 'Pair', keybinding: 'Mod+K Mod+T', handler: () => ran.push('pair') });
+		expect(service.handleKeyEvent(key('KeyT', 't', { ctrlKey: true }))).toBe(false);
+		expect(service.handleKeyEvent(key('KeyK', 'k', { ctrlKey: true }))).toBe(true);
+		expect(service.handleKeyEvent(key('ControlLeft', 'Control', { ctrlKey: true }))).toBe(false);
+		expect(service.handleKeyEvent(key('KeyT', 't', { ctrlKey: true }))).toBe(true);
+		// Another key after the first runs its own shortcut.
+		service.handleKeyEvent(key('KeyK', 'k', { ctrlKey: true }));
+		expect(service.handleKeyEvent(key('KeyP', 'P', { ctrlKey: true, shiftKey: true }))).toBe(true);
+		expect(service.handleKeyEvent(key('KeyT', 't', { ctrlKey: true }))).toBe(false);
+		await Promise.resolve();
+		expect(ran).toEqual(['pair', 'palette']);
+		service.dispose();
 	});
 
 	it('applies user overrides, removals and reports problems', () => {

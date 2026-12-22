@@ -27,6 +27,9 @@
 	import { textFileBars, type TextFileBar } from './bars.svelte';
 	import { extname } from '#lib/core/paths/paths.ts';
 	import X from '@lucide/svelte/icons/x';
+	import { ContextMenu } from 'bits-ui';
+	import ContextMenuEntries from '#lib/shell/ContextMenuEntries.svelte';
+	import EditorActions from './EditorActions.svelte';
 
 	/** Code and text editor (CodeMirror 6): highlighting, folding, search, multiple cursors. */
 	let { editor }: EditorProps = $props();
@@ -332,6 +335,14 @@
 		event.preventDefault();
 		void app.run('editor.goToDefinition', editor.viewId, pos);
 	}
+
+	/** Commands of the right-click menu act on the cursor: it goes where was clicked, unless that is selected text. */
+	function onContextMenu(event: MouseEvent) {
+		if (!view) return;
+		const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+		if (pos === null || view.state.selection.ranges.some((r) => r.from <= pos && pos <= r.to)) return;
+		view.dispatch({ selection: { anchor: pos } });
+	}
 </script>
 
 <div class="text-file" style:--cc-code-font-size="{config.fontSize}px">
@@ -344,11 +355,29 @@
 			<button type="button" class="file-bar-close" aria-label="Hide this bar" title="Hide this bar" onclick={() => bar && (dismissed = new Set([...dismissed, bar.id]))}><X size={13} /></button>
 		</div>
 	{/if}
-	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-	<div class="code" bind:this={host} onmousedown={onClick}></div>
+	<ContextMenu.Root>
+		<!-- On phones a long press selects text. -->
+		<ContextMenu.Trigger class="cc-code-trigger" disabled={!!app.context.get('isMobile')}>
+			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+			<div class="code" bind:this={host} onmousedown={onClick} oncontextmenu={onContextMenu}></div>
+		</ContextMenu.Trigger>
+		<ContextMenu.Portal>
+			<ContextMenu.Content
+				class="cc-menu-content"
+				onCloseAutoFocus={(e) => {
+					e.preventDefault();
+					// Not when the command opened something that has the focus now.
+					if (!document.activeElement || document.activeElement === document.body) view?.focus();
+				}}
+			>
+				<ContextMenuEntries menu="editor/context" />
+			</ContextMenu.Content>
+		</ContextMenu.Portal>
+	</ContextMenu.Root>
 	<div class="footer">
 		<span class="path" title={editor.document.resource}>{editor.document.resource ?? 'Not saved to a file yet'}</span>
 		<span class="info">
+			<EditorActions viewId={editor.viewId} />
 			<button type="button" title="Go to Line (Ctrl+G)" onclick={() => app.run('editor.goToLine')}>
 				Ln {cursor.line}, Col {cursor.column}{cursor.selected ? ` (${cursor.selected} selected)` : ''}
 			</button>
@@ -406,6 +435,9 @@
 	.file-bar-close:hover {
 		background: var(--cc-bg-hover);
 		color: var(--cc-fg);
+	}
+	:global(.cc-code-trigger) {
+		display: contents;
 	}
 	.code {
 		flex: 1;

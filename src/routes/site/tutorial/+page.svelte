@@ -67,7 +67,7 @@
 		{
 			id: 'sync',
 			title: isMobile ? 'Connect your computer' : 'Connect your phone',
-			text: 'With Device Sync on, a phone and a computer (or the browser) can pair by scanning a code, then browse and edit each other\'s shared folders. Connections are encrypted and you choose what each device may do.',
+			text: 'With Device Sync on, a phone and a computer (or the browser) can pair by scanning a code, then browse and edit each other\'s shared folders and send files. Connections are encrypted and you choose what each device may do.',
 			tips: ['Turn on the Device Sync plugin first, then open Devices.', 'Only devices you approve can connect, and only to the folders you share.'],
 			action: { label: 'Open Devices', command: 'sync.show' }
 		},

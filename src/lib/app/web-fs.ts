@@ -448,6 +448,42 @@ export function writeBytes(path: string, bytes: Uint8Array): Promise<void> {
 	});
 }
 
+/** A new file written in parts; it appears when closed. Without writable streams (older Safari) the parts wait in memory. */
+export async function openStream(path: string): Promise<{ write(position: number, bytes: Uint8Array): Promise<void>; close(): Promise<void>; abort(): Promise<void> }> {
+	return guard(path, async () => {
+		const loc = await locate(path);
+		await ensureAccess(loc);
+		const dir = await dirAt(loc.root, loc.parts.slice(0, -1), true);
+		const name = loc.parts.at(-1)!;
+		const handle = await dir.getFileHandle(name, { create: true });
+		if ('createWritable' in handle) {
+			const writable = await handle.createWritable();
+			return {
+				write: (position, bytes) => writable.write({ type: 'write', position, data: bytes as Uint8Array<ArrayBuffer> }),
+				close: async () => {
+					await writable.close();
+					if (!loc.folder) keepStored();
+					changed(strip(path));
+				},
+				abort: async () => {
+					await writable.abort().catch(() => {});
+					await dir.removeEntry(name).catch(() => {});
+				}
+			};
+		}
+		const parts: { position: number; bytes: Uint8Array }[] = [];
+		return {
+			write: async (position, bytes) => void parts.push({ position, bytes: bytes.slice() }),
+			close: async () => {
+				const all = new Uint8Array(parts.reduce((end, p) => Math.max(end, p.position + p.bytes.length), 0));
+				for (const p of parts) all.set(p.bytes, p.position);
+				await writeBytes(path, all);
+			},
+			abort: async () => void (await dir.removeEntry(name).catch(() => {}))
+		};
+	});
+}
+
 export function create(path: string, dir: boolean): Promise<void> {
 	return guard(path, async () => {
 		const loc = await locate(path);

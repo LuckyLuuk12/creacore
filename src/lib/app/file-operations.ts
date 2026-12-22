@@ -19,6 +19,12 @@ export interface RenameOperation {
  */
 export type RenameParticipant = (operation: RenameOperation) => Promise<'handled' | 'continue' | 'cancel'>;
 
+/** Why a file is about to lose its contents. */
+export type OverwriteReason = 'save' | 'replace' | 'discard' | 'restore' | 'delete';
+
+/** Gets a file's path while its old contents are still there (Local History keeps them). */
+export type OverwriteParticipant = (path: string, reason: OverwriteReason) => Promise<void>;
+
 /**
  * File operations started from the app (explorer, editors). Keeps open
  * documents pointing at their files after renames and moves, tells the
@@ -26,6 +32,7 @@ export type RenameParticipant = (operation: RenameOperation) => Promise<'handled
  */
 export class FileOperationService {
 	#participants: RenameParticipant[] = [];
+	#overwrites = new Set<OverwriteParticipant>();
 	#onDidRename = new Emitter<RenameOperation>();
 	#onDidDelete = new Emitter<string[]>();
 
@@ -42,6 +49,16 @@ export class FileOperationService {
 		return toDisposable(() => {
 			this.#participants = this.#participants.filter((p) => p !== participant);
 		});
+	}
+
+	registerOverwriteParticipant(participant: OverwriteParticipant): Disposable {
+		this.#overwrites.add(participant);
+		return toDisposable(() => this.#overwrites.delete(participant));
+	}
+
+	/** Call before the app overwrites or deletes a file. A failing participant never stops the operation. */
+	async beforeWrite(path: string, reason: OverwriteReason): Promise<void> {
+		await Promise.allSettled([...this.#overwrites].map((p) => p(path, reason)));
 	}
 
 	async create(path: string, dir: boolean): Promise<void> {
@@ -81,6 +98,7 @@ export class FileOperationService {
 
 	/** Deletes to the trash unless `permanent`. Open documents of the files stay open as unsaved. */
 	async delete(paths: string[], permanent = false): Promise<void> {
+		for (const path of paths) await this.beforeWrite(path, 'delete');
 		await deletePaths(paths, permanent);
 		this.project.notifyChanged(paths.map(dirname));
 		this.#onDidDelete.fire(paths);

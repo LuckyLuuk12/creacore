@@ -33,6 +33,14 @@ pub async fn clipboard_set_file_paths(app: AppHandle, paths: Vec<String>) -> App
         .map_err(AppError::Internal)
 }
 
+#[tauri::command]
+pub async fn clipboard_set_text(app: AppHandle, text: String) -> AppResult<()> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<DropBridge>().set_clipboard_text(&text))
+        .await
+        .map_err(|e| AppError::Internal(e.to_string()))?
+        .map_err(AppError::Internal)
+}
+
 /// Writes dropped file contents when the webview gave no path. Body: the
 /// bytes. Headers: `x-name` (file name) and optionally `x-folder` (the folder
 /// to copy into); without a folder the file goes to a fresh folder in the

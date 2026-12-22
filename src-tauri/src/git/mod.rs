@@ -5,6 +5,10 @@
 //! Prompts are disabled (`GIT_TERMINAL_PROMPT=0`) so a missing credential
 //! fails instead of hanging; credential managers with their own window
 //! (such as Git Credential Manager on Windows) still work.
+//!
+//! What runs by itself (status, diffs, blame, automatic fetching) must not
+//! start programs named in the repository's own settings: a downloaded
+//! folder can bring its own `.git/config`. See `read` and `auto_fetch`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -17,7 +21,7 @@ pub fn git_command(cwd: &Path) -> Command {
     let mut command = Command::new("git");
     command
         .current_dir(cwd)
-        .args(["-c", "core.quotepath=off", "-c", "color.ui=false"])
+        .args(["-c", "core.quotepath=off", "-c", "color.ui=false", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false"])
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_OPTIONAL_LOCKS", "0")
         .stdin(Stdio::null())
@@ -48,6 +52,65 @@ pub fn run(cwd: &Path, args: &[&str]) -> AppResult<String> {
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
         Err(AppError::Command(if stderr.is_empty() { stdout } else { stderr }))
     }
+}
+
+/// The settings that come with the repository itself, keys in lower case but for the names in them.
+fn own_settings(root: &Path) -> AppResult<Vec<(String, String)>> {
+    let raw = run(root, &["config", "--list", "--show-scope", "--null"])?;
+    let mut parts = raw.split('\0');
+    let mut out = Vec::new();
+    while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
+        if matches!(scope, "local" | "worktree") {
+            let (key, value) = entry.split_once('\n').unwrap_or((entry, ""));
+            out.push((key.to_string(), value.to_string()));
+        }
+    }
+    Ok(out)
+}
+
+/// Filters of well-known tools, by the program's bare name: a path could lead back into the repository.
+fn known_filter(command: &str) -> bool {
+    let mut words = command.split(' ');
+    matches!(words.next().map(|w| w.trim_matches('"')), Some("git-lfs" | "git-crypt")) && words.all(|w| w.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_%=\"".contains(&b)))
+}
+
+/// Options that turn off the file filters the repository itself defines.
+fn without_own_filters(root: &Path) -> AppResult<Vec<String>> {
+    let mut off = Vec::new();
+    for (key, value) in own_settings(root)? {
+        let Some((name, kind)) = key.strip_prefix("filter.").and_then(|k| k.rsplit_once('.')) else { continue };
+        if !matches!(kind, "clean" | "smudge" | "process") || value.is_empty() || known_filter(&value) {
+            continue;
+        }
+        if name.contains(['=', '\n']) {
+            return Err(AppError::Command(format!("this repository defines a file filter with an unusual name ({name})")));
+        }
+        off.extend(["-c".into(), format!("filter.{name}.{kind}="), "-c".into(), format!("filter.{name}.required=false")]);
+    }
+    Ok(off)
+}
+
+/// Runs a command that only looks, without the repository's own programs.
+fn read(root: &Path, args: &[&str]) -> AppResult<String> {
+    let off = without_own_filters(root)?;
+    run(root, &off.iter().map(String::as_str).chain(args.iter().copied()).collect::<Vec<_>>())
+}
+
+/// Settings with which fetching starts a program or uses an unusual transport.
+fn runs_when_fetching(key: &str) -> bool {
+    matches!(key, "core.sshcommand" | "core.gitproxy" | "core.askpass" | "core.hookspath" | "gc.recentobjectshook")
+        || ["credential.", "protocol.", "hook."].iter().any(|p| key.starts_with(p))
+        || (key.starts_with("remote.") && [".uploadpack", ".vcs"].iter().any(|s| key.ends_with(s)))
+}
+
+/// Fetching on a timer: nobody asked for it just now, so it does less than
+/// the Fetch button. Hooks are off, and repositories that bring their own
+/// programs are left alone.
+pub fn auto_fetch(root: &Path) -> AppResult<String> {
+    if let Some((key, _)) = own_settings(root)?.iter().find(|(key, _)| runs_when_fetching(key)) {
+        return Err(AppError::Command(format!("not fetched by itself: this repository sets {key}")));
+    }
+    run(root, &["-c", "core.hooksPath=/dev/null", "-c", "protocol.ext.allow=never", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--all", "--prune", "--no-recurse-submodules"])
 }
 
 /// Git prints `/` even on Windows; paths shown in the app use the platform's separator.
@@ -166,7 +229,8 @@ pub fn parse_status(root: &Path, raw: &str) -> Status {
 }
 
 pub fn status(root: &Path) -> AppResult<Status> {
-    let raw = run(root, &["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignored=matching"])?;
+    // Looking into submodules would use their settings, which `read` does not see.
+    let raw = read(root, &["status", "--ignore-submodules=dirty", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignored=matching"])?;
     Ok(parse_status(root, &raw))
 }
 
@@ -178,6 +242,14 @@ fn relative(root: &Path, paths: &[String]) -> Vec<String> {
 }
 
 fn run_with_paths(root: &Path, args: &[&str], paths: &[String]) -> AppResult<String> {
+    with_paths(root, args, paths, run)
+}
+
+fn read_paths(root: &Path, args: &[&str], paths: &[String]) -> AppResult<String> {
+    with_paths(root, args, paths, read)
+}
+
+fn with_paths(root: &Path, args: &[&str], paths: &[String], run: fn(&Path, &[&str]) -> AppResult<String>) -> AppResult<String> {
     let rel = relative(root, paths);
     let mut all: Vec<&str> = args.to_vec();
     all.push("--");
@@ -249,17 +321,17 @@ pub fn branches(root: &Path) -> AppResult<Vec<Branch>> {
 }
 
 pub fn diff(root: &Path, path: &str, staged: bool) -> AppResult<String> {
-    let mut args = vec!["diff", "--no-ext-diff"];
+    let mut args = vec!["diff", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "--submodule=short"];
     if staged {
         args.push("--cached");
     }
-    let output = run_with_paths(root, &args, &[path.to_string()])?;
+    let output = read_paths(root, &args, &[path.to_string()])?;
     if !output.is_empty() || staged {
         return Ok(output);
     }
     // Untracked: show the whole file as added.
     let rel = relative(root, &[path.to_string()]).remove(0);
-    let out = git_command(root).args(["diff", "--no-index", "--", "/dev/null", &rel]).output()?;
+    let out = git_command(root).args(without_own_filters(root)?).args(["diff", "--no-ext-diff", "--no-textconv", "--no-index", "--", "/dev/null", &rel]).output()?;
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
@@ -294,9 +366,170 @@ pub fn log(root: &Path, limit: u32) -> AppResult<Vec<Commit>> {
         .collect())
 }
 
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileCommit {
+    pub hash: String,
+    pub subject: String,
+    pub author: String,
+    pub date: i64,
+    /// The file's path in that commit, relative to the repository.
+    pub path: String,
+}
+
+fn parse_file_log(raw: &str) -> Vec<FileCommit> {
+    raw.split('\x01')
+        .filter_map(|record| {
+            let (head, names) = record.split_once('\n')?;
+            let mut f = head.split('\0');
+            Some(FileCommit {
+                hash: f.next()?.to_string(),
+                subject: f.next()?.to_string(),
+                author: f.next()?.to_string(),
+                date: f.next()?.parse().unwrap_or(0),
+                path: names.lines().find(|l| !l.is_empty())?.to_string(),
+            })
+        })
+        .collect()
+}
+
+/// The commits that changed one file, across renames, newest first.
+pub fn file_log(root: &Path, path: &str, limit: u32) -> AppResult<Vec<FileCommit>> {
+    if run(root, &["rev-parse", "--verify", "HEAD"]).is_err() {
+        return Ok(Vec::new());
+    }
+    let count = format!("-{}", limit.min(20_000));
+    let raw = run_with_paths(root, &["log", &count, "--follow", "--name-only", "--format=%x01%H%x00%s%x00%an%x00%at"], &[path.to_string()])?;
+    Ok(parse_file_log(&raw))
+}
+
+/// A hash from the webview must be only that, never an option or a range.
+fn checked_hash(hash: &str) -> AppResult<&str> {
+    if (4..=64).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(hash)
+    } else {
+        Err(AppError::InvalidArgument("not a commit".into()))
+    }
+}
+
+/// What a commit changed in one file (its path in that commit).
+pub fn commit_diff(root: &Path, hash: &str, path: &str) -> AppResult<String> {
+    run(root, &["show", "--no-ext-diff", "--no-textconv", "--submodule=short", "--format=", "--first-parent", checked_hash(hash)?, "--", path])
+}
+
+#[derive(Serialize, Debug, PartialEq, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BlameLine {
+    pub hash: String,
+    pub author: String,
+    pub date: i64,
+    pub summary: String,
+    pub text: String,
+}
+
+/// Parses `git blame --porcelain`, which describes each commit once.
+fn parse_blame(raw: &str) -> Vec<BlameLine> {
+    let mut commits: std::collections::HashMap<String, BlameLine> = std::collections::HashMap::new();
+    let mut lines = Vec::new();
+    let mut hash = String::new();
+    for line in raw.lines() {
+        if let Some(text) = line.strip_prefix('\t') {
+            let mut entry = commits.get(&hash).cloned().unwrap_or_default();
+            entry.text = text.to_string();
+            lines.push(entry);
+            continue;
+        }
+        let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+        if key.len() >= 40 && key.bytes().all(|b| b.is_ascii_hexdigit()) {
+            hash = key.to_string();
+            commits.entry(hash.clone()).or_insert_with(|| BlameLine { hash: hash.clone(), ..Default::default() });
+        } else if let Some(entry) = commits.get_mut(&hash) {
+            match key {
+                "author" => entry.author = value.to_string(),
+                "author-time" => entry.date = value.parse().unwrap_or(0),
+                "summary" => entry.summary = value.to_string(),
+                _ => {}
+            }
+        }
+    }
+    lines
+}
+
+/// The commit that last changed each line of a file, unsaved work included.
+pub fn blame(root: &Path, path: &str) -> AppResult<Vec<BlameLine>> {
+    Ok(parse_blame(&read_paths(root, &["blame", "--no-textconv", "--porcelain"], &[path.to_string()])?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_and_blame_follow_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let git = |args: &[&str]| run(root, &[&["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"], args].concat()).unwrap();
+        git(&["init", "-q"]);
+        assert!(file_log(root, "a.txt", 10).unwrap().is_empty());
+        std::fs::write(root.join("a.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "first"]);
+        git(&["mv", "a.txt", "b c.txt"]);
+        git(&["commit", "-q", "-m", "rename"]);
+        std::fs::write(root.join("b c.txt"), "one\n2\nthree\nfour\n").unwrap();
+        git(&["commit", "-q", "-a", "-m", "second"]);
+        let path = root.join("b c.txt").display().to_string();
+        let log = file_log(root, &path, 10).unwrap();
+        assert_eq!(log.iter().map(|c| (c.subject.as_str(), c.path.as_str())).collect::<Vec<_>>(), [("second", "b c.txt"), ("rename", "b c.txt"), ("first", "a.txt")]);
+        assert!(commit_diff(root, &log[0].hash, &log[0].path).unwrap().contains("-two\n+2\n"));
+        assert!(commit_diff(root, &log[2].hash, &log[2].path).unwrap().contains("+four"));
+        assert!(commit_diff(root, "--output=x", "a").is_err());
+        std::fs::write(root.join("b c.txt"), "one\n2\nthree\nnew\n").unwrap();
+        let lines = blame(root, &path).unwrap();
+        assert_eq!(lines.iter().map(|l| (l.summary.as_str(), l.text.as_str())).take(3).collect::<Vec<_>>(), [("first", "one"), ("second", "2"), ("first", "three")]);
+        assert!(lines[3].hash.bytes().all(|b| b == b'0'));
+        assert_eq!(lines[0].author, "T");
+    }
+
+    #[test]
+    fn looking_starts_no_programs_of_the_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = &dir.path().join("r");
+        std::fs::create_dir(root).unwrap();
+        let git = |args: &[&str]| run(root, &[&["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"], args].concat()).unwrap();
+        git(&["init", "-q"]);
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+        std::fs::write(root.join(".gitattributes"), "* filter=My.X diff=x\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "first"]);
+        for (key, value) in [("core.fsmonitor", "echo x >> ../ran; false"), ("filter.My.X.clean", "echo x >> ../ran; cat"), ("filter.My.X.required", "true"), ("diff.x.textconv", "echo x >> ../ran; cat"), ("diff.x.command", "echo x >> ../ran"), ("log.showSignature", "true"), ("gpg.program", "../ran")] {
+            git(&["config", key, value]);
+        }
+        std::fs::write(root.join("a.txt"), "two\n").unwrap();
+        std::fs::write(root.join("new.txt"), "new\n").unwrap();
+        let path = root.join("a.txt").display().to_string();
+        assert_eq!(status(root).unwrap().changes.len(), 2);
+        assert!(diff(root, &path, false).unwrap().contains("-one\n+two\n"));
+        assert!(diff(root, &root.join("new.txt").display().to_string(), false).unwrap().contains("+new"));
+        assert!(blame(root, &path).unwrap()[0].hash.bytes().all(|b| b == b'0'));
+        let commits = file_log(root, &path, 5).unwrap();
+        assert!(commit_diff(root, &commits[0].hash, "a.txt").unwrap().contains("+one"));
+        assert_eq!(log(root, 5).unwrap().len(), 1);
+        assert!(!dir.path().join("ran").exists(), "a program of the repository ran");
+        // The setup is right: with the filter on it does run.
+        git(&["add", "a.txt"]);
+        assert!(dir.path().join("ran").exists());
+
+        assert!(auto_fetch(root).is_ok());
+        git(&["config", "core.sshCommand", "x"]);
+        assert!(auto_fetch(root).is_err());
+    }
+
+    #[test]
+    fn knows_common_filters() {
+        assert!(known_filter("git-lfs clean -- %f") && known_filter("git-lfs filter-process") && known_filter("\"git-crypt\" clean"));
+        assert!(!known_filter("./git-lfs clean") && !known_filter("git-lfs clean; x") && !known_filter("git-lfs $(x)") && !known_filter("git-lfsx") && !known_filter("\"C:/r/git-crypt.exe\" clean"));
+    }
 
     #[test]
     fn parses_porcelain_v2() {

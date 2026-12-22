@@ -2,7 +2,9 @@
 	import Copy from '@lucide/svelte/icons/copy';
 	import Folder from '@lucide/svelte/icons/folder';
 	import FolderPlus from '@lucide/svelte/icons/folder-plus';
+	import FileUp from '@lucide/svelte/icons/file-up';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
+	import Images from '@lucide/svelte/icons/images';
 	import Keyboard from '@lucide/svelte/icons/keyboard';
 	import Laptop from '@lucide/svelte/icons/laptop';
 	import Pencil from '@lucide/svelte/icons/pencil';
@@ -13,6 +15,7 @@
 	import Smartphone from '@lucide/svelte/icons/smartphone';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { getApp } from '#lib/app/app-context.ts';
+	import { pickOpenPath } from '#lib/app/native.ts';
 	import { pickFolder } from '#lib/app/native-project.ts';
 	import Button from '#lib/components/ui/Button.svelte';
 	import { basename } from '#lib/core/paths/paths.ts';
@@ -20,6 +23,7 @@
 	import type { PanelProps } from '#lib/workspace/registry/panel-registry.ts';
 	import { DESKTOP_PLATFORMS, net, type Invite, type PeerStatus } from './api';
 	import { defaultAccess } from './index';
+	import { backUpPhotos, sendFiles } from './send';
 	import QrScanner from './QrScanner.svelte';
 	import { sync } from './state.svelte';
 
@@ -201,6 +205,30 @@
 		await net.removeShare(name).catch(fail('Could not stop sharing'));
 	}
 
+	async function send(peer: PeerStatus) {
+		const path = await pickOpenPath({ title: `Send to ${peer.name}` });
+		if (path) await sendFiles(app, [path], () => undefined, peer);
+	}
+
+	async function setOptions(peer: PeerStatus, clipboard: boolean, allowBackup: boolean) {
+		await net.setPeerOptions(peer.id, clipboard, allowBackup).catch(fail('Could not change this'));
+	}
+
+	const autoBackup = $derived(app.settings.get('sync.photoBackup'));
+
+	async function setAutoBackup(peer: PeerStatus, on: boolean) {
+		// The computer's user agrees once; after that new photos go by themselves.
+		if (on && peer.connected && !(await backUpPhotos(app, peer))) return;
+		app.settings.set('sync.photoBackup', on ? peer.id : '');
+	}
+
+	async function changeReceiveFolder() {
+		const path = isMobile
+			? await app.dialogs.prompt({ title: 'Folder for received files', message: 'Full path of the folder.', value: status?.receiveFolder })
+			: await pickFolder('Folder for Received Files');
+		if (path) await net.setReceiveFolder(path).catch(fail('That folder cannot be used'));
+	}
+
 	const isDesktopPeer = (p: PeerStatus) => DESKTOP_PLATFORMS.has(p.platform);
 
 	/** One line on what the device can do here and what it lets this device do. */
@@ -346,6 +374,10 @@
 							{#if peer.remote.read && !peer.remote.write}
 								<Button size="sm" onclick={() => ask(peer, true)}>Ask to Edit</Button>
 							{/if}
+							<Button size="sm" onclick={() => send(peer)}><FileUp size={13} aria-hidden="true" /> Send File</Button>
+							{#if isMobile && !web && isDesktopPeer(peer)}
+								<Button size="sm" onclick={() => backUpPhotos(app, peer)}><Images size={13} aria-hidden="true" /> Back Up Photos</Button>
+							{/if}
 						</div>
 					{/if}
 
@@ -360,6 +392,25 @@
 							<span>Edit my shared folders</span>
 							<input type="checkbox" role="switch" checked={peer.allowWrite} onchange={(e) => setAccess(peer, peer.allowRead || e.currentTarget.checked, e.currentTarget.checked)} />
 						</label>
+						{#if !isDesktopPeer(peer)}
+							<label class="toggle-row">
+								<span>Back up its photos here</span>
+								<input type="checkbox" role="switch" checked={peer.allowBackup} onchange={(e) => setOptions(peer, !!peer.clipboard, e.currentTarget.checked)} />
+							</label>
+						{/if}
+					</fieldset>
+					<fieldset class="access">
+						<legend>With {peer.name}</legend>
+						<label class="toggle-row" title="Text you copy in CreaCore on one device can be pasted on the other. Turn it on there too.">
+							<span>Share the clipboard <span class="muted small">(turn it on there too)</span></span>
+							<input type="checkbox" role="switch" checked={peer.clipboard} onchange={(e) => setOptions(peer, e.currentTarget.checked, !!peer.allowBackup)} />
+						</label>
+						{#if isMobile && isDesktopPeer(peer)}
+							<label class="toggle-row">
+								<span>Back up new photos to it by itself</span>
+								<input type="checkbox" role="switch" checked={autoBackup === peer.id} onchange={(e) => { const box = e.currentTarget; void setAutoBackup(peer, box.checked).then(() => (box.checked = app.settings.get('sync.photoBackup') === peer.id)); }} />
+							</label>
+						{/if}
 					</fieldset>
 					{/if}
 
@@ -396,6 +447,18 @@
 				<div class="actions">
 					<Button size="sm" onclick={addShare}><FolderPlus size={13} aria-hidden="true" /> Share a Folder</Button>
 				</div>
+			</div>
+		</section>
+
+		<section>
+			<h3>Received files</h3>
+			<div class="card list">
+				<div class="share">
+					<Folder size={16} aria-hidden="true" />
+					<span class="grow text"><span class="path" title={status.receiveFolder}>{status.receiveFolder}</span></span>
+					<Button size="sm" onclick={changeReceiveFolder}>Change…</Button>
+				</div>
+				<p class="muted small">You are asked before anything is received.</p>
 			</div>
 		</section>
 		{/if}

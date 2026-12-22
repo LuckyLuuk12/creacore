@@ -7,7 +7,8 @@
 	import { paintState, type ToolId } from '../paint-state.svelte';
 	import type { ImageModel } from './image-model.svelte';
 	import { PAINT_TOOLS, Painter, type Point } from './painter';
-	import { clampRect, cssColor, hardenAlpha, keepAspect, rectBetween, toHex, type Rect } from './raster';
+	import { combine, invert, isSelected, outline, polygonSelection, selectionFrom, type SelectMode, type Selection } from './selection';
+	import { clampRect, cssColor, fillMask, hardenAlpha, keepAspect, rectBetween, toHex, type Rect } from './raster';
 	import ToolStrip from './ToolStrip.svelte';
 	import OptionsBar from './OptionsBar.svelte';
 	import BackgroundRemoval from './background/BackgroundRemoval.svelte';
@@ -266,8 +267,26 @@
 		}
 
 		// Selection, or the rectangle being dragged.
-		const sel = selecting ? rectBetween(selecting.from, selecting.to) : model.selection;
-		if (sel) {
+		const dragged: Selection | undefined = selecting ? rectBetween(selecting.from, selecting.to) : undefined;
+		for (const sel of [model.selection, dragged]) {
+			if (!sel) continue;
+			if (sel.mask) {
+				if (edges?.of !== sel) edges = { of: sel, lines: outline(sel) };
+				const { lines } = edges;
+				ctx.beginPath();
+				for (let i = 0; i < lines.length; i += 4) {
+					ctx.moveTo(o.x + lines[i]! * zoom, o.y + lines[i + 1]! * zoom);
+					ctx.lineTo(o.x + lines[i + 2]! * zoom, o.y + lines[i + 3]! * zoom);
+				}
+				ctx.lineWidth = 1;
+				ctx.strokeStyle = '#ffffff';
+				ctx.stroke();
+				ctx.setLineDash([4, 4]);
+				ctx.strokeStyle = '#000000';
+				ctx.stroke();
+				ctx.setLineDash([]);
+				continue;
+			}
 			const r = { x: o.x + sel.x * zoom, y: o.y + sel.y * zoom, w: sel.w * zoom, h: sel.h * zoom };
 			ctx.lineWidth = 1;
 			ctx.strokeStyle = '#ffffff';
@@ -276,6 +295,17 @@
 			ctx.strokeStyle = '#000000';
 			ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
 			ctx.setLineDash([]);
+		}
+
+		if (lasso) {
+			ctx.beginPath();
+			for (const p of lasso) ctx.lineTo(o.x + p.x * zoom, o.y + p.y * zoom);
+			ctx.lineWidth = 3;
+			ctx.strokeStyle = '#ffffff';
+			ctx.stroke();
+			ctx.lineWidth = 1;
+			ctx.strokeStyle = '#000000';
+			ctx.stroke();
 		}
 
 		// Crop frame: the rest is dimmed, with thirds and handles.
@@ -527,7 +557,8 @@
 			if (tool === 'crop') {
 				if (!model.cropRect && model.editable) {
 					if (model.floating) model.commitFloating();
-					model.cropRect = model.selection ?? fullRect();
+					const { x, y, w, h } = model.selection ?? fullRect();
+					model.cropRect = { x, y, w, h };
 					model.selection = undefined;
 				}
 			} else if (model.cropRect) model.cropRect = undefined;
@@ -637,9 +668,14 @@
 	let panning: { x: number; y: number; panX: number; panY: number } | undefined;
 	let selecting = $state<{ from: Point; to: Point } | undefined>(undefined);
 	let moving: { from: Point; x: number; y: number } | undefined;
+	/** The outline being drawn with the free-form selection. */
+	let lasso: Point[] | undefined;
+	let selectMode: SelectMode = 'new';
+	/** The edge of the last selection drawn, kept: working it out takes time on large images. */
+	let edges: { of: Selection; lines: number[] } | undefined;
 
-	function inside(p: Point, r: Rect | undefined): boolean {
-		return !!r && p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h;
+	function inside(p: Point, r: Selection | undefined): boolean {
+		return !!r && isSelected(r, p.x, p.y);
 	}
 
 	// Resizing the image by its edge handles, with the Properties panel's options.
@@ -794,15 +830,21 @@
 			cropDrag = { handle: handle ?? 'new', from: p, start };
 			return;
 		}
-		if (tool === 'select') {
-			if (inside(p, model.selection) && event.button === 0) {
+		if (tool === 'select' || tool === 'lasso' || tool === 'wand') {
+			selectMode = event.shiftKey ? 'add' : event.altKey ? 'subtract' : settings.selectMode;
+			if (tool !== 'wand' && selectMode === 'new' && inside(p, model.selection) && event.button === 0) {
 				if (!model.floating) model.liftSelection();
 				const f = model.floating!;
 				moving = { from: p, x: f.x, y: f.y };
 			} else {
 				if (model.floating) model.commitFloating();
-				model.selection = undefined;
-				selecting = { from: p, to: p };
+				if (selectMode === 'new') model.selection = undefined;
+				if (tool === 'select') selecting = { from: p, to: p };
+				else if (tool === 'lasso') lasso = [p];
+				else {
+					const { mask, bounds } = fillMask(model.imageData(), p.x, p.y, settings.tolerance, settings.contiguous);
+					if (bounds) model.selection = combine(model.selection, selectionFrom(mask, model.width, model.height), selectMode, model.width, model.height);
+				}
 			}
 			schedule();
 			return;
@@ -838,6 +880,9 @@
 			dragCrop(p, event.shiftKey);
 		} else if (selecting) {
 			selecting = { ...selecting, to: { x: Math.max(0, Math.min(model.width - 1, p.x)), y: Math.max(0, Math.min(model.height - 1, p.y)) } };
+		} else if (lasso) {
+			const last = lasso.at(-1)!;
+			if (Math.hypot(p.x - last.x, p.y - last.y) * zoom >= 2) lasso.push(p);
 		} else if (moving) {
 			model.moveFloating(moving.x + Math.round(p.x - moving.from.x), moving.y + Math.round(p.y - moving.from.y));
 		} else if (painter.active) {
@@ -856,7 +901,12 @@
 		if (selecting) {
 			const r = rectBetween(selecting.from, selecting.to);
 			selecting = undefined;
-			model.selection = r.w > 1 || r.h > 1 ? clampRect(r, model.width, model.height) : undefined;
+			if (r.w > 1 || r.h > 1) model.selection = combine(model.selection, r, selectMode, model.width, model.height);
+		}
+		if (lasso) {
+			const drawn = lasso;
+			lasso = undefined;
+			model.selection = combine(model.selection, polygonSelection(drawn, model.width, model.height), selectMode, model.width, model.height);
 		}
 		if (painter.active) painter.end();
 		schedule();
@@ -875,7 +925,7 @@
 	}
 
 	function setTool(tool: ToolId) {
-		if (model.floating && tool !== 'select') model.commitFloating();
+		if (model.floating && tool !== 'select' && tool !== 'lasso') model.commitFloating();
 		if (text) commitText();
 		if (tool === 'picker' && settings.tool !== 'picker') previousTool = settings.tool;
 		paint.update({ tool });
@@ -896,11 +946,15 @@
 			if (model.floating) model.commitFloating();
 			model.selection = { x: 0, y: 0, w: model.width, h: model.height };
 			setTool('select');
+		} else if (mod && key === 'i' && event.shiftKey && model.editable) {
+			if (model.floating) model.commitFloating();
+			model.selection = invert(model.selection, model.width, model.height);
 		} else if (mod) handled = false;
 		else if (settings.tool === 'crop' && event.key === 'Enter') applyCrop();
 		else if (settings.tool === 'crop' && event.key === 'Escape') model.cropRect = fullRect();
 		else if (event.key === 'Escape') {
 			if (resizeDrag) resizeDrag = undefined;
+			else if (lasso) lasso = undefined;
 			else if (painter.active) painter.cancel();
 			else if (model.floating) model.cancelFloating();
 			else model.selection = undefined;
@@ -917,7 +971,7 @@
 			model.moveFloating(f.x + dx, f.y + dy);
 		} else if (event.key === ' ') spaceDown = true;
 		else {
-			const tools: Record<string, ToolId> = { s: 'select', c: 'crop', p: 'pencil', b: 'brush', e: 'eraser', g: 'fill', i: 'picker', u: 'shape', t: 'text', h: 'pan', a: 'spray', m: 'marker' };
+			const tools: Record<string, ToolId> = { s: 'select', l: 'lasso', w: 'wand', c: 'crop', p: 'pencil', b: 'brush', e: 'eraser', g: 'fill', i: 'picker', u: 'shape', t: 'text', h: 'pan', a: 'spray', m: 'marker' };
 			const zooms: Record<string, () => void> = { '+': () => stepZoom(1), '=': () => stepZoom(1), '-': () => stepZoom(-1), '0': fit, '1': () => setZoom(1) };
 			if (tools[key] && model.editable) setTool(tools[key]);
 			else if (zooms[event.key]) zooms[event.key]!();
@@ -951,7 +1005,7 @@
 								: cropHover === 'ne' || cropHover === 'sw'
 									? 'nesw-resize'
 									: 'crosshair'
-			: settings.tool === 'select'
+			: settings.tool === 'select' || settings.tool === 'lasso'
 				? pointer && inside(pointer, model.selection)
 					? 'move'
 					: 'crosshair'

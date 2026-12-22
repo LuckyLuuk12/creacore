@@ -8,6 +8,7 @@ pub mod config;
 pub mod fs_api;
 pub mod identity;
 pub mod service;
+pub mod transfer;
 pub mod webrtc;
 
 #[cfg(test)]

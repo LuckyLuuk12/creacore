@@ -108,9 +108,12 @@ system.
   it shares no folders and refuses every request from the other side. Its
   key and paired devices are in this browser's IndexedDB.
 - **Size limit.** Cloudflare serves files up to 25 MiB, and the build fails
-  above it. ONNX Runtime's WebGPU build (27 MB) is over it, so the web
-  version ships the plain WebAssembly build (14 MB, `vite.config.ts`);
-  Remove Background runs on the processor there.
+  above it. ONNX Runtime's full WebGPU build (27 MB) is over it, so the web
+  version ships two others (`vite.config.ts`) and loads one: a WebGPU build
+  that needs a newer browser feature (17 MB, `WebAssembly.Suspending`:
+  Chrome and Edge 137), or the plain one (14 MB). Without that feature or a
+  suitable card, Remove Background, captions and enlarging run on the
+  processor.
 
 **Consequences.**
 - Real folders need Chrome or Edge on a computer. Firefox, Safari and

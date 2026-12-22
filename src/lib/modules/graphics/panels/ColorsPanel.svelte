@@ -10,6 +10,13 @@
 	import ColorPicker from './ColorPicker.svelte';
 	import { getApp } from '#lib/app/app-context.ts';
 	import type { PanelProps } from '#lib/workspace/registry/panel-registry.ts';
+	import FileInput from '@lucide/svelte/icons/file-input';
+	import FileOutput from '@lucide/svelte/icons/file-output';
+	import Trash from '@lucide/svelte/icons/trash-2';
+	import { pickOpenPath, pickSavePath } from '#lib/app/native.ts';
+	import { readText, writeText } from '#lib/app/native-project.ts';
+	import { basename } from '#lib/core/paths/paths.ts';
+	import { parsePalette, toGpl } from '../palettes';
 	import { DEFAULT_COLORS, paintState } from '../paint-state.svelte';
 	import { ImageModel } from '../image/image-model.svelte';
 	import { cssColor, parseHex, toHex, type Palette } from '../image/raster';
@@ -62,6 +69,39 @@
 		paint.update({ custom: [...added, ...existing].slice(0, 64) });
 	}
 
+	const saved = $derived(paint?.palette);
+
+	async function newPalette() {
+		const start = found.length ? found.map((c) => c.hex) : (s?.custom ?? []);
+		const name = await app.dialogs.prompt({ title: 'New Palette', message: found.length ? 'Starts with the colours of this image.' : 'Starts with your custom colours.', okLabel: 'Create', validate: (v) => (v.trim() ? undefined : 'Type a name') });
+		if (name) paint?.addPalette({ name: name.trim(), colors: start.length ? start : [current] });
+	}
+	async function importPalette() {
+		const path = await pickOpenPath({ title: 'Import Palette', filters: [{ name: 'Palettes', extensions: ['gpl', 'hex', 'pal', 'txt'] }] });
+		if (!path) return;
+		try {
+			paint?.addPalette(parsePalette(await readText(path), basename(path).replace(/\.[^.]+$/, '')));
+		} catch (error) {
+			app.reportError(error, 'Could not read the palette');
+		}
+	}
+	async function exportPalette() {
+		if (!saved) return;
+		const path = await pickSavePath({ title: 'Export Palette', defaultPath: `${saved.name.replace(/[\\/:*?"<>|]/g, '-')}.gpl`, filters: [{ name: 'GIMP palette', extensions: ['gpl'] }] });
+		if (!path) return;
+		try {
+			await writeText(path, toGpl(saved));
+		} catch (error) {
+			app.reportError(error, 'Could not save the palette');
+		}
+	}
+	function deletePalette() {
+		if (!paint || !saved) return;
+		const gone = $state.snapshot(saved);
+		paint.setPalette(gone.name, undefined);
+		app.notifications.notify({ severity: 'info', title: `Removed the palette "${gone.name}"`, actions: [{ label: 'Undo', run: () => paint?.addPalette(gone) }] });
+	}
+
 	/** Which colour the picker and the hex field edit. */
 	let target = $state<'primary' | 'secondary'>('primary');
 	const current = $derived(s ? s[target] : '#000000ff');
@@ -106,7 +146,8 @@
 		{ id: 'default', title: 'Default colours', colors: DEFAULT_COLORS, removable: undefined },
 		{ id: 'favorites', title: 'Favourites', colors: s?.favorites ?? [], removable: 'favorites' as const },
 		{ id: 'image', title: 'In this image', colors: found.map((f) => f.hex), removable: undefined },
-		{ id: 'custom', title: 'Custom colours', colors: s?.custom ?? [], removable: 'custom' as const }
+		{ id: 'custom', title: 'Custom colours', colors: s?.custom ?? [], removable: 'custom' as const },
+		{ id: 'palette', title: 'Saved palettes', colors: saved?.colors ?? [], removable: 'palette' as const }
 	]);
 </script>
 
@@ -172,6 +213,22 @@
 							{section.title}
 						</button>
 						{#if !collapsed}
+							{#if section.id === 'palette'}
+								<div class="palette-bar saved">
+									{#if s.palettes.length}
+										<select aria-label="Palette" value={saved?.name} onchange={(e) => paint.update({ palette: e.currentTarget.value })}>
+											{#each s.palettes as p (p.name)}<option>{p.name}</option>{/each}
+										</select>
+									{/if}
+									<button type="button" class="text-button" onclick={newPalette}><Plus size={12} aria-hidden="true" /> New</button>
+									<button type="button" class="tool" title="Import a palette file" aria-label="Import a palette file" onclick={importPalette}><FileInput size={14} /></button>
+									{#if saved}
+										<button type="button" class="tool" title="Add the current colour" aria-label="Add the current colour" onclick={() => paint.setPalette(saved.name, [...saved.colors, current])}><Plus size={14} /></button>
+										<button type="button" class="tool" title="Export this palette (for Blockbench, GIMP and others)" aria-label="Export this palette" onclick={exportPalette}><FileOutput size={14} /></button>
+										<button type="button" class="tool" title="Remove this palette" aria-label="Remove this palette" onclick={deletePalette}><Trash size={14} /></button>
+									{/if}
+								</div>
+							{/if}
 							{#if section.id === 'image' && model}
 								<div class="palette-bar">
 									<div class="sizes" role="radiogroup" aria-label="Number of colours">
@@ -205,7 +262,8 @@
 											onmousedown={(e) => {
 												if (e.button === 1 && section.removable) {
 													e.preventDefault();
-													paint.removeFrom(section.removable, color);
+													if (section.removable === 'palette') paint.setPalette(saved!.name, saved!.colors.filter((c) => c !== color));
+													else paint.removeFrom(section.removable, color);
 												}
 											}}
 											onclick={(e) => pick(color, e)}
@@ -215,7 +273,7 @@
 								</div>
 							{:else}
 								<p class="empty">
-									{section.id === 'image' ? (model ? 'No colours yet.' : 'Open an image.') : section.id === 'favorites' ? 'Use Favourite to keep the primary colour here.' : 'Use Custom to add the primary colour.'}
+									{section.id === 'image' ? (model ? 'No colours yet.' : 'Open an image.') : section.id === 'favorites' ? 'Use Favourite to keep the primary colour here.' : section.id === 'palette' ? 'Make a palette, or import one from a .gpl, .hex or .pal file.' : 'Use Custom to add the primary colour.'}
 								</p>
 							{/if}
 						{/if}
@@ -227,6 +285,18 @@
 {/if}
 
 <style>
+	.saved {
+		flex-wrap: wrap;
+	}
+	.saved select {
+		flex: 1 1 100px;
+		min-width: 0;
+		border: var(--cc-border-width) solid var(--cc-border);
+		border-radius: var(--cc-radius-sm);
+		background: var(--cc-bg-input);
+		color: var(--cc-fg);
+		font: inherit;
+	}
 	.palette-bar {
 		display: flex;
 		flex-wrap: wrap;

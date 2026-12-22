@@ -214,7 +214,7 @@
 									{@const hex = normalizeColor(value)}
 									<label class="swatch" style:--swatch={value} title="Pick a color">
 										<input
-											type="color"
+											type="color" list="cc-palette"
 											value={hex.hex}
 											oninput={(e) => setToken(token, withAlpha(e.currentTarget.value, hex.alpha))}
 											aria-label="{token.name} color"

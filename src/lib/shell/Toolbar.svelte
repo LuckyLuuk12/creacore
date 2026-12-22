@@ -7,6 +7,7 @@
 	import { evaluateWhen } from '#lib/core/context/when.ts';
 	import type { ToolbarItem } from '#lib/core/toolbar/toolbar-registry.ts';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
+	import ButtonPlace from './customize/ButtonPlace.svelte';
 	import ContainerMenu from './customize/ContainerMenu.svelte';
 	import CustomizableZone from './customize/CustomizableZone.svelte';
 	import { setToolbarOrientation } from './toolbar-context';
@@ -35,21 +36,23 @@
 </script>
 
 {#snippet render(entry: ToolbarItem)}
-	{#if entry.component}
-		{@const Widget = entry.component}
-		<Widget />
-	{:else if entry.command}
-		{@const command = app.commands.get(entry.command)}
-		<IconButton
-			icon={entry.icon ?? command?.icon ?? Command}
-			label={entry.label}
-			size={orientation === 'vertical' ? 20 : 16}
-			active={!!entry.toggled && evaluateWhen(entry.toggled, app.context)}
-			shortcut={app.keybindings.labelFor(entry.command)}
-			disabled={!app.commands.isEnabled(entry.command)}
-			onclick={() => app.run(entry.command!, ...(entry.args ?? []))}
-		/>
-	{/if}
+	<ButtonPlace id={entry.id} label={entry.label}>
+		{#if entry.component}
+			{@const Widget = entry.component}
+			<Widget />
+		{:else if entry.command}
+			{@const command = app.commands.get(entry.command)}
+			<IconButton
+				icon={entry.icon ?? command?.icon ?? Command}
+				label={entry.label}
+				size={orientation === 'vertical' ? 20 : 16}
+				active={!!entry.toggled && evaluateWhen(entry.toggled, app.context)}
+				shortcut={app.keybindings.labelFor(entry.command)}
+				disabled={!app.commands.isEnabled(entry.command)}
+				onclick={() => app.run(entry.command!, ...(entry.args ?? []))}
+			/>
+		{/if}
+	</ButtonPlace>
 {/snippet}
 
 {#snippet toolbarActions()}
@@ -141,5 +144,14 @@
 		width: 36px;
 		height: 36px;
 		border-radius: var(--cc-radius-md);
+	}
+	/* With text the buttons are rows of one width. */
+	.toolbar.vertical :global(.cc-zone-item:has(.with-text)) {
+		align-self: stretch;
+		padding: 0 4px;
+	}
+	.toolbar.vertical :global(.cc-icon-button.with-text) {
+		flex: 1;
+		justify-content: flex-start;
 	}
 </style>

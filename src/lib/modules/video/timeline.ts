@@ -10,7 +10,9 @@
  */
 
 import { baseSize, effectsOf, place, transformOf, type Effects, type Transform } from './layout';
+import type { Captions } from './captions';
 import type { TextStyle } from './text';
+import { keyedAt, motionPoints, splitKeys, withKey, type Animation, type Key, type MotionPoint } from './motion';
 
 export type AssetKind = 'video' | 'audio' | 'image';
 export type TrackKind = 'video' | 'audio';
@@ -25,6 +27,8 @@ export interface Asset {
 	width: number;
 	height: number;
 	hasAudio: boolean;
+	/** Where the file is seen from the project file, to find it back when the folder was moved. */
+	near?: string;
 }
 
 export interface VolumePoint {
@@ -55,6 +59,18 @@ export interface Clip {
 	text?: TextStyle;
 	/** Sound: bass, mids and treble in decibels (0 unchanged). */
 	eq?: Partial<Equalizer>;
+	/** Sound: less background noise, and the same loudness throughout. */
+	cleanup?: Cleanup;
+	/** Pictures: place, size, turn and opacity over time (`motion.ts`), sorted by time. */
+	keys?: Key[];
+	/** Pictures: how the clip comes in. Right after another clip this is the transition between them. */
+	enter?: Animation;
+	leave?: Animation;
+}
+
+export interface Cleanup {
+	denoise?: boolean;
+	even?: boolean;
 }
 
 /** Bass below 250 Hz, mids, treble above 4 kHz; in decibels. */
@@ -93,6 +109,8 @@ export interface Project {
 	tracks: Track[];
 	assets: Asset[];
 	clips: Clip[];
+	/** Spoken text, shown over everything (`captions.ts`). */
+	captions?: Captions;
 }
 
 export const PROJECT_EXTENSION = 'ccvideo';
@@ -225,9 +243,77 @@ export function addText(p: Project, start: number, text: TextStyle): { project: 
 }
 
 /** Changes the transform of the picture clips among `ids` (`change` gets each one's current transform). */
-export function setTransform(p: Project, ids: Iterable<string>, change: (t: Transform, c: Clip) => Transform): Project {
+export function setTransform(p: Project, ids: Iterable<string>, change: (t: Transform, c: Clip) => Transform, time?: number): Project {
 	const targets = new Set(ids);
-	return { ...p, clips: p.clips.map((c) => (targets.has(c.id) && isPicture(p, c) ? { ...c, transform: change(transformOf(c.transform), c) } : c)) };
+	return {
+		...p,
+		clips: p.clips.map((c) => {
+			if (!targets.has(c.id) || !isPicture(p, c)) return c;
+			if (!c.keys?.length) return { ...c, transform: change(transformOf(c.transform), c) };
+			// A picture that moves changes at the playhead only.
+			const t = Math.min(clipLength(c), Math.max(0, (time ?? c.start) - c.start));
+			const now = keyedAt(c, t);
+			const next = change(now, c);
+			// A crop is the same for the whole clip, and comes with a shift that keeps the picture in place.
+			if (JSON.stringify(next.crop) !== JSON.stringify(now.crop)) {
+				const [dx, dy] = [next.x - now.x, next.y - now.y];
+				return { ...c, transform: { ...transformOf(c.transform), crop: next.crop }, keys: c.keys.map((k) => ({ ...k, x: k.x + dx, y: k.y + dy })) };
+			}
+			return { ...c, transform: next, keys: withKey(c.keys, t, next) };
+		})
+	};
+}
+
+/** Adds a keyframe at `time` (or the first one), or changes how it goes on from there. */
+export function addKey(p: Project, ids: Iterable<string>, time: number, ease?: Key['ease']): Project {
+	const targets = new Set(ids);
+	return {
+		...p,
+		clips: p.clips.map((c) => {
+			if (!targets.has(c.id) || !isPicture(p, c)) return c;
+			const t = Math.min(clipLength(c), Math.max(0, time - c.start));
+			return { ...c, keys: withKey(c.keys, t, keyedAt(c, t), ease) };
+		})
+	};
+}
+
+/** Removes keyframes; without any left the picture stays as the last one had it. */
+export function removeKeys(p: Project, ids: Iterable<string>, which: (k: Key, c: Clip) => boolean): Project {
+	const targets = new Set(ids);
+	return {
+		...p,
+		clips: p.clips.map((c) => {
+			if (!targets.has(c.id) || !c.keys?.length) return c;
+			const keys = c.keys.filter((k) => !which(k, c));
+			if (keys.length) return { ...c, keys };
+			return { ...c, keys: undefined, transform: keyedAt(c, c.keys.at(-1)!.t) };
+		})
+	};
+}
+
+/** Sets how pictures come in or go out. */
+export function setAnimation(p: Project, ids: Iterable<string>, side: 'enter' | 'leave', animation: Animation | undefined): Project {
+	const targets = new Set(ids);
+	return { ...p, clips: p.clips.map((c) => (targets.has(c.id) && isPicture(p, c) ? { ...c, [side]: animation } : c)) };
+}
+
+export function setCleanup(p: Project, ids: Iterable<string>, changes: Cleanup): Project {
+	const targets = new Set(ids);
+	return { ...p, clips: p.clips.map((c) => (targets.has(c.id) && trackOf(p, c)?.kind === 'audio' ? { ...c, cleanup: { ...c.cleanup, ...changes } } : c)) };
+}
+
+/**
+ * How much longer clips stay in the picture because the next clip on their
+ * track comes in over them: seconds by clip id.
+ */
+export function holds(p: Project): Map<string, number> {
+	const out = new Map<string, number>();
+	for (const next of p.clips) {
+		if (!next.enter || !(next.enter.seconds > 0) || !isPicture(p, next)) continue;
+		const before = p.clips.find((c) => c.trackId === next.trackId && c.id !== next.id && Math.abs(clipEnd(c) - next.start) < 0.02);
+		if (before && !before.leave && !before.effects?.fadeOut) out.set(before.id, Math.min(next.enter.seconds, clipLength(next)));
+	}
+	return out;
 }
 
 export function setEffects(p: Project, ids: Iterable<string>, effects: Partial<Effects>): Project {
@@ -365,25 +451,93 @@ export function split(p: Project, ids: Iterable<string>, time: number): { projec
 			clips.push(c);
 			continue;
 		}
-		const at = c.in + (time - c.start) * c.speed;
-		const offset = time - c.start;
-		let link: string | undefined;
-		if (c.link) {
-			link = links.get(c.link) ?? newId('l');
-			links.set(c.link, link);
-		}
-		const second: Clip = {
+		const [first, second] = halves(c, time, links);
+		clips.push(first, second);
+		right.push(second.id);
+	}
+	return { project: { ...p, clips }, ids: right };
+}
+
+/** A clip as two, cut at `time`. `links` keeps the right halves of linked clips linked. */
+function halves(c: Clip, time: number, links: Map<string, string>): [Clip, Clip] {
+	const at = c.in + (time - c.start) * c.speed;
+	const offset = time - c.start;
+	let link: string | undefined;
+	if (c.link) {
+		link = links.get(c.link) ?? newId('l');
+		links.set(c.link, link);
+	}
+	return [
+		{
+			...c,
+			out: at,
+			envelope: splitEnvelope(c, offset, 'left'),
+			...(c.keys ? { keys: splitKeys(c, offset, 'left') } : {}),
+			...(c.leave ? { leave: undefined } : {}),
+			...(c.effects?.fadeOut ? { effects: { ...c.effects, fadeOut: 0 } } : {})
+		},
+		{
 			...c,
 			id: newId('c'),
 			start: time,
 			in: at,
 			link,
-			envelope: splitEnvelope(c, offset, 'right')
-		};
-		clips.push({ ...c, out: at, envelope: splitEnvelope(c, offset, 'left') }, second);
-		right.push(second.id);
+			envelope: splitEnvelope(c, offset, 'right'),
+			...(c.keys ? { keys: splitKeys(c, offset, 'right') } : {}),
+			...(c.enter ? { enter: undefined } : {}),
+			...(c.effects?.fadeIn ? { effects: { ...c.effects, fadeIn: 0 } } : {})
+		}
+	];
+}
+
+export interface Range {
+	start: number;
+	end: number;
+}
+
+/** Takes stretches of time out of every track; what comes after moves up. */
+export function cutOut(p: Project, ranges: readonly Range[]): Project {
+	// Cuts next to the edge of a clip go to the edge, so no slivers stay.
+	const edges = p.clips.flatMap((c) => [c.start, clipEnd(c)]);
+	const snapped = (t: number) => {
+		const near = edges.reduce((best, e) => (Math.abs(e - t) < Math.abs(best - t) ? e : best), Infinity);
+		return Math.abs(near - t) < MIN_CLIP ? near : t;
+	};
+	const merged: Range[] = [];
+	for (const r of ranges.map((r) => ({ start: Math.max(0, snapped(r.start)), end: snapped(r.end) })).sort((a, b) => a.start - b.start)) {
+		const last = merged.at(-1);
+		if (r.end - r.start < 1e-3) continue;
+		if (last && r.start <= last.end) last.end = Math.max(last.end, r.end);
+		else merged.push(r);
 	}
-	return { project: { ...p, clips }, ids: right };
+	if (!merged.length) return p;
+	let clips = p.clips;
+	let captions = p.captions?.items;
+	// From the back, so the times of the ones before stay right.
+	for (const { start, end } of merged.reverse()) {
+		const links = new Map<string, string>();
+		clips = clips.flatMap((c) => {
+			const parts: Clip[] = [];
+			let rest: Clip | undefined = c;
+			if (c.start < start && clipEnd(c) > start) {
+				const [left, right] = halves(c, start, new Map());
+				parts.push(left);
+				// The part after the gap is no longer linked to the part before it.
+				rest = clipEnd(c) > end ? { ...right, link: c.link } : undefined;
+			} else if (clipEnd(c) <= start) return [c];
+			if (rest && rest.start < end) rest = clipEnd(rest) > end ? halves(rest, end, links)[1] : undefined;
+			if (rest) parts.push({ ...rest, start: rest.start - (end - start) });
+			return parts.filter((k) => clipLength(k) > 1e-3);
+		});
+		const moved = (t: number) => (t <= start ? t : t < end ? start : t - (end - start));
+		// Captions of a file follow its clips; the others are tied to the timeline.
+		captions = captions?.flatMap((c) => {
+			if (c.assetId) return [c];
+			const next = { ...c, in: moved(c.in), out: moved(c.out) };
+			return next.out - next.in < MIN_CLIP ? [] : [next];
+		});
+	}
+	return { ...p, clips, ...(p.captions && captions ? { captions: { ...p.captions, items: captions } } : {}) };
 }
 
 /** Volume points on one side of a cut, with a point at the cut so the curve stays as it was. */
@@ -438,7 +592,7 @@ export function trimStart(p: Project, id: string, time: number): Project {
 		clips: p.clips.map((x) => {
 			if (!ids.has(x.id)) return x;
 			const d = Math.max(delta, -x.in / x.speed);
-			return { ...x, start: x.start + d, in: x.in + d * x.speed, envelope: x.envelope.map((v) => ({ ...v, t: v.t - d })) };
+			return { ...x, start: x.start + d, in: x.in + d * x.speed, envelope: x.envelope.map((v) => ({ ...v, t: v.t - d })), ...(x.keys ? { keys: x.keys.map((k) => ({ ...k, t: k.t - d })) } : {}) };
 		})
 	};
 }
@@ -468,7 +622,7 @@ export function setSpeed(p: Project, ids: Iterable<string>, speed: number): Proj
 		clips: p.clips.map((c) => {
 			if (!targets.has(c.id)) return c;
 			const ratio = c.speed / s;
-			return { ...c, speed: s, envelope: c.envelope.map((v) => ({ ...v, t: v.t * ratio })) };
+			return { ...c, speed: s, envelope: c.envelope.map((v) => ({ ...v, t: v.t * ratio })), ...(c.keys ? { keys: c.keys.map((k) => ({ ...k, t: k.t * ratio })) } : {}) };
 		})
 	};
 }
@@ -514,6 +668,18 @@ export function activeAt(p: Project, time: number): Clip[] {
 	return p.clips
 		.filter((c) => !trackOf(p, c)?.off && time >= c.start && time < clipEnd(c))
 		.sort((a, b) => (order.get(b.trackId) ?? 0) - (order.get(a.trackId) ?? 0) || b.start - a.start);
+}
+
+/** As `activeAt`, with the pictures that stay under the next one while it comes in. */
+export function shownAt(p: Project, time: number, held = holds(p)): Clip[] {
+	const active = activeAt(p, time);
+	if (!held.size) return active;
+	const under = p.clips.filter((c) => {
+		const end = clipEnd(c);
+		return time >= end && time < end + (held.get(c.id) ?? 0) && !trackOf(p, c)?.off && !active.includes(c);
+	});
+	const order = new Map(p.tracks.map((t, i) => [t.id, i]));
+	return under.length ? [...active, ...under].sort((a, b) => (order.get(b.trackId) ?? 0) - (order.get(a.trackId) ?? 0) || b.start - a.start) : active;
 }
 
 /** Position in the clip's source at timeline `time`. */
@@ -566,6 +732,8 @@ export interface ExportGeometry {
 	blur: number;
 	fadeIn: number;
 	fadeOut: number;
+	/** Movement in the clip's own time; `width` and `height` are then its largest size. */
+	motion?: MotionPoint[];
 }
 
 export interface ExportClip {
@@ -580,6 +748,10 @@ export interface ExportClip {
 	envelope: VolumePoint[];
 	geometry?: ExportGeometry;
 	eq?: Equalizer;
+	/** Seconds the picture stays after its end, under the next one coming in. */
+	hold?: number;
+	denoise?: boolean;
+	even?: boolean;
 }
 
 /** Largest side the export scales a picture to, so a huge zoom cannot exhaust memory. */
@@ -597,6 +769,7 @@ export function flatten(
 ): { width: number; height: number; fps: number; duration: number; clips: ExportClip[] } {
 	const videoTracks = p.tracks.filter((t) => t.kind === 'video');
 	const clips: ExportClip[] = [];
+	const held = holds(p);
 	const frame = { width: p.width, height: p.height };
 	for (const c of p.clips) {
 		const track = trackOf(p, c);
@@ -608,10 +781,13 @@ export function flatten(
 		const known = drawn ? true : (asset?.width ?? 0) > 0 && (asset?.height ?? 0) > 0;
 		// Pictures of unknown size are fitted into the frame by FFmpeg itself.
 		if (track.kind === 'video' && known) {
-			const t = transformOf(c.transform);
+			let t = transformOf(c.transform);
 			const e = effectsOf(c.effects);
 			const size = drawn ? { width: drawn.width, height: drawn.height } : { width: asset!.width, height: asset!.height };
-			const at = place(frame, baseSize(frame, size, !drawn), t);
+			const base = baseSize(frame, size, !drawn);
+			const motion = motionPoints(c, clipLength(c), frame, base);
+			if (motion) t = { ...t, scale: motion.biggest, rotation: 0, opacity: 1 };
+			const at = place(frame, base, t);
 			const { left, top, right, bottom } = t.crop;
 			geometry = {
 				cropX: left,
@@ -626,7 +802,8 @@ export function flatten(
 				opacity: t.opacity,
 				flipH: t.flipH,
 				flipV: t.flipV,
-				...e
+				...e,
+				...(motion ? { motion: motion.points } : {})
 			};
 		}
 		clips.push({
@@ -640,7 +817,10 @@ export function flatten(
 			speed: c.speed,
 			volume: c.volume,
 			envelope: c.envelope,
-			eq: track.kind === 'audio' && c.eq ? eqOf(c) : undefined
+			eq: track.kind === 'audio' && c.eq ? eqOf(c) : undefined,
+			...(held.has(c.id) ? { hold: held.get(c.id) } : {}),
+			...(track.kind === 'audio' && c.cleanup?.denoise ? { denoise: true } : {}),
+			...(track.kind === 'audio' && c.cleanup?.even ? { even: true } : {})
 		});
 	}
 	return { width: p.width, height: p.height, fps: p.fps, duration: projectLength(p), clips };
@@ -653,6 +833,7 @@ export function parseProject(text: string): Project {
 		throw new Error('This is not a CreaCore video project');
 	}
 	const base = emptyProject();
+	const captions = Array.isArray(data.captions?.items) ? { captions: { ...data.captions, style: data.captions.style ?? {}, items: data.captions.items.filter((c) => typeof c?.text === 'string' && c.out > c.in) } } : {};
 	return {
 		version: 1,
 		width: Number(data.width) || base.width,
@@ -660,7 +841,8 @@ export function parseProject(text: string): Project {
 		fps: Number(data.fps) || base.fps,
 		tracks: Array.isArray(data.tracks) && data.tracks.length ? data.tracks : base.tracks,
 		assets: data.assets,
-		clips: data.clips.map((c) => ({ ...c, speed: c.speed || 1, volume: c.volume ?? 1, envelope: c.envelope ?? [] }))
+		clips: data.clips.map((c) => ({ ...c, speed: c.speed || 1, volume: c.volume ?? 1, envelope: c.envelope ?? [] })),
+		...captions
 	};
 }
 

@@ -42,6 +42,7 @@ const LANGUAGES: LanguageEntry[] = [
 	{ id: 'toml', label: 'TOML', extensions: ['toml'], names: ['cargo.lock'], load: () => legacy('toml', () => import('@codemirror/legacy-modes/mode/toml')) },
 	{ id: 'shell', label: 'Shell', extensions: ['sh', 'bash', 'zsh'], names: ['.bashrc', '.zshrc', '.profile'], load: () => legacy('shell', () => import('@codemirror/legacy-modes/mode/shell')) },
 	{ id: 'powershell', label: 'PowerShell', extensions: ['ps1', 'psm1', 'psd1'], load: () => legacy('powerShell', () => import('@codemirror/legacy-modes/mode/powershell')) },
+	{ id: 'http', label: 'HTTP Requests', extensions: ['http', 'rest'], load: () => legacy('http', () => import('@codemirror/legacy-modes/mode/http')) },
 	{ id: 'lua', label: 'Lua', extensions: ['lua'], load: () => legacy('lua', () => import('@codemirror/legacy-modes/mode/lua')) },
 	{ id: 'ruby', label: 'Ruby', extensions: ['rb'], names: ['gemfile', 'rakefile'], load: () => legacy('ruby', () => import('@codemirror/legacy-modes/mode/ruby')) },
 	{ id: 'swift', label: 'Swift', extensions: ['swift'], load: () => legacy('swift', () => import('@codemirror/legacy-modes/mode/swift')) },

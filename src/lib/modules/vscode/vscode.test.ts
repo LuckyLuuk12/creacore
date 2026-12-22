@@ -23,7 +23,8 @@ describe('VS Code extensions', () => {
 		expect(parseJsonc('{ // c\n "a": "x // y", /* z */ "b": [1, 2,], }')).toEqual({ a: 'x // y', b: [1, 2] });
 		expect(localize({ title: '%cmd.title%', n: 1 }, { 'cmd.title': 'Say Hi' })).toEqual({ title: 'Say Hi', n: 1 });
 		expect(keybinding('ctrl+shift+k')).toBe('Mod+Shift+K');
-		expect(keybinding('ctrl+k ctrl+t')).toBeUndefined();
+		expect(keybinding('ctrl+k ctrl+t')).toBe('Mod+K Mod+T');
+		expect(keybinding('ctrl+k ctrl+nope')).toBeUndefined();
 		expect(normalize('./a/../b//c.js')).toBe('b/c.js');
 	});
 
@@ -83,6 +84,6 @@ describe('VS Code extension host', () => {
 		expect(languageIdOf('/a/run.sh')).toBe('shellscript');
 		expect(languageIdOf('/a/x.foo', [{ id: 'foo', extensions: ['.foo'] }])).toBe('foo');
 		expect(plainSnippet('for (${1:i} = 0; $1 < ${2:n}; $0)')).toBe('for (i = 0;  < n; )');
-		expect(toCodeMirrorSnippet('fn ${1:name}(${2}) {$0}')).toBe('fn ${name}(${}) {${}}');
+		expect(toCodeMirrorSnippet('fn ${1:name}(${2}) {$0}')).toBe('fn ${1:name}(${2}) \\{${0}\\}');
 	});
 });

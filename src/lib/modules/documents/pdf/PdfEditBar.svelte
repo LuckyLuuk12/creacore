@@ -189,11 +189,11 @@
 
 		<Hideable id="documents.edit.style" label="Style">
 			<label class="swatch" title={isText ? 'Text colour' : hasStroke ? 'Line colour' : 'Colour'}>
-				<input type="color" value={value.color} {disabled} onchange={(e) => set({ color: e.currentTarget.value })} />
+				<input type="color" list="cc-palette" value={value.color} {disabled} onchange={(e) => set({ color: e.currentTarget.value })} />
 			</label>
 			{#if hasFill}
 				<label class="swatch fill" class:none={!value.fill} title="Fill colour">
-					<input type="color" value={value.fill || '#ffffff'} {disabled} onchange={(e) => set({ fill: e.currentTarget.value })} />
+					<input type="color" list="cc-palette" value={value.fill || '#ffffff'} {disabled} onchange={(e) => set({ fill: e.currentTarget.value })} />
 				</label>
 				<button type="button" class="text-button" {disabled} title="No fill" aria-pressed={!value.fill} onclick={() => set({ fill: '' })}>No fill</button>
 			{/if}

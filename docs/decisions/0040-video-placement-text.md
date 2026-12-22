@@ -63,4 +63,5 @@ text and simple effects.
 
 **Consequences.** Projects saved before keep working (no transform means
 fitted, as before). Very loud settings clip, as they would anywhere.
-Not done: keyframed motion, transitions between clips, text animation.
+Not done here: keyframed motion, transitions between clips, text animation
+(added later, ADR 0048).

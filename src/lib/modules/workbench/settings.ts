@@ -8,6 +8,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'workbench.startupWorkspace': string;
 		'workbench.restoreEditors': boolean;
 		'workbench.statusBar.visible': boolean;
+		'workbench.tooltipDelay': number;
 		'workbench.sidePanelTabs': boolean;
 		'workbench.toolbar.visible': boolean;
 		'workbench.toolbar.position': 'left' | 'right' | 'top';
@@ -54,6 +55,14 @@ export const workbenchSettings = (app: Application): AnySettingDefinition[] => [
 			{ value: 'system', label: 'System' },
 			...app.theme.themes().map((t) => ({ value: t.id, label: t.label }))
 		]
+	},
+	{
+		key: 'workbench.tooltipDelay',
+		title: 'Tooltip Delay',
+		description: 'Milliseconds before the tooltip of an icon button shows. Things that already show text take a little longer.',
+		category: 'Appearance',
+		type: 'number',
+		default: 60
 	},
 	{
 		key: 'workbench.sidePanelTabs',

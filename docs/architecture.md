@@ -200,8 +200,8 @@ Bindings are normalized to forms such as `ctrl+shift+p`. `mod` means Cmd on
 macOS and Ctrl elsewhere. Keys are matched on the physical `event.code`, so
 layouts behave consistently. While an input has focus, plain typing keys are
 not intercepted. User overrides are stored in the `workbench.keybindings`
-setting and edited in the Keyboard Shortcuts editor. Chords such as
-`ctrl+k ctrl+s` are not supported yet.
+setting and edited in the Keyboard Shortcuts editor. A shortcut can have two
+steps, such as `ctrl+k ctrl+s`; the second key has three seconds to follow.
 
 ## Shell
 
@@ -245,6 +245,13 @@ toolbar, the body, the status bar.
   listings and reads resolve paths inside zip-based archives (ADR 0021);
 - `account_helper`, `account_sign_in`, `account_sign_in_token`,
   `account_sign_out`, `git_publish`, `git_remotes` (ADR 0019);
+- `search_start`, `search_cancel` (Find in Files; ADR 0045);
+- `folder_usage`, `folder_duplicates`, `file_write_part`, `http_send`
+  (File Tools, Recorder, API Client; ADR 0049);
+- `git_file_log`, `git_commit_diff`, `git_blame` (history of one file);
+- `video_speech_samples`, `video_preview_copy` (ADR 0048);
+- `net_*` for the Devices panel and `clipboard_set_text` (ADR 0043). Other
+  devices never reach these: they can only make the requests listed there;
 - `updater_configured`, `updater_available`;
 - `open_devtools`.
 

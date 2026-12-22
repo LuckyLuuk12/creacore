@@ -130,6 +130,23 @@ export async function writeBytes(path: string, bytes: Uint8Array): Promise<void>
 	await invoke('file_write_bytes', bytes, { headers: { 'x-path': encodeURIComponent(path) } });
 }
 
+/** A file that is written in parts, at any place in it (recordings). */
+export interface FileStream {
+	write(position: number, bytes: Uint8Array): Promise<void>;
+	close(): Promise<void>;
+	/** Stops writing and leaves nothing behind where that is possible. */
+	abort(): Promise<void>;
+}
+
+export async function openStream(path: string): Promise<FileStream> {
+	if (isRemotePath(path) || isDemo(path)) throw remoteUnsupported('Recording');
+	if (!isTauri()) return web.openStream(path);
+	const send = (position: number, bytes: Uint8Array, create = false) =>
+		invoke<void>('file_write_part', bytes, { headers: { 'x-path': encodeURIComponent(path), 'x-position': String(position), 'x-create': create ? '1' : '0' } });
+	await send(0, new Uint8Array(), true);
+	return { write: (position, bytes) => send(position, bytes), close: async () => {}, abort: async () => {} };
+}
+
 /** Raw bytes of a file (also inside a browsed archive). */
 export async function readBytes(path: string): Promise<ArrayBuffer> {
 	if (isRemotePath(path)) return remoteReadBytes(path);
@@ -334,7 +351,22 @@ export interface GitCommit {
 	date: number;
 }
 
+export interface GitFileCommit extends GitCommit {
+	/** The file's path in that commit (it may have been renamed since), relative to the repository. */
+	path: string;
+}
+
+export interface GitBlameLine {
+	hash: string;
+	author: string;
+	date: number;
+	summary: string;
+	text: string;
+}
+
 export type GitRemoteAction =
+	/** On a timer: never starts programs the repository itself names. */
+	| 'autoFetch'
 	| 'fetch'
 	| 'pull'
 	| 'pullRebase'
@@ -364,6 +396,14 @@ export const git = {
 	branches: (root: string) => (isTauri() ? invoke<GitBranch[]>('git_branches', { root }) : viaWeb((g) => g.branches(root))),
 	diff: (root: string, path: string, staged: boolean) => (isTauri() ? invoke<string>('git_diff', { root, path, staged }) : viaWeb((g) => g.diff(root, path, staged))),
 	log: (root: string, limit = 50) => (isTauri() ? invoke<GitCommit[]>('git_log', { root, limit }) : viaWeb((g) => g.log(root, limit))),
+	/** The commits that changed one file, newest first. */
+	fileLog: (root: string, path: string, limit = 200) =>
+		isTauri() ? invoke<GitFileCommit[]>('git_file_log', { root, path, limit }) : viaWeb((g) => g.fileLog(root, path, limit)),
+	/** What a commit changed in one file. */
+	commitDiff: (root: string, hash: string, path: string) =>
+		isTauri() ? invoke<string>('git_commit_diff', { root, hash, path }) : viaWeb((g) => g.commitDiff(root, hash, path)),
+	/** Desktop only: who last changed each line. */
+	blame: (root: string, path: string) => invoke<GitBlameLine[]>('git_blame', { root, path }),
 	remote: (root: string, action: GitRemoteAction, branch?: string) =>
 		isTauri() ? invoke<string>('git_remote', { root, action, branch }) : viaWeb((g) => g.remote(root, action, branch)),
 	remotes: (root: string) => (isTauri() ? invoke<{ name: string; url: string }[]>('git_remotes', { root }) : viaWeb((g) => g.remotes(root))),

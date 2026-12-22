@@ -56,6 +56,7 @@ export async function refreshSystemClipboard(app: Application): Promise<string[]
 /** Context keys for the explorer's context menu, set right before it opens. */
 export function setExplorerContext(app: Application, row: Row | undefined, count: number): void {
 	app.context.set('explorerItem', !!row);
+	app.context.set('explorerPath', row && row.kind !== 'group' ? row.path : app.project.root);
 	app.context.set('explorerIsFolder', row?.kind === 'folder');
 	app.context.set('explorerIsFile', row?.kind === 'file');
 	app.context.set('explorerIsGroup', row?.kind === 'group');

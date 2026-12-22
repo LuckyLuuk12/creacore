@@ -40,6 +40,8 @@ export interface NotifyOptions {
 	timeout?: number;
 	/** Record in the notification center only. */
 	silent?: boolean;
+	/** Runs once when it is dismissed (also right after one of its actions). */
+	onClose?: () => void;
 }
 
 export interface NotificationHandle {
@@ -85,6 +87,7 @@ export class NotificationService {
 	#nextId = 1;
 	#timers = new Map<number, ReturnType<typeof setTimeout>>();
 	#controllers = new Map<number, AbortController>();
+	#closers = new Map<number, () => void>();
 	#tracker = new ChangeTracker();
 	#onDidAdd = new Emitter<Notification>();
 
@@ -120,6 +123,7 @@ export class NotificationService {
 			read: false
 		};
 		this.#items = [notification, ...this.#items].slice(0, MAX_HISTORY);
+		if (options.onClose) this.#closers.set(notification.id, options.onClose);
 		const timeout = options.timeout ?? DEFAULT_TIMEOUTS[severity];
 		if (notification.toast && timeout > 0) this.#scheduleHide(notification.id, timeout);
 		this.#changed();
@@ -205,12 +209,15 @@ export class NotificationService {
 		const before = this.#items.length;
 		this.#items = this.#items.filter((n) => n.id !== id);
 		if (this.#items.length !== before) this.#changed();
+		this.#closed([id]);
 	}
 
 	clearAll(): void {
 		for (const n of this.#items) if (!n.progress) this.#clearTimer(n.id);
+		const gone = this.#items.filter((n) => !n.progress).map((n) => n.id);
 		this.#items = this.#items.filter((n) => n.progress);
 		this.#changed();
+		this.#closed(gone);
 	}
 
 	markAllRead(): void {
@@ -227,6 +234,14 @@ export class NotificationService {
 	releaseToast(id: number, delay = 3000): void {
 		const n = this.#items.find((x) => x.id === id);
 		if (n?.toast && !n.progress && n.severity !== 'error') this.#scheduleHide(id, delay);
+	}
+
+	#closed(ids: number[]): void {
+		for (const id of ids) {
+			const run = this.#closers.get(id);
+			this.#closers.delete(id);
+			run?.();
+		}
 	}
 
 	#handle(id: number): NotificationHandle {

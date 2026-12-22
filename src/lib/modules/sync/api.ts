@@ -25,6 +25,10 @@ export interface PeerStatus {
 	/** What it may do on this device. */
 	allowRead: boolean;
 	allowWrite: boolean;
+	/** Text copied in CreaCore on either device goes to the other (when both turn it on). */
+	clipboard?: boolean;
+	/** It may back up its photos here without asking. */
+	allowBackup?: boolean;
 	/** What it lets this device do (while connected). */
 	remote: RemoteAccess;
 }
@@ -42,6 +46,17 @@ export interface NetStatus {
 	shares: Share[];
 	peers: PeerStatus[];
 	inviteExpiresAt?: number;
+	/** Where files other devices send go (the app only). */
+	receiveFolder?: string;
+}
+
+export interface SendResult {
+	accepted: boolean;
+	sent: number;
+	/** Backups only: files it had already. */
+	already: number;
+	failed: string[];
+	cancelled: boolean;
 }
 
 export interface Invite {
@@ -50,11 +65,15 @@ export interface Invite {
 	qrSvg: string;
 }
 
-/** A question from the native side: another device wants to pair or more access. */
+/** A question from the native side: another device wants to pair, more access, or to send files. */
 export interface Prompt {
 	id: number;
 	done?: boolean;
-	kind?: 'pair' | 'access';
+	kind?: 'pair' | 'access' | 'send' | 'backup';
+	/** Files offered: how many, their size together, and the first names. */
+	count?: number;
+	size?: number;
+	names?: string[];
 	peerId?: string;
 	peerName?: string;
 	platform?: string;
@@ -104,8 +123,16 @@ export const net = {
 	connect: (id: string) => (isTauri() ? invoke<void>('net_connect', { id }) : viaWeb((n) => n.connect(id))),
 	disconnect: (id: string) => (isTauri() ? invoke<void>('net_disconnect', { id }) : viaWeb((n) => n.disconnect(id))),
 	requestAccess: (id: string, write: boolean) => remoteCall<{ granted: boolean }>(id, 'access.request', { write }),
-	/** Events from the sync service: `changed`, `prompt` and `pairing`. */
-	listen: async <T>(event: 'changed' | 'prompt' | 'pairing', handler: (payload: T) => void): Promise<() => void> => {
+	setPeerOptions: (id: string, clipboard: boolean, allowBackup: boolean) =>
+		isTauri() ? invoke<void>('net_set_peer_options', { id, clipboard, allowBackup }) : notOnWeb(),
+	/** Null for the Downloads folder. */
+	setReceiveFolder: (path: string | null) => (isTauri() ? invoke<void>('net_set_receive_folder', { path }) : notOnWeb()),
+	sendFiles: (id: string, paths: string[], backup: boolean, transfer: number) => invoke<SendResult>('net_send_files', { id, paths, backup, transfer }),
+	cancelSend: (transfer: number) => invoke<void>('net_cancel_send', { transfer }),
+	sendClipboard: (text: string) => (isTauri() ? invoke<void>('net_send_clipboard', { text }) : Promise.resolve()),
+	setClipboardText: (text: string) => invoke<void>('clipboard_set_text', { text }),
+	/** Events from the sync service: `changed`, `prompt`, `pairing`, `transfer`, `received` and `clipboard`. */
+	listen: async <T>(event: 'changed' | 'prompt' | 'pairing' | 'transfer' | 'received' | 'clipboard', handler: (payload: T) => void): Promise<() => void> => {
 		if (!isTauri()) return viaWeb((n) => n.listen((name, payload) => (name === event ? handler(payload as T) : undefined)));
 		const { listen } = await import('@tauri-apps/api/event');
 		return listen<T>(`net://${event}`, (e) => handler(e.payload));

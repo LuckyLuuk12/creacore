@@ -1,11 +1,26 @@
 import MonitorSmartphone from '@lucide/svelte/icons/monitor-smartphone';
+import Send from '@lucide/svelte/icons/send';
 import type { Application } from '#lib/app/application.svelte.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import { deviceRoot } from '#lib/app/remote-fs.ts';
-import { isMobile } from '#lib/core/platform/platform.ts';
+import { basename, dirname } from '#lib/core/paths/paths.ts';
+import { isMobile, isTauri } from '#lib/core/platform/platform.ts';
+import { explorerState } from '#lib/modules/explorer/state.svelte.ts';
+import { formatSize } from '#lib/modules/files/folder-path.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
 import { DESKTOP_PLATFORMS, net, type PairingProgress, type Prompt } from './api';
+import { shareCopies, takeText } from './clipboard';
+import { backUpPhotos, sendFiles } from './send';
 import { sync } from './state.svelte';
+
+declare module '#lib/core/settings/settings-service.ts' {
+	interface SettingValues {
+		'sync.photoBackup': string;
+	}
+}
+
+/** Photos are looked for again at most this often while connected. */
+const BACKUP_EVERY = 30 * 60_000;
 
 export const DEVICES_PANEL = 'sync.devices';
 
@@ -56,7 +71,46 @@ async function answerPrompt(app: Application, prompt: Prompt): Promise<void> {
 		});
 		const allow = choice === 'allow';
 		await net.answer(prompt.id, { accept: allow, allowRead: allow, allowWrite: allow && !!prompt.write });
+		return;
 	}
+	if (prompt.kind === 'send' || prompt.kind === 'backup') {
+		const count = prompt.count ?? 0;
+		const names = prompt.names ?? [];
+		const more = count - names.length;
+		const choice = await app.dialogs.confirm({
+			title: prompt.kind === 'send' ? `"${name}" wants to send ${count === 1 ? 'a file' : `${count} files`}` : `"${name}" wants to back up its photos here`,
+			message:
+				prompt.kind === 'send'
+					? `${names.join('\n')}${more > 0 ? `\nand ${more} more` : ''}\n\n${formatSize(prompt.size ?? 0)}. It goes to ${sync.status?.receiveFolder ?? 'the Downloads folder'}, and nothing there is replaced.`
+					: `Its photos and videos are copied to "CreaCore Backup" in your Pictures folder, now and later without asking again. You can turn this off in Devices.`,
+			buttons: [
+				{ id: 'accept', label: prompt.kind === 'send' ? 'Accept' : 'Allow', kind: 'primary' },
+				{ id: 'decline', label: 'Decline' }
+			],
+			cancelId: 'decline'
+		});
+		await net.answer(prompt.id, { accept: choice === 'accept', allowRead: false, allowWrite: false });
+	}
+}
+
+interface Received {
+	peerName: string;
+	backup: boolean;
+	paths: string[];
+}
+
+function showReceived(app: Application, { peerName, backup, paths }: Received): void {
+	app.project.notifyChanged([...new Set(paths.map(dirname))]);
+	const single = paths.length === 1 ? paths[0] : undefined;
+	app.notifications.notify({
+		severity: 'success',
+		title: backup ? `${paths.length} new ${paths.length === 1 ? 'photo' : 'photos'} from "${peerName}"` : `${single ? `"${basename(single)}"` : `${paths.length} files`} received from "${peerName}"`,
+		timeout: 12_000,
+		actions: [
+			...(single && !backup ? [{ label: 'Open', run: () => void app.run('file.openPath', single) }] : []),
+			{ label: 'Show Folder', run: () => void app.run('files.openFolder', dirname(paths[0]!), true) }
+		]
+	});
 }
 
 /**
@@ -70,7 +124,7 @@ export const syncModule: ModuleDefinition = {
 	id: 'sync',
 	name: 'Device Sync',
 	category: 'Tools',
-	description: 'Pair with CreaCore on your phone or another computer and edit each other\'s shared folders. Encrypted, off until you turn it on.',
+	description: 'Pair with CreaCore on your phone or another computer: edit each other\'s shared folders, send files, share the clipboard and back up photos. Encrypted, off until you turn it on.',
 	// Phones have it from the start (most people pair their phone); computers after
 	// turning it on in Plugins. Either way the network stays off until turned on.
 	enabledByDefault: isMobile,
@@ -123,6 +177,35 @@ export const syncModule: ModuleDefinition = {
 			})
 		);
 		subs.add(
+			app.commands.register({
+				id: 'sync.send',
+				title: 'Send to Device…',
+				category: 'Sync',
+				icon: Send,
+				owner: id,
+				handler: async (target?: unknown, selected?: unknown) => {
+					let paths = Array.isArray(selected) && selected.length ? (selected as string[]) : typeof target === 'string' ? [target] : [];
+					if (!paths.length) {
+						// From the palette: the file in front, else what is selected in the explorer.
+						const document = app.editorArea.activeDocument;
+						if (document?.resource && document.dirty) return void app.notifications.info('Save the file first', 'The version on disk is what gets sent.');
+						paths = document?.resource ? [document.resource] : (explorerState.model?.selectedPaths() ?? []);
+					}
+					await sendFiles(app, paths, () => void app.workbench.showPanel(DEVICES_PANEL));
+				}
+			})
+		);
+		subs.add(
+			app.menus.registerItems([
+				{ menu: 'explorer/context', command: 'sync.send', title: 'Send to Device…', group: '5_tools', order: 4, when: 'syncEnabled && explorerItem && !explorerInArchive' }
+			])
+		);
+		subs.add(
+			app.settings.register([
+				{ key: 'sync.photoBackup', title: 'Photo Backup Device', description: 'The device new photos are copied to. Chosen in Devices.', category: 'Sync', type: 'string', default: '', hidden: true }
+			])
+		);
+		subs.add(
 			app.toolbar.register({
 				id: 'sync.toggle',
 				label: 'Devices',
@@ -167,7 +250,9 @@ export const syncModule: ModuleDefinition = {
 					pairingToast = progress.done
 						? undefined
 						: app.notifications.info(`Confirm on "${progress.peerName}"`, `Check that it shows the code ${progress.code} and approve there.`);
-				})
+				}),
+				net.listen<Received>('received', (received) => showReceived(app, received)),
+				net.listen<{ peerName: string; text: string }>('clipboard', (c) => void takeText(app, c.peerName, c.text))
 			]);
 			if (disposed) listeners.forEach((u) => u());
 			else unlisten.push(...listeners);
@@ -175,11 +260,27 @@ export const syncModule: ModuleDefinition = {
 			// The network runs only while this module is loaded (and sync is turned on).
 			await net.start().catch((e: unknown) => app.notifications.error('Sync could not start', String((e as { message?: string }).message ?? e)));
 		})();
-		sync.onStatus = (status) => app.context.set('syncEnabled', status.enabled);
+		let lastBackup = 0;
+		/** New photos go to the chosen device whenever it is connected. */
+		const maybeBackUp = async () => {
+			const to = isMobile && isTauri() ? app.settings.get('sync.photoBackup') : '';
+			const peer = to ? sync.status?.peers.find((p) => p.id === to && p.connected) : undefined;
+			if (!peer || Date.now() - lastBackup < BACKUP_EVERY) return;
+			lastBackup = Date.now();
+			await backUpPhotos(app, peer, true);
+		};
+		const backupTimer = setInterval(() => void maybeBackUp(), 60_000);
+		const stopSharing = isTauri() ? shareCopies() : undefined;
+		sync.onStatus = (status) => {
+			app.context.set('syncEnabled', status.enabled);
+			void maybeBackUp();
+		};
 		subs.add({
 			dispose: () => {
 				disposed = true;
 				sync.onStatus = undefined;
+				clearInterval(backupTimer);
+				stopSharing?.();
 				unlisten.forEach((u) => u());
 				pairingToast?.close();
 				void net.stop();

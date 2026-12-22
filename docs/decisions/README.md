@@ -49,3 +49,10 @@ old one.
 | [0042](0042-android-updates.md) | In-app updates on Android: the desktop manifest, an updater-key signed APK, and certificate checks before Android's installer | Accepted |
 | [0043](0043-device-sync.md) | Device sync: Noise-encrypted pairing by QR code or copied code, and a small permission-checked file API instead of exposing Tauri commands | Accepted |
 | [0044](0044-web-version.md) | A web version that runs entirely in the browser: browser storage and picked folders, static hosting on Cloudflare | Accepted |
+| [0045](0045-find-in-files.md) | Find in Files: a native linear-time search, a worker on the web, and replacing with a preview and undo | Accepted |
+| [0046](0046-local-history.md) | Local History: earlier versions of files saved in CreaCore, kept for a month | Accepted |
+| [0047](0047-boards.md) | Boards in the open JSON Canvas format, on top of the text document | Accepted |
+| [0048](0048-captions-and-movement.md) | Video: captions from speech on this device, keyframes, transitions, finding moved media and preview copies | Accepted |
+| [0049](0049-smaller-modules.md) | Smaller modules that store their work in open file formats | Accepted |
+| [0050](0050-button-styles-and-tooltips.md) | Own tooltips, button styles, palette-based themes and two-step shortcuts | Accepted |
+| [0051](0051-opened-files-start-nothing.md) | Opening or looking at files starts no program they name: git settings, playlists, script names | Accepted |

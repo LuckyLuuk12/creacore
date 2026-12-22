@@ -35,6 +35,12 @@ pub struct Peer {
     pub allow_read: bool,
     /// It may change files in the shared folders of this device.
     pub allow_write: bool,
+    /// Text copied on either device is sent to the other (each side decides for itself).
+    #[serde(default)]
+    pub clipboard: bool,
+    /// It may keep a backup of its photos here without asking each time.
+    #[serde(default)]
+    pub allow_backup: bool,
     pub paired_at: u64,
 }
 
@@ -52,6 +58,9 @@ pub struct NetConfig {
     pub shares: Vec<Share>,
     #[serde(default)]
     pub peers: Vec<Peer>,
+    /// Where files from other devices go; the Downloads folder when not chosen.
+    #[serde(default)]
+    pub receive_folder: Option<String>,
 }
 
 fn default_port() -> u16 {
@@ -78,7 +87,7 @@ impl NetConfig {
         } else {
             Vec::new()
         };
-        Self { enabled: false, port: DEFAULT_PORT, device_name: String::new(), shares, peers: Vec::new() }
+        Self { enabled: false, port: DEFAULT_PORT, device_name: String::new(), shares, peers: Vec::new(), receive_folder: None }
     }
 
     pub fn save(&self, dir: &Path) -> AppResult<()> {

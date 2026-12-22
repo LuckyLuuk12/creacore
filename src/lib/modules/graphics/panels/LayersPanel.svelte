@@ -221,6 +221,8 @@
 		<p class="hint">
 			{#if model.layers.length === 1}
 				The image is one layer. Add a layer to draw on top without changing what is below.
+			{:else if model.extension === 'psd' || model.extension === 'psb'}
+				The Photoshop file is not changed: saving makes a PNG copy that keeps the layers.
 			{:else if model.keepsLayers}
 				Saving keeps the layers in the PNG; other apps show the merged image.
 			{:else}

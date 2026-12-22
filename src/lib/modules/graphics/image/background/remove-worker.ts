@@ -4,28 +4,17 @@
  * (transformers.js on ONNX Runtime Web), off the main thread. The model is
  * downloaded from Hugging Face on first use and kept in the browser cache;
  * the ONNX Runtime WebAssembly ships with the app. WebGPU runs it in about
- * a second; WebAssembly is the fallback. The web version ships ONNX
- * Runtime without WebGPU (vite.config.ts), so it uses WebAssembly only.
+ * a second; WebAssembly is the fallback.
  *
  * In:  { id, width, height, pixels: Uint8ClampedArray (RGBA) }
  * Out: { id, type: 'progress', loaded, total, file }
  *      { id, type: 'done', mask: Uint8Array (one byte per pixel), device }
  *      { id, type: 'error', message }
  */
-import { AutoModel, AutoProcessor, RawImage, env, type PreTrainedModel, type Processor } from '@huggingface/transformers';
-import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url';
-import mjsUrl from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url';
+import { AutoModel, AutoProcessor, RawImage, type PreTrainedModel, type Processor } from '@huggingface/transformers';
+import { prepareEngine } from '#lib/core/ml/runtime.ts';
 
 const MODEL = 'briaai/RMBG-1.4';
-
-env.allowLocalModels = false;
-env.useBrowserCache = true;
-const onnx = env.backends.onnx as { wasm?: { wasmPaths?: unknown; numThreads?: number } };
-if (onnx.wasm) {
-	onnx.wasm.wasmPaths = { wasm: new URL(wasmUrl, self.location.href).href, mjs: new URL(mjsUrl, self.location.href).href };
-	// Threads need cross-origin isolation, which the app does not have.
-	if (!self.crossOriginIsolated) onnx.wasm.numThreads = 1;
-}
 
 interface Loaded {
 	model: PreTrainedModel;
@@ -34,16 +23,6 @@ interface Loaded {
 }
 
 let loading: Promise<Loaded> | undefined;
-
-async function hasF16Gpu(): Promise<boolean> {
-	const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<{ features: Set<string> } | null> } }).gpu;
-	if (!gpu) return false;
-	try {
-		return (await gpu.requestAdapter())?.features.has('shader-f16') ?? false;
-	} catch {
-		return false;
-	}
-}
 
 function load(report: (file: string, loaded: number, total: number) => void): Promise<Loaded> {
 	loading ??= (async () => {
@@ -65,7 +44,7 @@ function load(report: (file: string, loaded: number, total: number) => void): Pr
 				size: { width: 1024, height: 1024 }
 			}
 		} as never);
-		const webgpu = import.meta.env.VITE_TARGET !== 'web' && (await hasF16Gpu());
+		const webgpu = await prepareEngine(true);
 		const attempts: { device: 'webgpu' | 'wasm'; dtype: 'fp16' | 'q8' }[] = webgpu
 			? [
 					{ device: 'webgpu', dtype: 'fp16' },

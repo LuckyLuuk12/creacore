@@ -7,7 +7,7 @@
  * app: git hosts do not let web pages reach them (no CORS), and a relay
  * server would see every repository and token.
  */
-import type { GitBranch, GitChange, GitCommit, GitInfo, GitRemoteAction, GitStatus } from './native-project';
+import type { GitBranch, GitChange, GitCommit, GitFileCommit, GitInfo, GitRemoteAction, GitStatus } from './native-project';
 import * as web from './web-fs';
 
 type Git = typeof import('isomorphic-git');
@@ -289,6 +289,24 @@ export const webGit = {
 		const g = await load();
 		const commits = await g.log({ fs: gitFs, dir: root, depth: limit }).catch(() => []);
 		return commits.map((c) => ({ hash: c.oid, subject: c.commit.message.split('\n')[0] ?? '', author: c.commit.author.name, date: c.commit.author.timestamp }));
+	},
+
+	async fileLog(root: string, path: string, limit = 200): Promise<GitFileCommit[]> {
+		const g = await load();
+		const filepath = rel(root, path);
+		const commits = await g.log({ fs: gitFs, dir: root, depth: limit, filepath, force: true }).catch(() => []);
+		return commits.map((c) => ({ hash: c.oid, subject: c.commit.message.split('\n')[0] ?? '', author: c.commit.author.name, date: c.commit.author.timestamp, path: filepath }));
+	},
+
+	async commitDiff(root: string, hash: string, path: string): Promise<string> {
+		const g = await load();
+		const { createTwoFilesPatch } = await import('diff');
+		const { commit } = await g.readCommit({ fs: gitFs, dir: root, oid: hash });
+		const at = (oid?: string) => (oid ? g.readBlob({ fs: gitFs, dir: root, oid, filepath: path }).then((b) => b.blob, () => undefined) : undefined);
+		const [before, after] = [await at(commit.parent[0]), await at(hash)];
+		if ([before, after].some((b) => b?.subarray(0, 8000).includes(0))) return '';
+		const text = (b?: Uint8Array) => (b ? new TextDecoder().decode(b) : '');
+		return createTwoFilesPatch(before ? `a/${path}` : '/dev/null', after ? `b/${path}` : '/dev/null', text(before), text(after), undefined, undefined, { context: 3 });
 	},
 
 	async remotes(root: string): Promise<{ name: string; url: string }[]> {

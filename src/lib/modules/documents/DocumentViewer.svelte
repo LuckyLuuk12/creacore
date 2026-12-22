@@ -12,6 +12,7 @@
 	import ExternalLink from '@lucide/svelte/icons/external-link';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import { getApp } from '#lib/app/app-context.ts';
+	import ScanText from '@lucide/svelte/icons/scan-text';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
@@ -421,6 +422,7 @@
 				{#if model.title}<span class="muted title" title={model.title}>{model.title}</span>{/if}
 			</Hideable>
 			<Hideable id="documents.reload" label="Reload">
+				<IconButton icon={ScanText} label="All Text to a Text File (also scans)" disabled={!model.pages} onclick={() => app.run('documents.readText')} />
 				<IconButton icon={RefreshCw} label="Reload" onclick={() => model.reload()} />
 			</Hideable>
 			{#if isTauri()}

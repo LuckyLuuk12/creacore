@@ -8,20 +8,29 @@
  * API we lack keeps running ("soft fail").
  */
 import { matchGlob } from '../glob';
+import { colorToken } from './colors';
+import { createUi } from './ui';
 import type {
+	CodeActionData,
+	CodeLensData,
 	CompletionData,
+	DecorationItem,
 	DecorationStyle,
 	DiagnosticData,
 	DocumentData,
+	DocumentLinkData,
 	EditData,
 	EditorData,
+	Feature,
 	FromHost,
 	HoverData,
 	HostState,
+	InlayHintData,
 	LoadMessage,
 	LocationData,
 	ProvideRequest,
 	RangeData,
+	SemanticTokensData,
 	SignatureData,
 	SymbolData,
 	TextChange,
@@ -30,6 +39,7 @@ import type {
 import {
 	CancellationTokenSource,
 	classes,
+	CodeActionKind,
 	CompletionList,
 	Disposable,
 	DocumentSymbol,
@@ -45,6 +55,7 @@ import {
 	SymbolInformation,
 	TabInputText,
 	TextEdit,
+	ThemeColor,
 	Uri,
 	WorkspaceEdit
 } from './types';
@@ -137,6 +148,13 @@ export function createHost(env: HostEnvironment) {
 		post({ type: 'call', requestId: 0, method, args: toPlain(args) as unknown[] });
 	}
 
+	/** Files from the app's menus arrive as `{ $uri: path }`. */
+	const reviveUris = (value: unknown): unknown => {
+		if (Array.isArray(value)) return value.map(reviveUris);
+		const path = (value as { $uri?: unknown } | null)?.$uri;
+		return typeof path === 'string' ? Uri.file(path) : value;
+	};
+
 	// ---- shared state ----------------------------------------------------------------------
 
 	let state: HostState = { settings: {}, colorScheme: 'dark' };
@@ -170,7 +188,9 @@ export function createHost(env: HostEnvironment) {
 	class HostDocument {
 		readonly uri: Uri;
 		readonly fileName: string;
-		readonly isUntitled = false;
+		/** Not a file: made by an extension, or read through one of its content providers. */
+		readonly virtual: boolean;
+		readonly isUntitled: boolean;
 		readonly encoding = 'utf8';
 		readonly notebook = undefined;
 		languageId: string;
@@ -181,8 +201,10 @@ export function createHost(env: HostEnvironment) {
 		#text = '';
 		#starts: number[] | undefined;
 
-		constructor(data: DocumentData) {
-			this.uri = Uri.file(data.path);
+		constructor(data: DocumentData, uri?: Uri) {
+			this.uri = uri ?? Uri.file(data.path);
+			this.virtual = !!uri;
+			this.isUntitled = uri?.scheme === 'untitled';
 			this.fileName = data.path;
 			this.languageId = data.languageId;
 			this.version = data.version;
@@ -266,6 +288,7 @@ export function createHost(env: HostEnvironment) {
 			return undefined;
 		}
 		save() {
+			if (this.virtual) return Promise.resolve(false);
 			return call<boolean>('saveDocument', this.fileName);
 		}
 	}
@@ -311,18 +334,33 @@ export function createHost(env: HostEnvironment) {
 				setEndOfLine: () => undefined
 			});
 			if (!edits.length) return true;
+			// Its text is a copy: the tab the user sees is theirs.
+			if (this.document.virtual) return false;
 			return call<boolean>('applyEdits', edits);
 		}
 		async insertSnippet(snippet: SnippetString | string, where?: Position | Range | readonly (Position | Range)[]) {
-			const text = plainSnippet(typeof snippet === 'string' ? snippet : snippet.value);
+			const body = typeof snippet === 'string' ? snippet : snippet.value;
+			// One place in the visible editor: with tab stops.
+			if (activeEditor === this && !Array.isArray(where) && this.selections.length === 1) {
+				const at = where === undefined ? this.selection : (where as Position | Range);
+				return call<boolean>('insertSnippet', this.document.fileName, body, Range.isRange(at) ? rangeData(at) : rangeData(new Range(at, at)));
+			}
+			const text = plainSnippet(body);
 			const targets = where === undefined ? this.selections : Array.isArray(where) ? where : [where];
 			const path = this.document.fileName;
 			const edits = (targets as (Position | Range)[]).map((t) => ({ path, range: Range.isRange(t) ? rangeData(t) : rangeData(new Range(t, t)), newText: text }));
 			return call<boolean>('applyEdits', edits);
 		}
-		setDecorations(type: { key?: string }, items: readonly (Range | { range: Range })[]) {
+		setDecorations(type: { key?: string }, items: readonly (Range | { range: Range; hoverMessage?: unknown; renderOptions?: Record<string, unknown> })[]) {
 			if (!type?.key) return;
-			post({ type: 'decorations', path: this.document.fileName, key: type.key, ranges: (items ?? []).map((i) => rangeData(Range.isRange(i) ? i : i.range)) });
+			const ranges = (items ?? []).map((item): RangeData | DecorationItem => {
+				if (Range.isRange(item)) return rangeData(item);
+				const range = rangeData(item.range);
+				const hover = [item.hoverMessage ?? []].flat().map(markdownOf).filter(Boolean).join('\n\n---\n\n');
+				if (!item.renderOptions && !hover) return range;
+				return { range, style: item.renderOptions ? decorationStyle(item.renderOptions) : undefined, hover: hover || undefined };
+			});
+			post({ type: 'decorations', path: this.document.fileName, key: type.key, ranges });
 		}
 		revealRange(range: Range) {
 			notify('reveal', this.document.fileName, rangeData(range));
@@ -408,13 +446,25 @@ export function createHost(env: HostEnvironment) {
 		return out;
 	}
 
+	/**
+	 * Links that run commands, in text its extension trusts: `command:` becomes a
+	 * scheme only this session knows, the one kind of link the app runs. Text from
+	 * elsewhere (a package's description, a server's answer) cannot make one.
+	 */
+	function trustedLinks(text: string, trusted: unknown): string {
+		const scheme = state.commandScheme;
+		if (!trusted || !scheme) return text;
+		const only = (trusted as { enabledCommands?: readonly string[] }).enabledCommands;
+		return text.replace(/(\]\(\s*<?|\bhref\s*=\s*["']?|\]:\s*<?|<)command:([\w.:/-]+)/gi, (all, before: string, command: string) => (only && !only.includes(command) ? all : `${before}${scheme}:${command}`));
+	}
+
 	function markdownOf(value: unknown): string | undefined {
 		if (value === undefined || value === null) return undefined;
 		if (typeof value === 'string') return value;
-		if (value instanceof MarkdownString) return value.value;
+		if (value instanceof MarkdownString) return trustedLinks(value.value, value.isTrusted);
 		const v = value as { value?: string; language?: string };
 		if (typeof v.language === 'string' && typeof v.value === 'string') return `\`\`\`${v.language}\n${v.value}\n\`\`\``;
-		if (typeof v.value === 'string') return v.value;
+		if (typeof v.value === 'string') return trustedLinks(v.value, (value as { isTrusted?: unknown }).isTrusted);
 		return undefined;
 	}
 
@@ -462,6 +512,7 @@ export function createHost(env: HostEnvironment) {
 		provider: Record<string, (...args: unknown[]) => unknown>;
 		extension: string;
 		triggers?: string[];
+		legend?: { tokenTypes: string[]; tokenModifiers: string[] };
 	}
 	const registrations: Registration[] = [];
 
@@ -469,11 +520,36 @@ export function createHost(env: HostEnvironment) {
 		const registration: Registration = { feature, selector, provider: provider as Registration['provider'], extension, triggers };
 		registrations.push(registration);
 		if (triggers?.length) postTriggers();
+		// What is drawn in the text is asked again when a provider appears, changes or goes.
+		const drawn = DRAWN[feature];
+		const refresh = () => drawn && post({ type: 'refresh', feature: drawn });
+		const changes = drawn ? CHANGE_EVENTS.map((name) => (provider as Record<string, ((l: () => void) => { dispose?(): unknown }) | undefined>)?.[name]?.(refresh)) : [];
+		refresh();
 		return new Disposable(() => {
+			for (const c of changes) c?.dispose?.();
+			refresh();
 			const at = registrations.indexOf(registration);
 			if (at >= 0) registrations.splice(at, 1);
 			if (triggers?.length) postTriggers();
 		});
+	}
+
+	const DRAWN: Record<string, Feature | undefined> = { codeLenses: 'codeLenses', inlayHints: 'inlayHints', documentLinks: 'documentLinks', semanticTokens: 'semanticTokens' };
+	const CHANGE_EVENTS = ['onDidChangeCodeLenses', 'onDidChangeInlayHints', 'onDidChangeSemanticTokens'];
+
+	/** Commands with their original arguments; the app refers to them by number. */
+	const stored = new Map<number, { group: string; command: string; args: unknown[] }>();
+	let storedCount = 0;
+
+	function forgetStored(group: string) {
+		for (const [n, s] of stored) if (s.group === group) stored.delete(n);
+	}
+
+	function store(group: string, value: unknown): number | undefined {
+		const c = value as { command?: string; arguments?: unknown[] } | undefined;
+		if (!c?.command) return undefined;
+		stored.set(++storedCount, { group, command: c.command, args: c.arguments ?? [] });
+		return storedCount;
 	}
 
 	function postTriggers() {
@@ -504,12 +580,16 @@ export function createHost(env: HostEnvironment) {
 	};
 
 	let lastCompletion: { registration: Registration; item: unknown }[] = [];
+	let lastActions: { registration: Registration; action: unknown }[] = [];
+	let lastLinks: { registration: Registration; link: unknown }[] = [];
+	/** Requests being answered, so the app can say it no longer needs one. */
+	const running = new Map<number, CancellationTokenSource>();
 
-	async function provide(request: ProvideRequest): Promise<unknown> {
+	async function provide(request: ProvideRequest, source = new CancellationTokenSource()): Promise<unknown> {
 		const doc = request.path ? documentOf(request.path) : undefined;
 		if (request.path && !doc && request.feature !== 'workspaceSymbols') return null;
 		const position = request.position ? new Position(request.position[0], request.position[1]) : undefined;
-		const token = new CancellationTokenSource().token;
+		const token = source.token;
 		const matching = (feature: string) =>
 			registrations.filter((r) => r.feature === feature && (!doc || feature === 'workspaceSymbols' || score(r.selector, doc) > 0)).sort((a, b) => (doc ? score(b.selector, doc) - score(a.selector, doc) : 0));
 
@@ -556,7 +636,10 @@ export function createHost(env: HostEnvironment) {
 				const all = matching('completion').filter((r) => !trigger || r.triggers?.includes(trigger));
 				const context = { triggerKind: trigger ? 1 : 0, triggerCharacter: trigger };
 				const results = await Promise.all(all.map(async (r) => ({ r, result: await attempt<unknown>(r, 'provideCompletionItems', doc, position, token, context) })));
+				// A newer request keeps its list: numbers in answers refer to the last one.
+				if (token.isCancellationRequested) return null;
 				lastCompletion = [];
+				forgetStored('completion');
 				const items: CompletionData[] = [];
 				let incomplete = false;
 				for (const { r, result } of results) {
@@ -566,6 +649,7 @@ export function createHost(env: HostEnvironment) {
 					for (const item of list.slice(0, 3000)) {
 						const data = completionData(item, lastCompletion.length);
 						if (!data) continue;
+						data.command = store('completion', (item as { command?: unknown }).command);
 						lastCompletion.push({ registration: r, item });
 						items.push(data);
 					}
@@ -623,7 +707,109 @@ export function createHost(env: HostEnvironment) {
 					const edits = await attempt<TextEdit[]>(r, 'provideDocumentFormattingEdits', doc, options, token);
 					if (edits) return edits.map((e) => ({ path: doc!.fileName, range: rangeData(e.range), newText: e.newText }));
 				}
+				// Many formatters only format a part: the whole text is one too.
+				for (const r of matching('rangeFormatting')) {
+					const edits = await attempt<TextEdit[]>(r, 'provideDocumentRangeFormattingEdits', doc, new Range(new Position(0, 0), doc!.positionAt(doc!.text.length)), options, token);
+					if (edits) return edits.map((e) => ({ path: doc!.fileName, range: rangeData(e.range), newText: e.newText }));
+				}
 				return null;
+			}
+			case 'codeActions': {
+				const asked = request.argument as { range: RangeData; only?: string } | undefined;
+				if (!asked || !doc) return [];
+				const range = new Selection(...asked.range);
+				const only = asked.only ? new CodeActionKind(asked.only) : undefined;
+				const problems = getDiagnostics(doc.uri).filter((d) => !!(d as { range?: Range }).range?.intersection(range)) as unknown[];
+				const context = { diagnostics: problems, only, triggerKind: 1 };
+				const results = await Promise.all(matching('codeActions').map(async (r) => ({ r, list: await attempt<unknown[]>(r, 'provideCodeActions', doc, range, context, token) })));
+				if (token.isCancellationRequested) return null;
+				lastActions = [];
+				const out: CodeActionData[] = [];
+				for (const { r, list } of results)
+					for (const action of list ?? []) {
+						const a = action as { title?: string; kind?: CodeActionKind; isPreferred?: boolean; disabled?: { reason: string } } | null;
+						if (!a?.title || (only && !(a.kind && only.contains(a.kind)))) continue;
+						out.push({ title: a.title, kind: a.kind?.value, preferred: a.isPreferred || undefined, disabled: a.disabled?.reason, index: lastActions.length });
+						lastActions.push({ registration: r, action });
+					}
+				return out;
+			}
+			case 'applyCodeAction': {
+				const entry = lastActions[Number(request.argument)];
+				if (!entry) return false;
+				let action = entry.action as { edit?: WorkspaceEdit; command?: string | { command?: string; arguments?: unknown[] }; arguments?: unknown[] };
+				// Some providers work out the edit only for the one that was chosen.
+				if (!action.edit && typeof action.command !== 'string') action = ((await attempt(entry.registration, 'resolveCodeAction', action, token)) as typeof action | undefined) ?? action;
+				if (action.edit) await applyWorkspaceEdit(action.edit);
+				const command = typeof action.command === 'string' ? (action as { command: string; arguments?: unknown[] }) : action.command;
+				if (command?.command) await executeCommand(command.command, command.arguments ?? []);
+				return true;
+			}
+			case 'codeLenses': {
+				const group = `lens:${keyOf(request.path!)}`;
+				const lists = await Promise.all(matching('codeLenses').map(async (r) => {
+					const lenses = ((await attempt<{ range: Range; command?: { title?: string; tooltip?: string } }[]>(r, 'provideCodeLenses', doc, token)) ?? []).slice(0, 300);
+					return Promise.all(lenses.map(async (lens) => (lens.command || token.isCancellationRequested ? lens : ((await attempt<typeof lens>(r, 'resolveCodeLens', lens, token)) ?? lens))));
+				}));
+				if (token.isCancellationRequested) return null;
+				forgetStored(group);
+				return lists.flat().filter((l) => l?.command?.title).map((l): CodeLensData => ({ range: rangeData(l.range), title: l.command!.title!, tooltip: l.command!.tooltip, command: store(group, l.command) }));
+			}
+			case 'inlayHints': {
+				const asked = request.argument as RangeData;
+				const lists = await Promise.all(matching('inlayHints').map((r) => attempt<{ position: Position; label: string | { value: string }[]; kind?: number; paddingLeft?: boolean; paddingRight?: boolean; tooltip?: unknown }[]>(r, 'provideInlayHints', doc, new Range(...asked), token)));
+				if (token.isCancellationRequested) return null;
+				return lists.flatMap((l) => l ?? []).slice(0, 5000).map((h): InlayHintData => ({ position: [h.position.line, h.position.character], label: typeof h.label === 'string' ? h.label : h.label.map((p) => p.value).join(''), kind: h.kind, before: h.paddingLeft, after: h.paddingRight, tooltip: markdownOf(h.tooltip) }));
+			}
+			case 'documentLinks': {
+				const lists = await Promise.all(matching('documentLinks').map(async (r) => ({ r, links: await attempt<{ range: Range; target?: Uri; tooltip?: string }[]>(r, 'provideDocumentLinks', doc, token) })));
+				if (token.isCancellationRequested) return null;
+				lastLinks = lists.flatMap(({ r, links }) => (links ?? []).map((link) => ({ registration: r, link })));
+				return lastLinks.slice(0, 2000).map(({ link }, index): DocumentLinkData => {
+					const l = link as { range: Range; target?: Uri; tooltip?: string };
+					return { range: rangeData(l.range), target: l.target?.toString(), tooltip: l.tooltip, index };
+				});
+			}
+			case 'openDocumentLink': {
+				const entry = lastLinks[Number(request.argument)];
+				if (!entry) return false;
+				const link = entry.link as { target?: Uri };
+				const target = link.target ?? ((await attempt<{ target?: Uri }>(entry.registration, 'resolveDocumentLink', link, token)) ?? link).target;
+				if (!target) return false;
+				if (target.scheme === 'command') await executeCommand(target.path, target.query ? [JSON.parse(target.query)].flat() : []);
+				else if (target.scheme === 'file') await call('openFile', target.fsPath);
+				else await call('openExternal', target.toString());
+				return true;
+			}
+			case 'semanticTokens': {
+				for (const r of matching('semanticTokens')) {
+					const tokens = await attempt<{ data?: Uint32Array }>(r, 'provideDocumentSemanticTokens', doc, token);
+					if (token.isCancellationRequested) return null;
+					if (!tokens?.data?.length) continue;
+					const data: number[] = [];
+					let line = 0;
+					let character = 0;
+					for (let i = 0; i + 4 < tokens.data.length && data.length < 250_000; i += 5) {
+						const down = tokens.data[i]!;
+						line += down;
+						character = down ? tokens.data[i + 1]! : character + tokens.data[i + 1]!;
+						data.push(line, character, tokens.data[i + 2]!, tokens.data[i + 3]!, tokens.data[i + 4]!);
+					}
+					return { types: r.legend?.tokenTypes ?? [], modifiers: r.legend?.tokenModifiers ?? [], data } satisfies SemanticTokensData;
+				}
+				return null;
+			}
+			case 'willSave': {
+				// Extensions may hold up a save to clean up the text first.
+				const waiting: Promise<unknown>[] = [];
+				events.willSaveDocument.fire({ document: doc, reason: 1, waitUntil: (job: Promise<unknown>) => waiting.push(Promise.resolve(job)) });
+				const edits = (await Promise.all(waiting.map((w) => w.catch(() => undefined)))).flatMap((r) => (Array.isArray(r) ? r : [])).filter((e): e is TextEdit => TextEdit.isTextEdit(e));
+				if (edits.length && !token.isCancellationRequested) await call('applyEdits', edits.map((e) => ({ path: doc!.fileName, range: rangeData(e.range), newText: e.newText })));
+				return true;
+			}
+			case 'runStored': {
+				const entry = stored.get(Number(request.argument));
+				return entry ? executeCommand(entry.command, entry.args) : undefined;
 			}
 			case 'signatureHelp': {
 				const trigger = (request.argument as { triggerCharacter?: string } | undefined)?.triggerCharacter;
@@ -842,14 +1028,21 @@ export function createHost(env: HostEnvironment) {
 			const prop = CSS[key];
 			if (!prop) continue;
 			if (typeof value === 'string' || typeof value === 'number') css[prop] = String(value);
-			// Theme colors have no CreaCore equivalent: the nearest design token, else nothing.
-			else if (value && typeof value === 'object' && 'id' in value) {
-				const id = String((value as { id: unknown }).id);
-				const token = /error/i.test(id) ? 'var(--cc-danger)' : /warning/i.test(id) ? 'var(--cc-warning)' : /info/i.test(id) ? 'var(--cc-info)' : /foreground/i.test(id) ? 'var(--cc-fg-muted)' : undefined;
-				if (token) css[prop] = token;
+			// A theme color: the one its extension declares, else the nearest design token.
+			else if (value instanceof ThemeColor || (value && typeof value === 'object' && 'id' in value)) {
+				const color = themeColor(String((value as { id: unknown }).id));
+				if (color) css[prop] = color;
 			}
 		}
 		return css;
+	}
+
+	function themeColor(id: string, depth = 0): string | undefined {
+		const own = state.colors?.[id]?.[state.colorScheme];
+		// A default may name another color instead of giving one.
+		if (own) return /^#|^rgb|^hsl/i.test(own) ? own : depth < 5 ? themeColor(own, depth + 1) : undefined;
+		const token = colorToken(id);
+		return token ? `var(${token})` : undefined;
 	}
 
 	function decorationStyle(options: Record<string, unknown>): DecorationStyle {
@@ -942,6 +1135,20 @@ export function createHost(env: HostEnvironment) {
 			}
 		});
 	}
+
+	// ---- views, webviews and terminals ----------------------------------------------------------
+
+	const ui = createUi({
+		call,
+		notify,
+		markdownOf,
+		pathOf,
+		runCommand: (command, args) => executeCommand(command, args),
+		log: (extension, text) => post({ type: 'log', id: extension, level: 'info', message: text }),
+		webviewBase: () => state.webviewBase ?? '',
+		workspaceFolder: () => state.workspaceFolder,
+		terminals: env.kind === 'node'
+	});
 
 	// ---- workspace folders and files -------------------------------------------------------
 
@@ -1049,7 +1256,9 @@ export function createHost(env: HostEnvironment) {
 			async (text: string, ...rest: unknown[]) => {
 				const items = rest.filter((r) => typeof r === 'string' || (r && typeof r === 'object' && 'title' in (r as object)));
 				const titles = items.map((i) => (typeof i === 'string' ? i : String((i as { title: unknown }).title)));
-				const chosen = await call<number | undefined>('message', level, String(text), titles);
+				const options = rest[0] as { modal?: boolean; detail?: string } | undefined;
+				const modal = options && typeof options === 'object' && options.modal ? { detail: options.detail } : undefined;
+				const chosen = await call<number | undefined>('message', level, String(text), titles, modal);
 				return chosen === undefined || chosen < 0 ? undefined : items[chosen];
 			};
 
@@ -1088,14 +1297,28 @@ export function createHost(env: HostEnvironment) {
 				async showQuickPick(items: unknown, options: { placeHolder?: string; canPickMany?: boolean; title?: string } = {}) {
 					const all = ((await items) ?? []) as (string | { label: string; description?: string; detail?: string; kind?: number })[];
 					const list = all.filter((i) => typeof i === 'string' || i.kind !== -1);
-					if (options.canPickMany) report('window.showQuickPick(canPickMany)');
+					if (options.canPickMany) {
+						const picked = await call<number[] | undefined>('quickPickMany', list.map((i) => (typeof i === 'string' ? { label: i } : { label: i.label, description: i.description ?? i.detail, picked: !!(i as { picked?: boolean }).picked })), options.placeHolder ?? options.title);
+						return picked ? picked.map((n) => list[n]) : undefined;
+					}
 					const shown = list.map((i) => (typeof i === 'string' ? { label: i } : { label: i.label, description: i.description ?? i.detail }));
 					const index = await call<number | undefined>('quickPick', shown, options.placeHolder ?? options.title);
 					if (index === undefined || index === null) return undefined;
-					return options.canPickMany ? [list[index]] : list[index];
+					return list[index];
 				},
-				showInputBox: (options: { prompt?: string; value?: string; placeHolder?: string; password?: boolean; title?: string } = {}) =>
-					call<string | undefined>('inputBox', { prompt: options.prompt, value: options.value, placeHolder: options.placeHolder, password: options.password, title: options.title }),
+				async showInputBox(options: { prompt?: string; value?: string; placeHolder?: string; password?: boolean; title?: string; validateInput?: (value: string) => unknown } = {}) {
+					let { value } = options;
+					let problem: string | undefined;
+					// The extension checks the value here: a wrong one is asked again with its message.
+					for (;;) {
+						value = await call<string | undefined>('inputBox', { prompt: options.prompt, value, placeHolder: options.placeHolder, password: options.password, title: options.title, problem });
+						if (value === undefined || value === null) return undefined;
+						const checked = await options.validateInput?.(value);
+						const severity = (checked as { severity?: number } | undefined)?.severity ?? 3;
+						problem = typeof checked === 'string' ? checked : severity === 3 ? (checked as { message?: string } | undefined)?.message : undefined;
+						if (!problem) return value;
+					}
+				},
 				async showOpenDialog(options: { canSelectFolders?: boolean; title?: string; openLabel?: string } = {}) {
 					const path = await call<string | undefined>('openDialog', { folder: !!options.canSelectFolders, title: options.title ?? options.openLabel });
 					return path ? [Uri.file(path)] : undefined;
@@ -1153,20 +1376,45 @@ export function createHost(env: HostEnvironment) {
 						}
 					});
 				},
-				async withProgress(options: { title?: string; location?: unknown }, task: (p: unknown, token: unknown) => Promise<unknown>) {
+				async withProgress(options: { title?: string; location?: unknown; cancellable?: boolean }, task: (p: unknown, token: unknown) => Promise<unknown>) {
 					const progressId = `${id}.progress.${++statusCount}`;
-					if (options.title) notify('progress', progressId, options.title);
+					const source = new CancellationTokenSource();
+					progressTokens.set(progressId, source);
+					let message: string | undefined;
+					let done: number | undefined;
+					const show = () => notify('progress', progressId, { title: options.title ?? '', message, fraction: done === undefined ? undefined : Math.min(1, done / 100), popup: options.location === 15, cancellable: !!options.cancellable });
+					if (options.title) show();
 					try {
-						return await task({ report: (v: { message?: string }) => v?.message && notify('progress', progressId, `${options.title ?? ''} ${v.message}`.trim()) }, new CancellationTokenSource().token);
+						return await task(
+							{
+								report(v: { message?: string; increment?: number }) {
+									if (v?.message !== undefined) message = v.message;
+									if (typeof v?.increment === 'number') done = (done ?? 0) + v.increment;
+									if (options.title || message) show();
+								}
+							},
+							source.token
+						);
 					} finally {
+						progressTokens.delete(progressId);
 						notify('progress', progressId, null);
 					}
 				},
-				setStatusBarMessage(text: string) {
-					notify('output', String(manifest.displayName ?? id), 'info', String(text));
-					return new Disposable();
+				setStatusBarMessage(text: string, until?: number | Promise<unknown>) {
+					const messageId = `${id}.message.${++statusCount}`;
+					notify('statusBar', { id: messageId, visible: true, text: String(text), left: true, priority: 0 });
+					const clear = () => notify('statusBar', { id: messageId, visible: false, text: '', left: true, priority: 0 });
+					if (typeof until === 'number') setTimeout(clear, until);
+					else if (until) void Promise.resolve(until).then(clear, clear);
+					return new Disposable(clear);
 				},
+				...ui.windowOf(id, message.extensionPath),
 				async showTextDocument(target: unknown, options?: { selection?: Range }) {
+					const shown = target instanceof HostDocument ? target : target instanceof Uri && target.scheme !== 'file' ? await virtualDocument(target) : undefined;
+					if (shown?.virtual) {
+						await call('openText', folderName(shown.fileName), shown.text, shown.languageId);
+						return editorFor(shown);
+					}
 					const path = pathOf((target as { uri?: unknown })?.uri ?? target);
 					await call('openFile', path, options?.selection ? rangeData(options.selection) : undefined);
 					const doc = documentOf(path);
@@ -1197,16 +1445,20 @@ export function createHost(env: HostEnvironment) {
 				onDidChangeTextEditorViewColumn: events.never.event,
 				onDidChangeActiveColorTheme: events.colorTheme.event,
 				onDidChangeWindowState: events.never.event,
-				onDidChangeActiveTerminal: events.never.event,
-				onDidOpenTerminal: events.never.event,
-				onDidCloseTerminal: events.never.event,
+				onDidChangeActiveTerminal: ui.terminalEvents.active.event,
+				onDidOpenTerminal: ui.terminalEvents.open.event,
+				onDidCloseTerminal: ui.terminalEvents.close.event,
 				onDidChangeVisibleNotebookEditors: events.never.event,
 				onDidChangeActiveNotebookEditor: events.never.event,
 				onDidChangeNotebookEditorSelection: events.never.event,
 				visibleNotebookEditors: [],
 				activeNotebookEditor: undefined,
-				terminals: [],
-				activeTerminal: undefined,
+				get terminals() {
+					return ui.terminals;
+				},
+				get activeTerminal() {
+					return ui.activeTerminal;
+				},
 				state: { focused: true, active: true }
 			},
 			report
@@ -1252,8 +1504,10 @@ export function createHost(env: HostEnvironment) {
 				async openTextDocument(arg?: unknown) {
 					if (arg && typeof arg === 'object' && !(arg instanceof Uri) && ('content' in arg || 'language' in arg)) {
 						const o = arg as { content?: string; language?: string };
-						return new HostDocument({ path: `/untitled-${Date.now()}`, languageId: o.language ?? 'plaintext', version: 1, text: o.content ?? '', dirty: false, eol: 'lf' });
+						const name = `Untitled-${++untitledCount}`;
+						return new HostDocument({ path: name, languageId: o.language ?? 'plaintext', version: 1, text: String(o.content ?? '').replace(/\r\n/g, '\n'), dirty: false, eol: 'lf' }, Uri.from({ scheme: 'untitled', path: name }));
 					}
+					if (arg instanceof Uri && arg.scheme !== 'file') return virtualDocument(arg);
 					const path = pathOf(arg);
 					const open = documentOf(path);
 					if (open) return open;
@@ -1290,10 +1544,12 @@ export function createHost(env: HostEnvironment) {
 						dispose: () => watchers.delete(w)
 					};
 				},
-				async applyEdit(edit: WorkspaceEdit) {
-					const edits = editsOf(edit);
-					if (!edits.length) return true;
-					return call<boolean>('applyEdits', edits);
+				applyEdit: (edit: WorkspaceEdit) => applyWorkspaceEdit(edit),
+				registerTextDocumentContentProvider(scheme: string, provider: ContentProvider) {
+					contentProviders.set(scheme, provider);
+					return new Disposable(() => {
+						if (contentProviders.get(scheme) === provider) contentProviders.delete(scheme);
+					});
 				},
 				saveAll: () => call<boolean>('saveAll'),
 				async save(uri: unknown) {
@@ -1347,6 +1603,16 @@ export function createHost(env: HostEnvironment) {
 				registerWorkspaceSymbolProvider: (p: unknown) => registerProvider(id, 'workspaceSymbols', '*', p),
 				registerRenameProvider: (s: unknown, p: unknown) => registerProvider(id, 'rename', s, p),
 				registerDocumentFormattingEditProvider: (s: unknown, p: unknown) => registerProvider(id, 'formatting', s, p),
+				registerDocumentRangeFormattingEditProvider: (s: unknown, p: unknown) => registerProvider(id, 'rangeFormatting', s, p),
+				registerCodeActionsProvider: (s: unknown, p: unknown) => registerProvider(id, 'codeActions', s, p),
+				registerCodeLensProvider: (s: unknown, p: unknown) => registerProvider(id, 'codeLenses', s, p),
+				registerInlayHintsProvider: (s: unknown, p: unknown) => registerProvider(id, 'inlayHints', s, p),
+				registerDocumentLinkProvider: (s: unknown, p: unknown) => registerProvider(id, 'documentLinks', s, p),
+				registerDocumentSemanticTokensProvider(s: unknown, p: unknown, legend: Registration['legend']) {
+					const registration = registerProvider(id, 'semanticTokens', s, p);
+					registrations.at(-1)!.legend = legend;
+					return registration;
+				},
 				registerSignatureHelpProvider: (s: unknown, p: unknown, ...rest: unknown[]) => {
 					const meta = rest[0] as { triggerCharacters?: string[] } | string | undefined;
 					const triggers = typeof meta === 'object' && meta ? (meta.triggerCharacters ?? []) : (rest.filter((t) => typeof t === 'string') as string[]);
@@ -1392,7 +1658,7 @@ export function createHost(env: HostEnvironment) {
 					return new Disposable(() => commands.delete(command));
 				},
 				executeCommand: (command: string, ...args: unknown[]) => executeCommand(command, args),
-				getCommands: async () => [...commands.keys()]
+				getCommands: async (internal?: boolean) => [...commands.keys(), ...(await call<string[]>('commandIds'))].filter((c) => !internal || !c.startsWith('_'))
 			},
 			report
 		);
@@ -1526,14 +1792,60 @@ export function createHost(env: HostEnvironment) {
 		return { api, context, console: consoleShim };
 	}
 
+	// ---- documents that are not files, and edits that also move files ---------------------------
+
+	type ContentProvider = { provideTextDocumentContent(uri: Uri, token: unknown): unknown };
+	const contentProviders = new Map<string, ContentProvider>();
+	const progressTokens = new Map<string, CancellationTokenSource>();
+	let untitledCount = 0;
+
+	/** Text an extension makes for an address of its own scheme. */
+	async function virtualDocument(uri: Uri): Promise<HostDocument> {
+		const provider = contentProviders.get(uri.scheme);
+		if (!provider && uri.scheme !== 'untitled') throw new Error(`Nothing can open "${uri.scheme}:" addresses`);
+		const text = provider ? await provider.provideTextDocumentContent(uri, new CancellationTokenSource().token) : '';
+		if (typeof text !== 'string') throw new Error(`${uri.toString()} could not be read`);
+		return new HostDocument({ path: uri.path, languageId: await call<string>('languageOf', uri.path), version: 1, text: text.replace(/\r\n/g, '\n'), dirty: false, eol: 'lf' }, uri);
+	}
+
+	async function applyWorkspaceEdit(edit: WorkspaceEdit): Promise<boolean> {
+		// New files first (edits fill them), then the text, then what moves or goes.
+		const operations = edit?.fileOperations ?? [];
+		for (const o of operations) {
+			if (o.kind !== 'create') continue;
+			const path = pathOf(o.to);
+			const exists = await files.stat(path).then(() => true, () => false);
+			if (exists && !o.overwrite) {
+				if (o.ignoreIfExists) continue;
+				return false;
+			}
+			await files.writeFile(path, o.contents ?? new Uint8Array());
+		}
+		const edits = editsOf(edit);
+		const ok = edits.length ? await call<boolean>('applyEdits', edits) : true;
+		for (const o of operations) {
+			if (o.kind === 'rename') await files.rename(pathOf(o.from), pathOf(o.to), !!o.overwrite);
+			else if (o.kind === 'delete') await files.delete(pathOf(o.from), !!o.recursive);
+		}
+		return ok;
+	}
+
 	async function executeCommand(command: string, args: unknown[]): Promise<unknown> {
 		const local = commands.get(command);
 		if (local) return local.run(...args);
 		switch (command) {
 			case 'setContext':
+				notify('setContext', String(args[0]), args[1]);
 				return undefined;
-			case 'vscode.open':
+			case 'vscode.open': {
+				const uri = args[0];
+				if (/^https?:/i.test(String(uri))) return call('openExternal', String(uri));
+				if (uri instanceof Uri && uri.scheme !== 'file' && contentProviders.has(uri.scheme)) {
+					const doc = await virtualDocument(uri);
+					return call('openText', folderName(doc.fileName), doc.text, doc.languageId);
+				}
 				return call('openFile', pathOf(args[0]));
+			}
 			case 'editor.action.showReferences':
 			case 'editor.action.peekLocations':
 			case 'editor.action.goToLocations':
@@ -1708,11 +2020,25 @@ export function createHost(env: HostEnvironment) {
 				await answer(message.requestId, () => {
 					const command = commands.get(message.command);
 					if (!command) throw new Error(`The command "${message.command}" is not available`);
-					return command.run(...message.args);
+					return command.run(...message.args.map(reviveUris));
 				});
 				break;
-			case 'provide':
-				await answer(message.requestId, () => provide(message));
+			case 'provide': {
+				const source = new CancellationTokenSource();
+				running.set(message.requestId, source);
+				await answer(message.requestId, () => provide(message, source));
+				running.delete(message.requestId);
+				break;
+			}
+			case 'cancel':
+				running.get(message.requestId)?.cancel();
+				break;
+			case 'ui':
+				if (message.name === 'progress.cancel') progressTokens.get(String(message.args[0]))?.cancel();
+				else ui.receive(message.name, message.args);
+				break;
+			case 'askUi':
+				await answer(message.requestId, () => ui.answer(message.name, message.args));
 				break;
 			case 'result': {
 				const waiting = pending.get(message.requestId);

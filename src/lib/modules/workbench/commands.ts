@@ -135,7 +135,7 @@ export function workbenchCommands(app: Application): CommandDescriptor[] {
 			title: 'Toggle Light/Dark Theme',
 			category: 'Preferences',
 			icon: SunMoon,
-			handler: () => app.settings.set('workbench.colorTheme', app.theme.current.kind === 'dark' ? 'light' : 'dark')
+			handler: () => app.settings.set('workbench.colorTheme', app.theme.opposite)
 		},
 		{
 			id: 'workbench.showEditors',

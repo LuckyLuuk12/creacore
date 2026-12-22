@@ -111,7 +111,7 @@
 			if (side === 'bottom') crop.bottom = (p0.top + p0.height - uy) / p0.height;
 			next = withCrop(frame, base, t0, crop);
 		}
-		model.preview(setTransform(drag.project, [drag.id], () => next));
+		model.preview(setTransform(drag.project, [drag.id], () => next, model.time));
 	}
 
 	function onup() {

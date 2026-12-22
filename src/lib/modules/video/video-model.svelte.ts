@@ -1,13 +1,17 @@
-import { readText, writeText } from '#lib/app/native-project.ts';
-import { basename, extname } from '#lib/core/paths/paths.ts';
-import { probe } from './media';
+import { readText, statPath, writeText } from '#lib/app/native-project.ts';
+import { basename, dirname, extname } from '#lib/core/paths/paths.ts';
+import { previewCopy, probe } from './media';
+import { candidates, fromNear, nearTo } from './moved';
 import {
 	addAsset,
+	addTrack,
 	emptyProject,
 	parseProject,
 	placeAsset,
 	projectLength,
 	PROJECT_EXTENSION,
+	setTransform,
+	type Asset,
 	type Project
 } from './timeline';
 
@@ -43,6 +47,10 @@ export class VideoModel {
 	viewWidth = $state(800);
 	/** A running export: progress from 0 to 1. */
 	exporting = $state<{ progress: number; cancel: () => void; target: string }>();
+	/** Ids of media files that are not where they were. */
+	missing = $state<string[]>([]);
+	/** Small copies the preview plays instead, by the original's path. */
+	copies = $state<Record<string, string>>({});
 	/** Gives the editor keyboard focus after a click in the timeline. */
 	focusTimeline?: () => void;
 
@@ -91,7 +99,7 @@ export class VideoModel {
 	async load(): Promise<void> {
 		try {
 			if (this.projectPath) {
-				this.project = parseProject(await readText(this.projectPath));
+				this.project = await this.#findMedia(parseProject(await readText(this.projectPath)), dirname(this.projectPath));
 			} else if (this.sourcePath) {
 				const asset = await probe(this.sourcePath);
 				this.project = placeAsset(addAsset(emptyProject(), asset), asset.id, 0).project;
@@ -103,6 +111,47 @@ export class VideoModel {
 			this.error = error instanceof Error ? error.message : String((error as { message?: string })?.message ?? error);
 		}
 		this.loaded = true;
+		for (const asset of this.project.assets) {
+			if (asset.kind === 'video') void previewCopy(asset.path).then((copy) => copy && (this.copies = { ...this.copies, [asset.path]: copy }));
+		}
+	}
+
+	/** Takes files that moved along with the project from their new place, and notes the ones that are gone. */
+	async #findMedia(project: Project, folder: string): Promise<Project> {
+		const there = (path: string) => statPath(path).then(Boolean, () => false);
+		const missing: string[] = [];
+		const assets = await Promise.all(
+			project.assets.map(async (asset): Promise<Asset> => {
+				if (await there(asset.path)) return asset;
+				const near = asset.near ? fromNear(folder, asset.near) : undefined;
+				if (near && (await there(near))) return { ...asset, path: near };
+				missing.push(asset.id);
+				return asset;
+			})
+		);
+		this.missing = missing;
+		return { ...project, assets };
+	}
+
+	/** Uses `path` for a media file; other missing files that moved the same way are found too. Returns how many were. */
+	async relink(id: string, path: string): Promise<number> {
+		const asset = this.project.assets.find((a) => a.id === id);
+		if (!asset) return 0;
+		const found = new Map<string, Asset>([[id, await probe(path)]]);
+		if (found.get(id)!.kind !== asset.kind) throw new Error(`${basename(path)} is not the same kind of file as ${asset.name}`);
+		for (const other of this.project.assets) {
+			if (other.id === id || !this.missing.includes(other.id)) continue;
+			for (const place of candidates(other.path, { from: asset.path, to: path })) {
+				if (basename(place) !== basename(other.path) || !(await statPath(place).catch(() => null))) continue;
+				const info = await probe(place).catch(() => undefined);
+				if (info?.kind !== other.kind) continue;
+				found.set(other.id, info);
+				break;
+			}
+		}
+		this.missing = this.missing.filter((m) => !found.has(m));
+		this.apply({ ...this.project, assets: this.project.assets.map((a) => (found.has(a.id) ? { ...found.get(a.id)!, id: a.id } : a)) }, 'Find Media');
+		return found.size;
 	}
 
 	/** Records `next` as one undo step. */
@@ -159,20 +208,29 @@ export class VideoModel {
 		if (this.selection.some((id) => !ids.has(id))) this.selection = this.selection.filter((id) => ids.has(id));
 	}
 
-	serialize(): string {
-		return JSON.stringify(this.project, null, '\t');
+	/** The project file's text, with media also as seen from `folder`. */
+	serialize(folder?: string): string {
+		const assets = this.project.assets.map(({ near: _, ...asset }) => {
+			const near = folder && nearTo(folder, asset.path);
+			return near ? { ...asset, near } : asset;
+		});
+		return JSON.stringify({ ...this.project, assets }, null, '\t');
 	}
 
 	async save(path: string): Promise<void> {
-		await writeText(path, this.serialize());
+		await writeText(path, this.serialize(dirname(path)));
 		this.projectPath = path;
 		this.title = basename(path);
 		this.#saved = this.#index;
 		this.#changed();
 	}
 
-	/** Adds files to the project's media and, with `at`, to the timeline. */
-	async addMedia(paths: string[], at?: { time: number; trackId?: string }): Promise<string[]> {
+	/**
+	 * Adds files to the project's media and, with `at`, to the timeline: one
+	 * after another, or `together` with the later ones small in a corner on
+	 * tracks above (a screen recording with the camera).
+	 */
+	async addMedia(paths: string[], at?: { time: number; trackId?: string; together?: boolean }): Promise<string[]> {
 		const errors: string[] = [];
 		let project = this.project;
 		let time = at?.time ?? 0;
@@ -189,11 +247,14 @@ export class VideoModel {
 				project = addAsset(project, asset);
 			}
 			if (at) {
-				const result = placeAsset(project, asset.id, time, at.trackId);
+				if (at.together && placed.length && project.tracks.filter((t) => t.kind === 'video').length <= paths.indexOf(path)) project = addTrack(project, 'video');
+				const above = at.together ? project.tracks.filter((t) => t.kind === 'video')[paths.indexOf(path)]?.id : undefined;
+				const result = placeAsset(project, asset.id, time, above ?? at.trackId);
 				project = result.project;
+				if (at.together && placed.length) project = setTransform(project, result.ids, (t) => ({ ...t, scale: 0.24, x: project.width * 0.36, y: project.height * 0.36 }));
 				placed.push(...result.ids);
 				// Several files dropped at once go one after another.
-				time = Math.max(time, ...project.clips.filter((c) => result.ids.includes(c.id)).map((c) => c.start + (c.out - c.in) / c.speed));
+				if (!at.together) time = Math.max(time, ...project.clips.filter((c) => result.ids.includes(c.id)).map((c) => c.start + (c.out - c.in) / c.speed));
 			}
 		}
 		this.apply(project, at ? 'Add to Timeline' : 'Import Media');

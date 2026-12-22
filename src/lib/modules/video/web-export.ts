@@ -14,6 +14,8 @@
  */
 import { mediaUrl } from '#lib/app/media-url.ts';
 import { writeBytes } from '#lib/app/native-project.ts';
+import type { CaptionStrip } from './captions';
+import { pointAt } from './motion';
 import type { ExportClip, ExportGeometry } from './timeline';
 
 interface FlatProject {
@@ -22,6 +24,7 @@ interface FlatProject {
 	fps: number;
 	duration: number;
 	clips: ExportClip[];
+	captions?: CaptionStrip;
 }
 
 const RATE = 48000;
@@ -66,6 +69,11 @@ async function decode(context: BaseAudioContext, source: string, cache: Map<stri
 	return buffer;
 }
 
+/** Quiet and loud speech closer together; the desktop export has FFmpeg do it (video.rs). */
+export function evenOut(context: BaseAudioContext): DynamicsCompressorNode {
+	return new DynamicsCompressorNode(context, { threshold: -36, knee: 20, ratio: 6, attack: 0.005, release: 0.25 });
+}
+
 /** The mixed sound of the timeline, stereo at 48 kHz. */
 async function mix(project: FlatProject, total: number): Promise<AudioBuffer> {
 	const context = new OfflineAudioContext(2, Math.max(1, Math.ceil(total * RATE)), RATE);
@@ -87,7 +95,9 @@ async function mix(project: FlatProject, total: number): Promise<AudioBuffer> {
 			envelope.gain.setValueAtTime(Math.max(0, points[0]!.gain), clip.start);
 			for (const p of points) envelope.gain.linearRampToValueAtTime(Math.max(0, p.gain), clip.start + Math.max(0, p.t));
 		}
-		node.connect(low).connect(mid).connect(high).connect(volume).connect(envelope).connect(context.destination);
+		if (clip.even) node.connect(evenOut(context)).connect(low);
+		else node.connect(low);
+		low.connect(mid).connect(high).connect(volume).connect(envelope).connect(context.destination);
 		node.start(clip.start, Math.max(0, clip.in), Math.max(0, clip.out - clip.in));
 	}
 	return context.startRendering();
@@ -222,13 +232,31 @@ function draw(context: CanvasRenderingContext2D, d: Drawable, clip: ExportClip, 
 		context.restore();
 		return;
 	}
-	context.globalAlpha = Math.max(0, Math.min(1, g.opacity)) * fadeFactor(g, local, clipLength(clip));
+	const m = g.motion?.length ? pointAt(g.motion, local) : { cx: g.cx, cy: g.cy, rotation: g.rotation, opacity: g.opacity, scale: 1 };
+	context.globalAlpha = Math.max(0, Math.min(1, m.opacity)) * fadeFactor(g, local, clipLength(clip));
 	context.filter = canvasFilter(g);
-	context.translate(g.cx, g.cy);
-	context.rotate((g.rotation * Math.PI) / 180);
-	context.scale(g.flipH ? -1 : 1, g.flipV ? -1 : 1);
+	context.translate(m.cx, m.cy);
+	context.rotate((m.rotation * Math.PI) / 180);
+	context.scale((g.flipH ? -1 : 1) * m.scale, (g.flipV ? -1 : 1) * m.scale);
 	context.drawImage(d.element, g.cropX * d.width, g.cropY * d.height, g.cropW * d.width, g.cropH * d.height, -g.width / 2, -g.height / 2, g.width, g.height);
 	context.restore();
+}
+
+/** Gives the caption picture for a time; each distinct picture is read once. */
+async function captionPictures(strip: CaptionStrip | undefined): Promise<(t: number) => HTMLImageElement | undefined> {
+	if (!strip) return () => undefined;
+	const images = new Map<string, HTMLImageElement>();
+	for (const { source } of strip.frames) {
+		if (images.has(source)) continue;
+		const image = new Image();
+		image.src = source;
+		await image.decode();
+		images.set(source, image);
+	}
+	return (t) => {
+		const frame = strip.frames.find((f) => t >= f.start && t < f.end);
+		return frame && images.get(frame.source);
+	};
 }
 
 // ---- export ---------------------------------------------------------------------
@@ -293,8 +321,9 @@ export function exportInBrowser(project: FlatProject, output: string, onProgress
 
 		const pictures = project.clips.filter((c) => c.kind !== 'audio').sort((a, b) => a.layer - b.layer || a.start - b.start);
 		const count = Math.max(1, Math.ceil(total * fps));
-		const isActive = (c: ExportClip, t: number) => t >= c.start && t < c.start + clipLength(c);
+		const isActive = (c: ExportClip, t: number) => t >= c.start && t < c.start + clipLength(c) + (c.hold ?? 0);
 		const sourceTime = (c: ExportClip, t: number) => c.in + (t - c.start) * c.speed;
+		const captions = await captionPictures(project.captions);
 		const loaded = new Map<ExportClip, Promise<Drawable | undefined>>();
 		const drawableOf = (clip: ExportClip) => {
 			let d = loaded.get(clip);
@@ -326,6 +355,8 @@ export function exportInBrowser(project: FlatProject, output: string, onProgress
 					const d = ready[k];
 					if (d) draw(context, d, clip, t - clip.start, { width, height });
 				});
+				const caption = captions(t);
+				if (caption) context.drawImage(caption, project.captions!.x, project.captions!.y);
 				await frames.add(t, 1 / fps);
 				onProgress(0.05 + 0.9 * ((i + 1) / count));
 			}

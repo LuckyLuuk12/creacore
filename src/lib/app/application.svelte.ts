@@ -124,6 +124,7 @@ export class Application {
 		this.documents = new DocumentService(this.events);
 		this.project = new ProjectService(this.storage, this.logs.scoped('project'));
 		this.files = new FileOperationService(this.documents, this.project);
+		this.documents.beforeSave = (path) => this.files.beforeWrite(path, 'save');
 		this.histories = new UndoHistoryStore(this.logs.scoped('history'));
 		this.modules = new ModuleHost(this, this.logs, this.storage);
 
@@ -283,7 +284,7 @@ export class Application {
 			performance.mark('cc:activated');
 			await onCloseRequested(
 				() => this.#confirmShutdown(),
-				() => this.#unsafeDocuments().length > 0
+				() => this.#unsafeDocuments().length > 0 || this.#runningWork().length > 0
 			);
 			void registerWebUpdates(this).catch((error) => this.log.warn(`Offline support unavailable: ${String(error)}`));
 
@@ -420,8 +421,28 @@ export class Application {
 			.filter((d) => this.secondary || !this.editors.get(d.typeId)?.session || !this.settings.get('workbench.restoreEditors'));
 	}
 
+	/** Work that closing the app would break off (a recording): each says what would be lost, if anything. */
+	readonly closeGuards = new Set<() => string | undefined>();
+
+	#runningWork(): string[] {
+		return [...this.closeGuards].flatMap((guard) => guard() ?? []);
+	}
+
 	async #confirmShutdown(): Promise<boolean> {
 		if (this.#shuttingDown) return true;
+		const running = this.#runningWork();
+		if (running.length) {
+			const choice = await this.dialogs.confirm({
+				title: 'Quit now?',
+				message: running.join(' '),
+				buttons: [
+					{ id: 'quit', label: 'Quit Anyway', kind: 'danger' },
+					{ id: 'cancel', label: 'Cancel', kind: 'secondary' }
+				],
+				cancelId: 'cancel'
+			});
+			if (choice !== 'quit') return false;
+		}
 		const unsafe = this.#unsafeDocuments();
 		if (unsafe.length) {
 			const names = unsafe.map((d) => `“${d.title}”`).join(', ');

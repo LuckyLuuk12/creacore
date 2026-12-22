@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use crate::error::{AppError, AppResult};
-use crate::git::{self, Branch, Commit, RepoInfo, Status};
+use crate::git::{self, BlameLine, Branch, Commit, FileCommit, RepoInfo, Status};
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| AppError::Internal(e.to_string()))?
@@ -54,12 +54,30 @@ pub async fn git_log(root: String, limit: u32) -> AppResult<Vec<Commit>> {
     blocking(move || git::log(&PathBuf::from(root), limit)).await
 }
 
+#[tauri::command]
+pub async fn git_file_log(root: String, path: String, limit: u32) -> AppResult<Vec<FileCommit>> {
+    blocking(move || git::file_log(&PathBuf::from(root), &path, limit)).await
+}
+
+#[tauri::command]
+pub async fn git_commit_diff(root: String, hash: String, path: String) -> AppResult<String> {
+    blocking(move || git::commit_diff(&PathBuf::from(root), &hash, &path)).await
+}
+
+#[tauri::command]
+pub async fn git_blame(root: String, path: String) -> AppResult<Vec<BlameLine>> {
+    blocking(move || git::blame(&PathBuf::from(root), &path)).await
+}
+
 /// Remote and branch operations with a fixed set of verbs, so the webview
 /// cannot run arbitrary git commands.
 #[tauri::command]
 pub async fn git_remote(root: String, action: String, branch: Option<String>) -> AppResult<String> {
     blocking(move || {
         let root = PathBuf::from(root);
+        if action == "autoFetch" {
+            return git::auto_fetch(&root);
+        }
         let args: Vec<String> = match action.as_str() {
             "fetch" => vec!["fetch".into(), "--all".into(), "--prune".into()],
             "pull" => vec!["pull".into(), "--ff-only".into()],
