@@ -14,6 +14,12 @@ pub async fn git_info(path: String) -> AppResult<RepoInfo> {
     blocking(move || Ok(git::info(&PathBuf::from(path)))).await
 }
 
+/// Repositories in subfolders, at most `depth` levels down.
+#[tauri::command]
+pub async fn git_repositories(path: String, depth: usize) -> AppResult<Vec<String>> {
+    blocking(move || Ok(git::repositories(&PathBuf::from(path), depth.min(8)))).await
+}
+
 #[tauri::command]
 pub async fn git_status(root: String) -> AppResult<Status> {
     blocking(move || git::status(&PathBuf::from(root))).await

@@ -3,7 +3,7 @@ import { openExternalUrl } from '#lib/app/native.ts';
 import { git, nativeErrorMessage, type GitAccount, type GitProvider } from '#lib/app/native-project.ts';
 import { basename } from '#lib/core/paths/paths.ts';
 import { accountsState } from '#lib/modules/accounts/state.svelte.ts';
-import type { GitModel } from './git-model.svelte';
+import type { GitModel, Repository } from './git-model.svelte';
 
 const LABELS: Record<GitProvider, string> = { github: 'GitHub', gitlab: 'GitLab', other: 'Git host' };
 
@@ -20,20 +20,20 @@ export function suggestRepoName(folder: string): string {
 /**
  * Publishes the repository: pick an account (or sign in), a name and the
  * visibility; GitHub repositories are created through the API, GitLab
- * projects on the first push, other hosts take a remote URL.
+ * projects on the first push, other hosts take a remote URL. Says whether
+ * it was published.
  */
-export async function publishRepository(app: Application, model: GitModel): Promise<void> {
-	const root = model.root;
-	const branch = model.status?.branch;
-	if (!root) return;
-	if (model.remotes.length) {
+export async function publishRepository(app: Application, model: GitModel, repo: Repository | undefined = model.active): Promise<boolean> {
+	if (!repo) return false;
+	const root = repo.root;
+	const branch = repo.status?.branch;
+	if (repo.remotes.length) {
 		// Already has a remote: publishing means pushing the branch.
-		if (branch) await model.remote('publish', branch);
-		return;
+		return branch ? model.remote('publish', branch, { repo }) : false;
 	}
-	if (!branch || !model.status?.head) {
+	if (!branch || !repo.status?.head) {
 		app.notifications.info('Commit something first', 'There is nothing to publish yet.');
-		return;
+		return false;
 	}
 	const accounts = accountsState.service?.list ?? [];
 	const picked = await app.quickInput.show({
@@ -50,14 +50,14 @@ export async function publishRepository(app: Application, model: GitModel): Prom
 			{ id: 'url', label: 'Another remote URL…', description: 'push to an existing empty repository', group: 'Other' }
 		]
 	});
-	if (!picked) return;
+	if (!picked) return false;
 	const [kind, value] = picked.id.split(':');
 	let account: GitAccount | undefined;
 	let url: string | undefined;
 	if (kind === 'account') account = accounts[Number(value)];
 	else if (kind === 'signin') {
 		account = await app.commands.execute<GitAccount | undefined>('accounts.signIn', value).catch(() => undefined);
-		if (!account) return;
+		if (!account) return false;
 	} else {
 		url = (
 			await app.dialogs.prompt({
@@ -67,7 +67,7 @@ export async function publishRepository(app: Application, model: GitModel): Prom
 				validate: (v) => (/^(https?:\/\/|git@|ssh:\/\/)\S+$/.test(v.trim()) ? undefined : 'Enter an https or ssh URL')
 			})
 		)?.trim();
-		if (!url) return;
+		if (!url) return false;
 	}
 
 	let name = suggestRepoName(root);
@@ -80,7 +80,7 @@ export async function publishRepository(app: Application, model: GitModel): Prom
 			okLabel: 'Next',
 			validate: (v) => (/^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/.test(v.trim()) ? undefined : "Use letters, digits, '-', '_' and '.'")
 		});
-		if (!entered) return;
+		if (!entered) return false;
 		name = entered.trim();
 		const visibility = await app.quickInput.show({
 			placeholder: `Who can see ${name}?`,
@@ -89,11 +89,11 @@ export async function publishRepository(app: Application, model: GitModel): Prom
 				{ id: 'public', label: 'Public', description: 'anyone on the internet' }
 			]
 		});
-		if (!visibility) return;
+		if (!visibility) return false;
 		isPrivate = visibility.id === 'private';
 	}
 
-	model.busy = 'Publish';
+	repo.busy = 'Publish';
 	try {
 		const web = await app.notifications.withProgress({ title: `Publishing ${name}`, source: 'Git' }, () =>
 			git.publish(root, {
@@ -116,10 +116,12 @@ export async function publishRepository(app: Application, model: GitModel): Prom
 			cancelId: 'ok'
 		});
 		if (choice === 'open' && /^https?:/.test(web)) await openExternalUrl(web);
+		return true;
 	} catch (error) {
 		app.notifications.error('Could not publish', nativeErrorMessage(error));
+		return false;
 	} finally {
-		model.busy = undefined;
-		await model.refresh();
+		repo.busy = undefined;
+		await model.refresh(repo);
 	}
 }

@@ -1,3 +1,4 @@
+import AudioLines from '@lucide/svelte/icons/audio-lines';
 import CaptionsIcon from '@lucide/svelte/icons/captions';
 import Clapperboard from '@lucide/svelte/icons/clapperboard';
 import Film from '@lucide/svelte/icons/film';
@@ -10,6 +11,7 @@ import { basename, dirname, join, samePath, stem } from '#lib/core/paths/paths.t
 import type { DocumentInit } from '#lib/workspace/documents/document-service.svelte.ts';
 import { readHead } from '#lib/app/native-project.ts';
 import { AUDIO_EXTENSIONS, isTransportStream, PROJECT_EXTENSION, SHARED_VIDEO_EXTENSIONS, STILL_EXTENSIONS, VIDEO_EXTENSIONS } from './timeline';
+import { registerAudioSettings } from './audio/views';
 import { VideoModel } from './video-model.svelte';
 
 export const VIDEO_EDITOR = 'video.editor';
@@ -21,9 +23,9 @@ let untitled = 0;
  * holding it; Save writes a .ccvideo project (asking where the first time),
  * after which the tab is that project.
  */
-function videoDocument(app: Application, path: string | undefined): DocumentInit {
+function videoDocument(app: Application, path: string | undefined, sound = false): DocumentInit {
 	const existing = path ? app.documents.all().find((d) => d.typeId === VIDEO_EDITOR && d.resource && samePath(d.resource, path)) : undefined;
-	const model = new VideoModel(path);
+	const model = new VideoModel(path, sound);
 	if (!path) {
 		untitled++;
 		model.title = untitled === 1 ? 'Untitled.ccvideo' : `Untitled ${untitled}.ccvideo`;
@@ -72,11 +74,12 @@ export const videoModule: ModuleDefinition = {
 	id: 'video',
 	name: 'Video Editor',
 	category: 'Editors',
-	description: 'Plays and edits video and audio: cut, trim, move, speed, volume curves, several tracks; exports with FFmpeg (in the browser with WebCodecs).',
+	description: 'Plays and edits video and audio: cut, trim, move, speed, volume curves, several tracks; shows sound as waves, notes and spectrum and tunes it; exports with FFmpeg (in the browser with WebCodecs).',
 	activationEvents: ['onWorkspace:video'],
 
 	register(ctx) {
 		const { app, subscriptions: subs } = ctx;
+		subs.add(registerAudioSettings(app.settings));
 		const component = () => import('./VideoEditor.svelte');
 		const session = {
 			save: (document: { resource?: string }) => ({ path: document.resource }),
@@ -158,6 +161,17 @@ export const videoModule: ModuleDefinition = {
 		);
 		subs.add(
 			app.commands.register({
+				id: 'video.newSoundEdit',
+				title: 'New Sound Edit',
+				category: 'File',
+				when: '!simpleMode',
+				icon: AudioLines,
+				owner: ctx.id,
+				handler: () => void app.editorArea.open(videoDocument(app, undefined, true))
+			})
+		);
+		subs.add(
+			app.commands.register({
 				id: 'video.newEditFrom',
 				title: 'New Video Edit From Files',
 				category: 'Video',
@@ -171,7 +185,7 @@ export const videoModule: ModuleDefinition = {
 				}
 			})
 		);
-		subs.add(app.menus.registerItems([{ menu: 'file/new', command: 'video.newEdit', title: 'Video Edit', group: '3_types', order: 5 }]));
+		subs.add(app.menus.registerItems([{ menu: 'file/new', command: 'video.newEdit', title: 'Video Edit', group: '3_types', order: 5 }, { menu: 'file/new', command: 'video.newSoundEdit', title: 'Sound Edit', group: '3_types', order: 5.5 }]));
 		const active = () => {
 			const model = app.editorArea.activeDocument?.model;
 			return model instanceof VideoModel ? model : undefined;

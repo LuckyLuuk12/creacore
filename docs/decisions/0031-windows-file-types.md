@@ -25,6 +25,11 @@ Explorer stop showing thumbnails; CreaCore must not.
   Windows' photo and video providers as a fallback. Windows keeps those
   handlers on its own classes (`.jpg` on `jpegfile`), which is why a
   ProgID without them loses thumbnails.
+- Files without a thumbnail show the icon of their type, the same one as
+  in CreaCore's explorer. At first every ProgID had CreaCore's logo,
+  which made all those files look alike. The webview passes the SVGs, the
+  app draws each into an `.ico` (16 to 256 pixels) in `file-icons` in
+  its local data folder; removing the registration removes them.
 - Registration runs a few seconds after startup and rewrites nothing
   when the executable and the list are unchanged. A setting turns it off
   (and removes it); commands register, remove, or open Default apps on

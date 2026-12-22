@@ -17,6 +17,69 @@ function setup() {
 }
 
 describe('CustomizationService', () => {
+	it('adds, sizes, moves and removes spaces', () => {
+		const { service, ids } = setup();
+		const bar = () => service.arrange('bar', [{ id: 'a', label: 'A', zone: 'bar.start' }, { id: 'b', label: 'B', zone: 'bar.start' }, ...service.spacesOf('bar')])[0]!.visible;
+		ids();
+		bar();
+		const id = service.addSpace('bar.start', 'b')!;
+		expect(bar().map((i) => i.id)).toEqual(['a', id, 'b']);
+		service.changeSpace(id, { size: 5000, line: true });
+		expect(bar()[1]!.space).toEqual({ size: 600, line: true });
+		service.moveBy(id, 'bar.start', 1);
+		expect(bar().map((i) => i.id)).toEqual(['a', 'b', id]);
+		service.removeSpace(id);
+		expect(bar().map((i) => i.id)).toEqual(['a', 'b']);
+		service.addSpace('bar.start');
+		service.reset('bar');
+		expect(service.spacesOf('bar')).toEqual([]);
+	});
+
+	it('shows a space of its own only between buttons', () => {
+		const { service } = setup();
+		let unused: string | undefined;
+		const bar = () =>
+			service
+				.arrange('bar', [{ id: 'a', label: 'A', zone: 'bar.start' }, service.builtinSpace('space.x', 'bar', 'bar.start', 16), { id: 'm', label: 'M', zone: 'bar.start', unused }, ...service.spacesOf('bar')])[0]!
+				.visible.map((i) => (i.space ? `${i.id} ${i.space.size}` : i.id));
+		expect(bar()).toEqual(['a', 'space.x 16', 'm']);
+		unused = 'not here';
+		expect(bar()).toEqual(['a']);
+		unused = undefined;
+		service.changeSpace('space.x', { size: 40 });
+		expect(bar()).toEqual(['a', 'space.x 40', 'm']);
+		service.removeSpace('space.x');
+		expect(bar()).toEqual(['a', 'm']);
+		service.reset('bar');
+		expect(bar()).toEqual(['a', 'space.x 16', 'm']);
+	});
+
+	it('leaves out what has no use now, but keeps its place', () => {
+		const { service } = setup();
+		let unused: string | undefined = 'no media here';
+		const bar = () => service.arrange('bar', ['a', 'm', 'b'].map((id) => ({ id, label: id, zone: 'bar.start', unused: id === 'm' ? unused : undefined })))[0]!;
+		expect(bar().visible.map((i) => i.id)).toEqual(['a', 'b']);
+		expect(bar().unused.map((i) => i.id)).toEqual(['m']);
+		service.moveBy('b', 'bar.start', -1);
+		expect(bar().visible.map((i) => i.id)).toEqual(['b', 'a']);
+		service.setAlways('m', true);
+		expect(bar().visible.map((i) => i.id)).toContain('m');
+		service.setAlways('m', false);
+		unused = undefined;
+		expect(bar().visible).toHaveLength(3);
+	});
+
+	it('keeps the place of items that are not there now', () => {
+		const { service } = setup();
+		const bar = (...ids: string[]) => service.arrange('bar', ids.map((id) => ({ id, label: id, zone: 'bar.start' })))[0]!.visible.map((i) => i.id);
+		bar('a', 'x', 'b');
+		service.move('b', 'bar.start', 'a');
+		expect(bar('a', 'x', 'b')).toEqual(['b', 'a', 'x']);
+		bar('a', 'b');
+		service.move('a', 'bar.start', 'b');
+		expect(bar('a', 'x', 'b')).toEqual(['a', 'b', 'x']);
+	});
+
 	it('uses default zones and order', () => {
 		const { ids } = setup();
 		expect(ids()).toEqual([

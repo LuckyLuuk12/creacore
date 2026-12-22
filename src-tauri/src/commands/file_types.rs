@@ -1,8 +1,9 @@
 //! File types and launch files; see `crate::file_types`.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 
-use tauri::{State, WebviewWindow};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::file_types::{self, FileType};
 
@@ -22,16 +23,28 @@ pub fn launch_paths(window: WebviewWindow, paths: State<'_, LaunchPaths>) -> Vec
     std::mem::take(&mut *paths.0.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// Registers CreaCore with Windows for `types`. Development builds register
+/// Whether `types` are registered already, so that their icons need not be read.
+#[tauri::command]
+pub async fn file_types_current(types: Vec<FileType>, force: bool) -> Result<bool, String> {
+    if cfg!(debug_assertions) && !force {
+        return Ok(true);
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    tauri::async_runtime::spawn_blocking(move || file_types::is_current(&exe, &types)).await.map_err(|e| e.to_string())
+}
+
+/// Registers CreaCore with Windows for `types`, with the SVGs of their icons
+/// by name. Development builds register
 /// only when asked (`force`), so a debug executable never ends up as the
 /// app Explorer opens files with. Returns whether anything changed.
 #[tauri::command]
-pub async fn file_types_register(types: Vec<FileType>, force: bool) -> Result<bool, String> {
+pub async fn file_types_register(app: AppHandle, types: Vec<FileType>, icons: HashMap<String, String>, force: bool) -> Result<bool, String> {
     if cfg!(debug_assertions) && !force {
         return Ok(false);
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    tauri::async_runtime::spawn_blocking(move || file_types::register(&exe, &types)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join(file_types::ICONS_FOLDER);
+    tauri::async_runtime::spawn_blocking(move || file_types::register(&exe, &types, &dir, &icons)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
 
 #[tauri::command]

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { getApp } from '#lib/app/app-context.ts';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import Hideable from '#lib/shell/customize/Hideable.svelte';
@@ -27,6 +28,7 @@
 	import StepForward from '@lucide/svelte/icons/step-forward';
 	import X from '@lucide/svelte/icons/x';
 	import TypeIcon from '@lucide/svelte/icons/type';
+	import AudioViews from './audio/AudioViews.svelte';
 	import Preview from './Preview.svelte';
 	import Timeline from './Timeline.svelte';
 	import {
@@ -41,21 +43,39 @@
 		volumeSelection,
 		zoomToFit
 	} from './actions';
-	import { exportFormats } from './media';
+	import { exportFormats, soundFormats } from './media';
 	import { formatTime, gainToLevel, levelToGain, SPEEDS, withLinked } from './timeline';
 	import type { VideoModel } from './video-model.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
 
 	/**
 	 * The video editor: a preview with play controls above a timeline. With
-	 * no edits it is simply a player for the file it opened.
+	 * no edits it is simply a player for the file it opened. An edit of only
+	 * sound has views of the sound in the place of the preview.
 	 */
 	let { editor }: EditorProps = $props();
 	const app = getApp();
 	const model = $derived(editor.document.model as VideoModel);
 
 	let root = $state<HTMLDivElement>();
-	let timelineHeight = $state(250);
-	let format = $state<string>('mp4');
+	/** Heights of the timeline: a sound edit has fewer tracks and more to show above them. */
+	const heights = $state({ video: 250, sound: 150 });
+	const sound = $derived(model.soundOnly && app.settings.get('audio.layout') !== false);
+	const timelineHeight = $derived(sound ? heights.sound : heights.video);
+	let picked = $state<string>();
+	const formats = $derived(model.soundOnly ? soundFormats() : exportFormats());
+	/** The chosen format, or the one the file has already. */
+	const format = $derived((formats.find((f) => f.ext === picked) ?? formats.find((f) => model.soundOnly && model.sourcePath?.toLowerCase().endsWith(`.${f.ext}`)) ?? formats[0]!).ext);
+	/** Sound is counted in hundredths, pictures in frames. */
+	const fps = $derived(sound ? 100 : model.project.fps);
+
+	// A sound is shown whole when it opens.
+	let fitted = false;
+	$effect(() => {
+		if (fitted || !model.loaded || !sound || !model.length || model.viewWidth < 50) return;
+		fitted = true;
+		untrack(() => zoomToFit(model));
+	});
 
 	$effect(() => {
 		model.focusTimeline = () => root?.focus({ preventScroll: true });
@@ -68,14 +88,14 @@
 
 	function onkeydown(event: KeyboardEvent) {
 		const target = event.target as HTMLElement;
-		if (target.closest('input, select, textarea, [contenteditable]')) return;
+		if (target.closest('input, .cc-select, textarea, [contenteditable]')) return;
 		if (event.ctrlKey || event.metaKey || event.altKey) return;
 		const keys: Record<string, () => void> = {
 			' ': () => (model.playing = !model.playing),
 			k: () => (model.playing = !model.playing),
 			s: () => splitAtPlayhead(model),
 			c: () => (model.tool = 'cut'),
-			t: () => addTextAtPlayhead(model),
+			...(sound ? {} : { t: () => addTextAtPlayhead(model) }),
 			v: () => (model.tool = 'select'),
 			Delete: () => deleteSelection(model),
 			Backspace: () => deleteSelection(model),
@@ -103,7 +123,7 @@
 		const y = event.clientY;
 		const start = timelineHeight;
 		const box = root!.getBoundingClientRect();
-		const onmove = (e: PointerEvent) => (timelineHeight = Math.min(box.height - 140, Math.max(90, start - (e.clientY - y))));
+		const onmove = (e: PointerEvent) => (heights[sound ? 'sound' : 'video'] = Math.min(box.height - 140, Math.max(90, start - (e.clientY - y))));
 		const onup = () => {
 			handle.removeEventListener('pointermove', onmove);
 			handle.removeEventListener('pointerup', onup);
@@ -114,7 +134,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-<div class="video-editor" bind:this={root} tabindex="0" {onkeydown} role="application" aria-label="Video editor">
+<div class="video-editor" bind:this={root} tabindex="0" {onkeydown} role="application" aria-label={sound ? 'Audio editor' : 'Video editor'}>
 	<HideableGroup group="video.toolbar" label="Video Toolbar">
 		<div class="toolbar">
 			<Hideable id="video.tool.select" label="Select Tool">
@@ -130,7 +150,7 @@
 			<Hideable id="video.delete" label="Delete">
 				<IconButton icon={Trash} size={15} label="Delete Clips" shortcut="Delete" disabled={!model.selection.length} onclick={() => deleteSelection(model)} />
 			</Hideable>
-			<Hideable id="video.unlink" label="Unlink">
+			{#if !sound}<Hideable id="video.unlink" label="Unlink">
 				<IconButton
 					icon={Unlink}
 					size={15}
@@ -138,20 +158,12 @@
 					disabled={!selectedClips.some((c) => c.link)}
 					onclick={() => unlinkSelection(model)}
 				/>
-			</Hideable>
+			</Hideable>{/if}
 			<span class="sep"></span>
 			<Hideable id="video.speed" label="Speed">
 				<label class="field" title="Speed of the selected clips">
 					<Gauge size={14} />
-					<select
-						disabled={!model.selection.length}
-						value={speed === undefined ? '' : String(speed)}
-						onchange={(e) => speedSelection(model, Number(e.currentTarget.value))}
-					>
-						{#if speed === undefined}<option value="">Speed</option>{/if}
-						{#each SPEEDS as s (s)}<option value={String(s)}>{s}×</option>{/each}
-						{#if speed !== undefined && !SPEEDS.includes(speed)}<option value={String(speed)}>{speed}×</option>{/if}
-					</select>
+					<Select small label="Speed" disabled={!model.selection.length} value={speed} placeholder="Speed" options={(speed === undefined || SPEEDS.includes(speed) ? SPEEDS : [...SPEEDS, speed]).map((s) => ({ value: s as number | undefined, label: `${s}×` }))} onchange={(s) => speedSelection(model, s ?? 1)} />
 				</label>
 			</Hideable>
 			<Hideable id="video.volume" label="Volume">
@@ -186,11 +198,11 @@
 				<IconButton icon={Fit} size={15} label="Fit Timeline" onclick={() => zoomToFit(model)} />
 			</Hideable>
 			<span class="grow"></span>
-			<Hideable id="video.addText" label="Add Text">
+			{#if !sound}<Hideable id="video.addText" label="Add Text">
 				<IconButton icon={TypeIcon} size={15} label="Add Text at Playhead" shortcut="T" onclick={() => addTextAtPlayhead(model)} />
-			</Hideable>
+			</Hideable>{/if}
 			<Hideable id="video.addMedia" label="Add Media">
-				<IconButton icon={FilePlus} size={15} label="Add Media at Playhead" onclick={() => importMedia(app, model, true)} />
+				<IconButton icon={FilePlus} size={15} label={sound ? 'Add Sound at Playhead' : 'Add Media at Playhead'} onclick={() => importMedia(app, model, true)} />
 			</Hideable>
 			<Hideable id="video.export" label="Export">
 				{#if model.exporting}
@@ -201,9 +213,7 @@
 					</span>
 				{:else}
 					<span class="export">
-						<select bind:value={format} title="Export format">
-							{#each exportFormats() as f (f.ext)}<option value={f.ext}>{f.ext.toUpperCase()}</option>{/each}
-						</select>
+						<Select small label="Export format" title="Export format" value={format} options={formats.map((f) => ({ value: f.ext as string, label: f.ext.toUpperCase() }))} onchange={(ext) => (picked = ext)} />
 						<button type="button" class="primary" title="Render the timeline to a new file" onclick={() => exportEdit(app, model, format)}>
 							<FileOutput size={14} /> Export
 						</button>
@@ -213,11 +223,12 @@
 		</div>
 	</HideableGroup>
 
-	<div class="preview">
+	<div class="preview" class:sound>
 		{#if model.error}
 			<p class="error">{model.error}</p>
 		{:else}
-			<Preview {model} visible={editor.visible} />
+			<Preview {model} visible={editor.visible} soundOnly={sound} />
+			{#if sound}<AudioViews {model} />{/if}
 		{/if}
 	</div>
 
@@ -227,17 +238,17 @@
 				<IconButton icon={SkipBack} size={15} label="Go to Start" shortcut="Home" onclick={() => (model.time = 0)} />
 			</Hideable>
 			<Hideable id="video.transport.frameBack" label="Previous Frame">
-				<IconButton icon={StepBack} size={15} label="Previous Frame" shortcut="Left" onclick={() => stepFrames(model, -1)} />
+				<IconButton icon={StepBack} size={15} label={sound ? 'A Little Back' : 'Previous Frame'} shortcut="Left" onclick={() => stepFrames(model, -1)} />
 			</Hideable>
 			<IconButton icon={model.playing ? Pause : Play} size={17} label={model.playing ? 'Pause' : 'Play'} shortcut="Space" onclick={() => (model.playing = !model.playing)} />
 			<Hideable id="video.transport.frameForward" label="Next Frame">
-				<IconButton icon={StepForward} size={15} label="Next Frame" shortcut="Right" onclick={() => stepFrames(model, 1)} />
+				<IconButton icon={StepForward} size={15} label={sound ? 'A Little Further' : 'Next Frame'} shortcut="Right" onclick={() => stepFrames(model, 1)} />
 			</Hideable>
 			<Hideable id="video.transport.end" label="Go to End">
 				<IconButton icon={SkipForward} size={15} label="Go to End" shortcut="End" onclick={() => (model.time = model.length)} />
 			</Hideable>
 			<Hideable id="video.transport.time" label="Time">
-				<span class="time"><b>{formatTime(model.time, model.project.fps)}</b> / {formatTime(model.length, model.project.fps)}</span>
+				<span class="time"><b>{formatTime(model.time, fps)}</b> / {formatTime(model.length, fps)}</span>
 			</Hideable>
 		</div>
 	</HideableGroup>
@@ -297,15 +308,6 @@
 		gap: 4px;
 	}
 
-	.field select,
-	.export select {
-		height: 24px;
-		background: var(--cc-bg-input);
-		color: var(--cc-fg);
-		border: var(--cc-border-width) solid var(--cc-border);
-		border-radius: var(--cc-radius-sm);
-		font: inherit;
-	}
 
 	.field input[type='range'] {
 		width: 90px;

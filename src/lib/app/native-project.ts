@@ -386,6 +386,8 @@ export const git = {
 	/** The desktop app runs git; the web version has isomorphic-git (local work only). */
 	available: () => true,
 	info: (path: string) => (isTauri() ? invoke<GitInfo>('git_info', { path }) : viaWeb((g) => g.info(path))),
+	/** Repositories in the subfolders of a folder, at most `depth` levels down. */
+	repositories: (path: string, depth: number) => (isTauri() ? invoke<string[]>('git_repositories', { path, depth }) : viaWeb((g) => g.repositories(path, depth))),
 	status: (root: string) => (isTauri() ? invoke<GitStatus>('git_status', { root }) : viaWeb((g) => g.status(root))),
 	stage: (root: string, paths: string[]) => (isTauri() ? invoke<void>('git_stage', { root, paths }) : viaWeb((g) => g.stage(root, paths))),
 	unstage: (root: string, paths: string[]) => (isTauri() ? invoke<void>('git_unstage', { root, paths }) : viaWeb((g) => g.unstage(root, paths))),

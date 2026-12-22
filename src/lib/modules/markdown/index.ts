@@ -41,6 +41,7 @@ export const markdownModule: ModuleDefinition = {
 	register(ctx) {
 		const { app, subscriptions: subs } = ctx;
 		const category = 'Markdown';
+		subs.add(app.contents.register('notes', (path) => /\.(md|markdown|mdown|mkd)$/.test(path)));
 		subs.add(
 			app.settings.register([
 				{ key: 'markdown.defaultView', title: 'Notes Open In', description: 'How Markdown files show when opened.', category, type: 'enum', options: VIEW_OPTIONS, default: 'preview' },

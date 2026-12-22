@@ -8,7 +8,10 @@
 //! and preview handlers Windows already uses for the extension, so
 //! Explorer keeps showing pictures and videos when CreaCore is the default
 //! (a ProgID without them is why many apps make thumbnails disappear).
+//! Files without a thumbnail show the icon of their type, the same one as
+//! in CreaCore's explorer, drawn from its SVG into an `.ico` file.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -31,6 +34,9 @@ pub struct FileType {
     pub ext: String,
     /// Shown as the type in Explorer while CreaCore is the default ("PNG File").
     pub description: String,
+    /// Name of its icon among the SVGs passed along; none shows CreaCore's own.
+    #[serde(default)]
+    pub icon: Option<String>,
 }
 
 /// Lower-cased, deduplicated extensions that may be registered, sorted.
@@ -43,10 +49,49 @@ pub fn clean(types: &[FileType]) -> Vec<FileType> {
             continue;
         }
         let description = if t.description.trim().is_empty() { format!("{} File", ext.to_ascii_uppercase()) } else { t.description.trim().to_string() };
-        out.push(FileType { ext, description });
+        let icon = t.icon.clone().filter(|i| is_icon_name(i));
+        out.push(FileType { ext, description, icon });
     }
     out.sort_by(|a, b| a.ext.cmp(&b.ext));
     out
+}
+
+/// Safe as a file name.
+fn is_icon_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 64 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Name of the folder the icons are in.
+pub const ICONS_FOLDER: &str = "file-icons";
+
+/// Draws an SVG in the sizes Explorer asks for, as an `.ico` file.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn ico_from_svg(svg: &str) -> Result<Vec<u8>, String> {
+    use image::codecs::ico::{IcoEncoder, IcoFrame};
+    use resvg::{tiny_skia, usvg};
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).map_err(|e| e.to_string())?;
+    let long = tree.size().width().max(tree.size().height());
+    let mut frames = Vec::new();
+    for size in [16u32, 24, 32, 48, 64, 96, 128, 256] {
+        // Large icons stand a little free, as those of Windows do.
+        let edge = if size >= 48 { size as f32 * 0.08 } else { 0.0 };
+        let scale = (size as f32 - 2.0 * edge) / long;
+        let (x, y) = ((size as f32 - tree.size().width() * scale) / 2.0, (size as f32 - tree.size().height() * scale) / 2.0);
+        let mut pixmap = tiny_skia::Pixmap::new(size, size).ok_or("no memory")?;
+        resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale).post_translate(x, y), &mut pixmap.as_mut());
+        let rgba: Vec<u8> = pixmap
+            .pixels()
+            .iter()
+            .flat_map(|p| {
+                let c = p.demultiply();
+                [c.red(), c.green(), c.blue(), c.alpha()]
+            })
+            .collect();
+        frames.push(IcoFrame::as_png(&rgba, size, size, image::ExtendedColorType::Rgba8).map_err(|e| e.to_string())?);
+    }
+    let mut out = Vec::new();
+    IcoEncoder::new(&mut out).encode_images(&frames).map_err(|e| e.to_string())?;
+    Ok(out)
 }
 
 /// Fallback thumbnail provider by Windows' perceived type of an extension.
@@ -127,8 +172,34 @@ mod windows {
 
     /// What is registered now: "exe path|ext,ext,..." (to skip rewriting the same).
     fn signature(exe: &Path, types: &[FileType]) -> String {
-        let exts: Vec<&str> = types.iter().map(|t| t.ext.as_str()).collect();
+        let exts: Vec<String> = types.iter().map(|t| format!("{}:{}", t.ext, t.icon.as_deref().unwrap_or(""))).collect();
         format!("{}|{}", exe.display(), exts.join(","))
+    }
+
+    /// Whether `types` are registered just like this already.
+    pub fn is_current(exe: &Path, types: &[FileType]) -> bool {
+        let user = RegKey::predef(HKEY_CURRENT_USER);
+        let icons = string(&user, APP_KEY, "Icons").map(|dir| Path::new(&dir).is_dir()).unwrap_or(true);
+        icons && string(&user, APP_KEY, "Registered").as_deref() == Some(signature(exe, &clean(types)).as_str())
+    }
+
+    /// Writes the icons that are used. Returns the file of each by name.
+    fn write_icons(dir: &Path, types: &[FileType], svgs: &HashMap<String, String>) -> std::io::Result<HashMap<String, PathBuf>> {
+        std::fs::create_dir_all(dir)?;
+        let mut out = HashMap::new();
+        for name in types.iter().filter_map(|t| t.icon.as_ref()) {
+            if out.contains_key(name) {
+                continue;
+            }
+            let Some(svg) = svgs.get(name).filter(|s| s.len() < 512 * 1024) else { continue };
+            // One icon that cannot be drawn leaves its types with CreaCore's own.
+            if let Ok(ico) = ico_from_svg(svg) {
+                let file = dir.join(format!("{name}.ico"));
+                std::fs::write(&file, ico)?;
+                out.insert(name.clone(), file);
+            }
+        }
+        Ok(out)
     }
 
     fn registered_exts(user: &RegKey) -> Vec<String> {
@@ -137,14 +208,15 @@ mod windows {
             .unwrap_or_default()
     }
 
-    pub fn register(exe: &Path, types: &[FileType]) -> std::io::Result<bool> {
+    pub fn register(exe: &Path, types: &[FileType], icons_dir: &Path, svgs: &HashMap<String, String>) -> std::io::Result<bool> {
+        if is_current(exe, types) {
+            return Ok(false);
+        }
         let types = clean(types);
         let user = RegKey::predef(HKEY_CURRENT_USER);
         let wanted = signature(exe, &types);
-        if string(&user, APP_KEY, "Registered").as_deref() == Some(wanted.as_str()) {
-            return Ok(false);
-        }
         remove(&user);
+        let icons = write_icons(icons_dir, &types, svgs)?;
         let exe_text = exe.display().to_string();
         let command = format!("\"{exe_text}\" \"%1\"");
         let icon = format!("\"{exe_text}\",0");
@@ -165,7 +237,8 @@ mod windows {
             let (class, _) = user.create_subkey(format!(r"{CLASSES}\{prog_id}"))?;
             class.set_value("", &t.description)?;
             class.set_value("FriendlyTypeName", &t.description)?;
-            class.create_subkey("DefaultIcon")?.0.set_value("", &icon)?;
+            let own = t.icon.as_ref().and_then(|i| icons.get(i)).map(|f| format!("\"{}\"", f.display()));
+            class.create_subkey("DefaultIcon")?.0.set_value("", own.as_ref().unwrap_or(&icon))?;
             class.create_subkey(r"shell\open\command")?.0.set_value("", &command)?;
             let thumbnails = handler(&t.ext, THUMBNAIL_HANDLER).or_else(|| fallback_thumbnails(perceived(&t.ext).as_deref()).map(str::to_string));
             if let Some(clsid) = thumbnails {
@@ -179,7 +252,9 @@ mod windows {
             assoc.set_value(format!(".{}", t.ext), &prog_id)?;
         }
         user.create_subkey(r"Software\RegisteredApplications")?.0.set_value(APP_NAME, &CAPABILITIES)?;
-        user.create_subkey(APP_KEY)?.0.set_value("Registered", &wanted)?;
+        let (key, _) = user.create_subkey(APP_KEY)?;
+        key.set_value("Icons", &icons_dir.display().to_string())?;
+        key.set_value("Registered", &wanted)?;
         notify();
         Ok(true)
     }
@@ -204,6 +279,13 @@ mod windows {
         if let Ok(apps) = user.open_subkey_with_flags(r"Software\RegisteredApplications", KEY_ALL_ACCESS) {
             let _ = apps.delete_value(APP_NAME);
         }
+        if let Some(dir) = string(user, APP_KEY, "Icons").map(PathBuf::from).filter(|d| d.is_absolute() && d.ends_with(ICONS_FOLDER)) {
+            // Only what was written there.
+            for file in std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "ico")) {
+                let _ = std::fs::remove_file(file);
+            }
+            let _ = std::fs::remove_dir(&dir);
+        }
         let _ = user.delete_subkey_all(APP_KEY);
     }
 
@@ -214,13 +296,25 @@ mod windows {
     }
 }
 
-/// Registers CreaCore for `types`. Returns whether anything changed.
-pub fn register(exe: &Path, types: &[FileType]) -> std::io::Result<bool> {
+/// Whether registering `types` would change nothing.
+pub fn is_current(exe: &Path, types: &[FileType]) -> bool {
     #[cfg(windows)]
-    return windows::register(exe, types);
+    return windows::is_current(exe, types);
     #[cfg(not(windows))]
     {
         let _ = (exe, types);
+        true
+    }
+}
+
+/// Registers CreaCore for `types`, with icons drawn from `svgs` (by name)
+/// into `icons_dir`. Returns whether anything changed.
+pub fn register(exe: &Path, types: &[FileType], icons_dir: &Path, svgs: &HashMap<String, String>) -> std::io::Result<bool> {
+    #[cfg(windows)]
+    return windows::register(exe, types, icons_dir, svgs);
+    #[cfg(not(windows))]
+    {
+        let _ = (exe, types, icons_dir, svgs);
         Ok(false)
     }
 }
@@ -237,7 +331,7 @@ mod tests {
     use super::*;
 
     fn t(ext: &str) -> FileType {
-        FileType { ext: ext.into(), description: String::new() }
+        FileType { ext: ext.into(), description: String::new(), icon: None }
     }
 
     #[test]
@@ -246,6 +340,19 @@ mod tests {
         let exts: Vec<_> = out.iter().map(|f| f.ext.as_str()).collect();
         assert_eq!(exts, ["md", "png"]);
         assert_eq!(out[1].description, "PNG File");
+    }
+
+    #[test]
+    fn draws_icons_and_refuses_paths_as_names() {
+        let ico = ico_from_svg(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 8"><path fill="#f00" d="M0 0h16v8H0z"/></svg>"##).unwrap();
+        let image = image::load_from_memory_with_format(&ico, image::ImageFormat::Ico).unwrap().to_rgba8();
+        assert_eq!(image.dimensions(), (256, 256));
+        assert_eq!(image.get_pixel(128, 128).0, [255, 0, 0, 255]);
+        assert_eq!(image.get_pixel(128, 20).0[3], 0);
+        assert!(ico_from_svg("no picture").is_err());
+        let bad = FileType { icon: Some(r"..\x".into()), ..t("md") };
+        assert_eq!(clean(&[bad])[0].icon, None);
+        assert_eq!(clean(&[FileType { icon: Some("markdown_dark".into()), ..t("md") }])[0].icon.as_deref(), Some("markdown_dark"));
     }
 
     #[test]

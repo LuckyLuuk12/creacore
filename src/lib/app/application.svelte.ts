@@ -29,6 +29,7 @@ import { ModuleHost } from './module-host';
 import { UndoHistoryStore } from './undo-history';
 import { createNativeLogSink, getAppInfo, onCloseRequested, openNewWindow, setWebSaveDialog, type AppInfo, type HandedDocument, type WindowInfo } from './native';
 import { Services } from './services';
+import { FolderContents } from './folder-contents';
 import { ProjectService } from './project.svelte';
 import { FileOperationService } from './file-operations';
 import { SessionService } from './session-service';
@@ -40,6 +41,8 @@ import './events';
 
 export interface ApplicationOptions {
 	modules: ModuleDefinition[];
+	/** Modules known only at startup: installed plugins. */
+	installed?: (storage: StateStorage) => Promise<ModuleDefinition[]>;
 	/** Overrides where state is stored (tests, browser dev mode). */
 	storage?: StateStorage;
 	/** What this window was opened for (defaults to the main window). */
@@ -83,6 +86,8 @@ export class Application {
 	readonly session: SessionService;
 	/** The folder opened as the workspace. */
 	readonly project: ProjectService;
+	/** What kinds of files the open folder has. */
+	readonly contents: FolderContents;
 	readonly files: FileOperationService;
 	readonly fileDecorations = new FileDecorationRegistry();
 	/** Undo histories by file, kept across closed tabs and restarts. */
@@ -123,6 +128,7 @@ export class Application {
 		this.#registerShellZones();
 		this.documents = new DocumentService(this.events);
 		this.project = new ProjectService(this.storage, this.logs.scoped('project'));
+		this.contents = new FolderContents(this.project, this.context);
 		this.files = new FileOperationService(this.documents, this.project);
 		this.documents.beforeSave = (path) => this.files.beforeWrite(path, 'save');
 		this.histories = new UndoHistoryStore(this.logs.scoped('history'));
@@ -253,6 +259,8 @@ export class Application {
 			await Promise.all([this.settings.load(), this.customization.load(), this.theme.load(), this.modules.load(), this.project.load()]);
 			performance.mark('cc:state');
 			for (const module of this.options.modules) this.modules.add(module);
+			const installed = await this.options.installed?.(this.storage).catch((error: unknown) => void this.log.error('Installed plugins could not be read', error));
+			for (const module of installed ?? []) this.modules.add(module);
 			this.modules.initializeAll();
 			performance.mark('cc:modules');
 			await Promise.all([this.workbench.load(), this.session.load()]);
@@ -406,6 +414,7 @@ export class Application {
 		this.workbench.dispose();
 		this.editorArea.dispose();
 		this.session.dispose();
+		this.contents.dispose();
 		this.project.dispose();
 		this.files.dispose();
 		this.keybindings.dispose();
@@ -547,7 +556,7 @@ export class Application {
 			const el = document.activeElement as HTMLElement | null;
 			const typing =
 				!!el &&
-				(el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+				(el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.classList.contains('cc-select') || el.isContentEditable);
 			this.context.set(ContextKeys.inputFocus, typing);
 		};
 		const deferred = () => queueMicrotask(update);

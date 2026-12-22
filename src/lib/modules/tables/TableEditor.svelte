@@ -17,6 +17,8 @@
 	import { columnName, deleteColumns, deleteRows, DELIMITERS, insertColumns, insertRows, numberOf, parseTable, setCells, sortRows } from './csv';
 	import TableChart from './TableChart.svelte';
 	import { TableModel } from './table-model.svelte';
+	import { keepScroll } from '#lib/shell/keep-scroll.ts';
+	import Select from '#lib/components/ui/Select.svelte';
 
 	/** A CSV or TSV file as a grid, or as the text it is. */
 	let { editor }: EditorProps = $props();
@@ -373,9 +375,7 @@
 			<span class="separator"></span>
 			<IconButton icon={PanelTop} size={15} label="First Row Is a Header" active={table.header} onclick={() => (commit(), (table.header = !table.header))} />
 			<IconButton icon={ChartColumn} size={15} label="Chart of the Selection" active={chart} onclick={() => (chart = !chart)} />
-			<select aria-label="Separator between cells" title="Separator between cells" disabled={file.readOnly} value={table.table.format.delimiter} onchange={(e) => table.setDelimiter(e.currentTarget.value)}>
-				{#each DELIMITERS as d (d)}<option value={d}>{NAMES[d]}</option>{/each}
-			</select>
+			<Select small label="Separator between cells" title="Separator between cells" disabled={file.readOnly} value={table.table.format.delimiter} options={DELIMITERS.map((d) => ({ value: d as string, label: NAMES[d]! }))} onchange={(d) => table.setDelimiter(d)} />
 			<input
 				class="filter"
 				type="search"
@@ -407,6 +407,7 @@
 					bind:this={grid}
 					bind:clientWidth={viewWidth}
 					bind:clientHeight={viewHeight}
+					{@attach keepScroll}
 					onscroll={() => {
 						scrollTop = grid!.scrollTop;
 						scrollLeft = grid!.scrollLeft;
@@ -547,7 +548,6 @@
 		margin: 0 var(--cc-space-1);
 		background: var(--cc-border);
 	}
-	select,
 	.filter {
 		height: 24px;
 		padding: 0 var(--cc-space-2);

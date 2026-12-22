@@ -101,7 +101,7 @@
 		<p>The window is built from a few parts that are the same everywhere:</p>
 		<ul>
 			<li><strong>Title bar and menus</strong> at the top: File, View and Help, plus the CreaCore button with the version and what's new.</li>
-			<li><strong>Toolbar</strong>: buttons for panels and actions. Right-click it to move it to another side, hide and show buttons, or show them as an icon, as text or both. The buttons of an editor's own tools have the same choice.</li>
+			<li><strong>Toolbar</strong>: buttons for panels and actions. Right-click it to move it to another side, hide and show buttons, or show them as an icon, as text or both. Add Space puts room between buttons, which you can drag and size. Buttons without use in the open folder are left out; Always Show keeps one. The buttons of an editor's own tools can be hidden and styled too.</li>
 			<li><strong>Side panels</strong>: Explorer, File Explorer, Source Control, Devices and others. Drag a panel's tab to move it to the other side or the bottom.</li>
 			<li><strong>Editors</strong> in the middle, as tabs. Drag a tab next to another to split, or use <kbd>{mod}+\</kbd>. A tab can also move to a new window.</li>
 			<li><strong>Bottom panel</strong> for output, notifications and the terminal; <kbd>{mod}+J</kbd> hides it.</li>
@@ -133,18 +133,25 @@
 			<thead><tr><th>Files</th><th>Editor</th></tr></thead>
 			<tbody>
 				<tr><td>PNG, JPEG, WebP and more</td><td>Image editor: layers, brushes, fill, shapes, text, selections, effects, resizing, background removal, enlarging, reading text, comparison. Photoshop files open with their layers.</td></tr>
-				<tr><td>MP4, WebM, MP3, WAV and more</td><td>Video editor: several tracks, cut, trim, move, speed and volume curves, movement, transitions, captions (also made from speech), export.</td></tr>
+				<tr><td>MP4, WebM and more</td><td>Video editor: several tracks, cut, trim, move, speed and volume curves, movement, transitions, captions (also made from speech), export.</td></tr>
+				<tr><td>MP3, WAV, M4A and more</td><td>Sound editor: cut, mix, volume and tone, with views of the waveform, notes, spectrogram and loudness. Drag a note or chord to another pitch to tune it.</td></tr>
 				<tr><td>.canvas</td><td>Board: notes, pictures, video, models and links on an endless canvas, with lines between them. Obsidian opens the same files.</td></tr>
-				<tr><td>CSV, TSV</td><td>Table: edit, sort, filter and chart.</td></tr>
+				<tr><td>CSV, TSV, SQLite</td><td>Table: edit, sort, filter and chart. SQLite files also have a box for SQL.</td></tr>
 				<tr><td>.bbmodel, Minecraft models</td><td>3D model editor: cubes, groups, textures, UV and animations, export as image or glTF.</td></tr>
 				<tr><td>glTF, OBJ, STL, FBX and more</td><td>3D viewer, with animations and pictures of the model.</td></tr>
 				<tr><td>Code and text</td><td>Highlighting, folding, search and replace, go to line, symbols.</td></tr>
 				<tr><td>Markdown</td><td>Notes in the style of Obsidian: callouts, [[links]], embeds, math and Mermaid diagrams, with a live preview.</td></tr>
+				<tr><td>Tasks</td><td>Every <code>- [ ]</code> in your notes on one board or list. Drag cards between To Do, Doing, Reviewing and Done, or make your own columns. Open a card to write a description in Markdown, add steps, tags and a date, and link files.</td></tr>
 				<tr><td>HTML</td><td>Source and a live preview side by side.</td></tr>
 				<tr><td>PDF{isTauri() ? ', Word, Excel, PowerPoint' : ''}</td><td>Document viewer{isTauri() ? ' (Office files through LibreOffice, when installed)' : ''}.</td></tr>
 			</tbody>
 		</table>
 		<p>Images keep their undo history even after you close them, so an edit can still be taken back later.</p>
+		<h3>Recording</h3>
+		<p>
+			File, New, Recording opens a studio. Add a screen or window, a camera, microphones, images and texts, and place them in the preview. Several scenes can be prepared and switched
+			while recording. The mixer shows how loud each sound is. The recording opens as a video edit; nothing is uploaded.
+		</p>
 
 		<h2 id="plugins">Plugins</h2>
 		<p>

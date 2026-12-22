@@ -46,6 +46,7 @@ export function readBbmodel(text: string): ModelData {
 	data.boxUv = !!meta.box_uv;
 
 	data.textures = (Array.isArray(json.textures) ? json.textures : []).filter(isObject).map((t) => readTexture(t, data.resolution));
+	ownIds(data.textures);
 	const textureRef = (value: unknown): string | null => {
 		if (typeof value === 'number') return data.textures[value]?.uuid ?? null;
 		if (typeof value === 'string') return data.textures.find((t) => t.uuid === value)?.uuid ?? null;
@@ -73,7 +74,7 @@ export function readBbmodel(text: string): ModelData {
 		const base = { ...(typeof node.uuid === 'string' ? listed.get(node.uuid) : undefined), ...node };
 		const group: Group = {
 			kind: 'group',
-			uuid: typeof base.uuid === 'string' ? base.uuid : uuid(),
+			uuid: typeof base.uuid === 'string' && !data.groups[base.uuid] ? base.uuid : uuid(),
 			name: typeof base.name === 'string' ? base.name : 'group',
 			origin: vec3(base.origin),
 			rotation: vec3(base.rotation),
@@ -98,10 +99,20 @@ export function readBbmodel(text: string): ModelData {
 	if (Array.isArray(json.animations)) {
 		data.rawAnimations = json.animations;
 		data.animations = json.animations.filter(isObject).map((a) => readAnimation(a, data));
+		ownIds(data.animations);
 	}
 	data.extra = rest(json, ['name', 'resolution', 'textures', 'elements', 'outliner', 'groups', 'animations']);
 	if (separate) data.extra.__separateGroups = true;
 	return data;
+}
+
+/** Some tools write the same id twice; the later one gets its own. */
+function ownIds(items: { uuid: string }[]): void {
+	const seen = new Set<string>();
+	for (const item of items) {
+		if (seen.has(item.uuid)) item.uuid = uuid();
+		seen.add(item.uuid);
+	}
 }
 
 function readTexture(t: Json, resolution: ModelData['resolution']): Texture {

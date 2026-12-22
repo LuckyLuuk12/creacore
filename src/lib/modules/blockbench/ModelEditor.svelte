@@ -42,6 +42,7 @@
 	import UvEditor from './panels/UvEditor.svelte';
 	import Viewport, { type Tool, type ViewName, type ViewportApi } from './scene/Viewport.svelte';
 	import { blockbenchView } from './view.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
 
 	/** Blockbench-style model editor: outliner and textures on the left, the 3D view, settings and UV on the right. */
 	let { editor }: EditorProps = $props();
@@ -243,10 +244,7 @@
 			</Hideable>
 			<span class="sep"></span>
 			<Hideable id="blockbench.view" label="View Options">
-				<select class="views" aria-label="View from" onchange={(e) => (api?.setView(e.currentTarget.value as ViewName), (e.currentTarget.value = ''))}>
-					<option value="">View…</option>
-					{#each VIEWS as v (v.id)}<option value={v.id}>{v.label} ({v.key})</option>{/each}
-				</select>
+				<Select small label="View from" value="" placeholder="View…" options={VIEWS.map((v) => ({ value: v.id as string, label: `${v.label} (${v.key})` }))} onchange={(v) => api?.setView(v as ViewName)} />
 				<IconButton icon={Maximize} label="Fit Model in View" shortcut="F" size={15} onclick={() => api?.frame()} />
 				<IconButton icon={View} label="Orthographic (no perspective)" shortcut="O" size={15} active={view.orthographic} onclick={() => (view.orthographic = !view.orthographic)} />
 				<IconButton icon={Grid} label="Grid" size={15} active={view.grid} onclick={() => (view.grid = !view.grid)} />
@@ -328,10 +326,7 @@
 				</div>
 				{#if animations.length}
 					<div class="animation" role="group" aria-label="Animation">
-						<select aria-label="Animation" value={animationId ?? ''} onchange={(e) => ((animationId = e.currentTarget.value || undefined), (time = 0))}>
-							<option value="">Rest pose</option>
-							{#each animations as a (a.uuid)}<option value={a.uuid}>{a.name}</option>{/each}
-						</select>
+						<Select small label="Animation" value={animationId ?? ''} options={[{ value: '', label: 'Rest pose' }, ...animations.map((a) => ({ value: a.uuid, label: a.name }))]} onchange={(id) => ((animationId = id || undefined), (time = 0))} />
 						<IconButton icon={playing ? Pause : Play} label={playing ? 'Pause' : 'Play'} shortcut="Space" size={15} onclick={togglePlay} />
 						<IconButton icon={SkipBack} label="Back to Start" size={15} onclick={() => (time = 0)} />
 						<input
@@ -350,9 +345,7 @@
 							}}
 						/>
 						<span class="time">{shownTime.toFixed(2)} / {length.toFixed(2)} s{animation ? ` · ${animation.loop}` : ''}</span>
-						<select aria-label="Speed" bind:value={speed}>
-							{#each [0.25, 0.5, 1, 2] as s (s)}<option value={s}>{s}×</option>{/each}
-						</select>
+						<Select small label="Speed" bind:value={speed} options={[0.25, 0.5, 1, 2].map((s) => ({ value: s, label: `${s}×` }))} />
 					</div>
 				{/if}
 			</div>
@@ -393,17 +386,6 @@
 	}
 	.spacer {
 		flex: 1;
-	}
-	.views,
-	.animation select {
-		height: 24px;
-		padding: 0 4px;
-		border: 1px solid var(--cc-border);
-		border-radius: var(--cc-radius-sm);
-		background: var(--cc-bg-input, var(--cc-bg-editor));
-		color: var(--cc-fg);
-		font: inherit;
-		font-size: var(--cc-font-size-sm);
 	}
 	.menu-anchor {
 		position: relative;

@@ -67,6 +67,16 @@ export function newId(): string {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+/** A copied row in the file can repeat an id, and a line may have none; the later one gets its own. */
+function withOwnIds<T extends Record<string, unknown>>(items: T[]): T[] {
+	const seen = new Set<unknown>();
+	return items.map((item) => {
+		const own = typeof item.id === 'string' && !seen.has(item.id) ? item : { ...item, id: newId() };
+		seen.add(own.id);
+		return own;
+	});
+}
+
 /** Reads a board; throws when the text is not one. An empty file is an empty board. */
 export function parseBoard(text: string): Board {
 	if (!text.trim()) return EMPTY_BOARD;
@@ -76,7 +86,7 @@ export function parseBoard(text: string): Board {
 	const nodes = list(data.nodes);
 	const edges = list(data.edges);
 	for (const n of nodes) if (typeof n.id !== 'string' || ![n.x, n.y, n.width, n.height].every((v) => typeof v === 'number' && Number.isFinite(v))) throw new Error('A card in this board has no id, place or size');
-	return { ...data, nodes: nodes as Card[], edges: edges as Line[] };
+	return { ...data, nodes: withOwnIds(nodes) as Card[], edges: withOwnIds(edges) as Line[] };
 }
 
 /** One card or line per row, as Obsidian writes it, so changes read well in git. */

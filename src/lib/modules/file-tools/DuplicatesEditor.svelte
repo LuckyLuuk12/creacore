@@ -11,6 +11,7 @@
 	import Thumb from '#lib/modules/files/Thumb.svelte';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import { findDuplicates, type DuplicateGroup, type ScanProgress } from './scan';
+	import Select from '#lib/components/ui/Select.svelte';
 
 	/** Files with the same contents, and removing the extra ones. */
 	let { editor }: EditorProps = $props();
@@ -92,7 +93,7 @@
 			{:else if groups}{groups.length ? `${groups.length} ${groups.length === 1 ? 'group' : 'groups'}, ${formatSize(wasted)} too much` : 'No duplicates'}{stopped ? ' (stopped early)' : ''}{/if}
 		</span>
 		<label>From
-			<select bind:value={minSize}><option value={1}>any size</option><option value={1024}>1 KB</option><option value={102400}>100 KB</option><option value={1048576}>1 MB</option><option value={10485760}>10 MB</option></select>
+			<Select label="Smallest size" bind:value={minSize} options={[{ value: 1, label: 'any size' }, { value: 1024, label: '1 KB' }, { value: 102400, label: '100 KB' }, { value: 1048576, label: '1 MB' }, { value: 10485760, label: '10 MB' }]} />
 		</label>
 		{#if progress}<Button size="sm" onclick={() => run?.abort()}>Stop</Button>{:else}<Button size="sm" onclick={() => scan(root, minSize)}>Search Again</Button>{/if}
 		<Button size="sm" disabled={!groups?.length} onclick={markCopies}>Mark Copies</Button>
@@ -137,14 +138,6 @@
 	}
 	label {
 		color: var(--cc-fg-muted);
-	}
-	select {
-		height: 26px;
-		border: var(--cc-border-width) solid var(--cc-border);
-		border-radius: var(--cc-radius-sm);
-		background: var(--cc-bg-input);
-		color: var(--cc-fg);
-		font: inherit;
 	}
 	.list {
 		flex: 1;

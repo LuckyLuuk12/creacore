@@ -4,6 +4,7 @@ import type { ModuleDefinition } from '#lib/app/module.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
 import { VERSIONS } from './formats';
 import { packState, ResourcePacks } from './pack.svelte';
+import { isMobile } from '#lib/core/platform/platform.ts';
 
 export const PACK_PANEL = 'resourcePack.panel';
 export const TEXTS_EDITOR = 'resourcePack.texts';
@@ -14,6 +15,8 @@ export const resourcePackModule: ModuleDefinition = {
 	name: 'Resource Pack',
 	category: 'Game Development',
 	description: 'Checks Minecraft resource packs for missing models, textures and sounds, edits versions, languages and sound events, and exports a zip.',
+	enabledByDefault: false,
+	suggestFor: { folder: (names) => names.includes('pack.mcmeta') },
 
 	register(ctx) {
 		const { app, subscriptions: subs, id } = ctx;
@@ -48,6 +51,7 @@ export const resourcePackModule: ModuleDefinition = {
 			if (packs.looked !== app.project.root) void packs.refresh();
 			return { typeId: TEXTS_EDITOR, title: 'Languages and Sounds', resource: undefined, singletonKey: TEXTS_EDITOR, model: {} };
 		};
+		subs.add(app.contents.register('resourcePack', (path) => /(^|\/)pack\.mcmeta$/.test(path)));
 		subs.add(
 			app.toolbar.register({
 				id: 'resourcePack.toggle',
@@ -55,7 +59,7 @@ export const resourcePackModule: ModuleDefinition = {
 				icon: PackageOpen,
 				zone: ToolbarZones.start,
 				order: 21,
-				hiddenByDefault: true,
+				situational: true, hiddenByDefault: isMobile, needs: 'folderHas.resourcePack', needsText: 'no resource pack in this folder',
 				command: `workbench.panel.${PACK_PANEL}.toggle`,
 				toggled: `panelShown.${PACK_PANEL}`,
 				owner: id

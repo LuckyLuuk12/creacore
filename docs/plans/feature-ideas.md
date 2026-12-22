@@ -2,7 +2,7 @@
 
 Status: everything under "Build first", "New modules" and "Additions" is
 built (ADRs 0043 and 0045 to 0050). Two differ from the text here: Tables has
-no SQLite, and Automations are steps to choose, not recorded commands. "Larger
+SQLite only since ADR 0056, and Automations are steps to choose, not recorded commands. "Larger
 directions" still has to be decided.
 
 A new idea that gets picked moves to its own plan in this folder, and to a
@@ -32,11 +32,11 @@ whether it can work in the web version.
 | Idea | What it does | Size | Web |
 | --- | --- | --- | --- |
 | Recorder | Record the screen, a window, the webcam or the microphone; the recording opens as a video edit. Also screenshots into the image editor | M | Yes, not on phones for the screen |
-| Tables | CSV and TSV as a real grid: sort, filter, edit, simple charts. SQLite files later | M | Yes |
+| Tables | CSV and TSV as a real grid: sort, filter, edit, simple charts. SQLite files too | M | Yes |
 | Local History | Keeps earlier versions of every file saved in CreaCore, compares them and puts them back. Works without git | M | Yes |
 | 3D Viewer | View glTF, GLB, OBJ and STL. three.js is already here for Blockbench. View first, no modelling | S | Yes |
 | Media Library | All pictures, video and sound of a folder as a wall: tags, ratings, colours, duplicates | M | Yes |
-| Tasks | Collects the `- [ ]` items of all notes in a list or board. The Markdown stays the only storage | S to M | Yes |
+| Tasks | Collects the `- [ ]` items of all notes in a list or board, with descriptions, links, tags, numbers and columns of your own. The Markdown stays the only storage | S to M | Yes |
 | Resource Pack | Minecraft packs as a project: checks missing textures and models, edits `pack.mcmeta`, sounds and languages, exports a zip | M | Yes |
 | Icons and Fonts | Export one picture as an icon set (ico, favicon, Android, macOS); preview and compare fonts | S | Yes |
 | API Client | Send HTTP requests from `.http` files and read the answers | M | No, browsers block most of it |

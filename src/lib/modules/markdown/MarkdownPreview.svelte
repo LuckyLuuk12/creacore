@@ -32,9 +32,11 @@
 		line?: number;
 		breaks: boolean;
 		showProperties: boolean;
+		/** Handles a link itself and returns true, or leaves it to the preview. */
+		onlink?: (href: string) => boolean;
 	}
 
-	let { text, path, readOnly, onwrite, line, breaks, showProperties }: Props = $props();
+	let { text, path, readOnly, onwrite, line, breaks, showProperties, onlink }: Props = $props();
 	const app = getApp();
 
 	let root = $state<HTMLDivElement>();
@@ -342,6 +344,7 @@
 		const a = (event.target as HTMLElement).closest('a');
 		if (!a || !content?.contains(a)) return;
 		event.preventDefault();
+		if (onlink?.(a.classList.contains('internal-link') ? (a.dataset.href ?? '') : (a.getAttribute('href') ?? ''))) return;
 		if (a.classList.contains('internal-link')) {
 			void open(a.dataset.href ?? '');
 			return;

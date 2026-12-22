@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Check from '@lucide/svelte/icons/check';
 	import Command from '@lucide/svelte/icons/command';
 	import { ContextMenu } from 'bits-ui';
 	import { getApp } from '#lib/app/app-context.ts';
@@ -19,13 +20,30 @@
 	const orientation = $derived(position === 'top' || compactLayout.active ? 'horizontal' : 'vertical');
 	setToolbarOrientation(() => orientation);
 
+	/** Why there is no use for a button here now; one whose panel is open stays. */
+	const unused = (i: ToolbarItem) =>
+		i.needs && app.settings.get('workbench.toolbar.hideUnused') && !evaluateWhen(i.needs, app.context) && !(i.toggled && evaluateWhen(i.toggled, app.context)) ? (i.needsText ?? 'no use here') : undefined;
 	const items = $derived(
 		app.toolbar
 			.items()
 			// The phone's simple mode keeps only the file explorer, viewer and app essentials.
 			.filter((i) => (i.simple || app.context.get(ContextKeys.simpleMode) !== true) && evaluateWhen(i.when, app.context) && (!i.command || app.commands.isAvailable(i.command)))
+			.map((i) => ({ ...i, unused: unused(i) }))
 	);
-	const arrangement = $derived(app.customization.arrange('toolbar', items));
+	/** First the buttons that are always of use, then a space, then those for what is in this folder. */
+	const arrangement = $derived(
+		app.customization.arrange(
+			'toolbar',
+			compactLayout.active
+				? items
+				: [
+						...items.filter((i) => !i.situational),
+						app.customization.builtinSpace('space.situational', 'toolbar', 'toolbar.start', 16),
+						...items.filter((i) => i.situational),
+						...app.customization.spacesOf('toolbar')
+					]
+		)
+	);
 	const zone = (id: string) => arrangement.find((a) => a.zone.id === id);
 
 	const positions = [
@@ -66,6 +84,12 @@
 			</ContextMenu.RadioItem>
 		{/each}
 	</ContextMenu.RadioGroup>
+	<ContextMenu.CheckboxItem class="cc-menu-item" checked={app.settings.get('workbench.toolbar.hideUnused')} onCheckedChange={(on) => app.settings.set('workbench.toolbar.hideUnused', on)}>
+		{#snippet children({ checked })}
+			<span class="cc-menu-check">{#if checked}<Check size={14} aria-hidden="true" />{/if}</span>
+			<span class="cc-menu-label">Leave Out Buttons Without Use Here</span>
+		{/snippet}
+	</ContextMenu.CheckboxItem>
 	<ContextMenu.Item class="cc-menu-item" onSelect={() => app.run('workbench.toggleToolbar')}>
 		<span class="cc-menu-check"></span>
 		<span class="cc-menu-label">Hide Toolbar</span>
@@ -73,7 +97,7 @@
 	<ContextMenu.Separator class="cc-menu-separator" />
 {/snippet}
 
-<ContainerMenu group="toolbar" label="Toolbar" {arrangement} {orientation} extra={toolbarActions}>
+<ContainerMenu group="toolbar" label="Toolbar" {arrangement} {orientation} spaces={!compactLayout.active} extra={toolbarActions}>
 	<div class="toolbar" class:vertical={orientation === 'vertical'} role="toolbar" aria-label="Global toolbar" aria-orientation={orientation}>
 		{#each ['toolbar.start', 'toolbar.center', 'toolbar.end'] as id (id)}
 			{@const a = zone(id)}

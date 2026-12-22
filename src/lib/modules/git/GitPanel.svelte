@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { DropdownMenu } from 'bits-ui';
 	import Hideable from '#lib/shell/customize/Hideable.svelte';
 	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
@@ -11,14 +12,16 @@
 	import Undo from '@lucide/svelte/icons/undo-2';
 	import FileIcon from '@lucide/svelte/icons/file';
 	import Check from '@lucide/svelte/icons/check';
+	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import UploadCloud from '@lucide/svelte/icons/cloud-upload';
 	import { getApp } from '#lib/app/app-context.ts';
 	import { isTauri } from '#lib/core/platform/platform.ts';
-	import { basename, dirname } from '#lib/core/paths/paths.ts';
+	import { basename, dirname, relative, samePath } from '#lib/core/paths/paths.ts';
+	import SearchInput from '#lib/components/ui/SearchInput.svelte';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import type { PanelProps } from '#lib/workspace/registry/panel-registry.ts';
-	import { describeLetter, type ChangeGroup, type ChangeItem } from './git-model.svelte';
+	import { describeLetter, sorted, type ChangeGroup, type ChangeItem, type Repository } from './git-model.svelte';
 	import { gitModel } from './state.svelte';
 
 	let { panel: _panel }: PanelProps = $props();
@@ -42,15 +45,23 @@
 	const status = $derived(model?.status);
 	const hasStaged = $derived(items.some((i) => i.group === 'staged'));
 
-	function relDir(item: ChangeItem): string {
-		const rel = model?.root ? app.project.relative(dirname(item.change.path)) : dirname(item.change.path);
-		return rel === dirname(item.change.path) && model?.root && rel.length > 40 ? '' : rel;
-	}
+	/** With one repository that is the open folder itself, a list says nothing new. */
+	const listed = $derived(!!model && (model.repositories.length > 1 || (!!model.root && !!app.project.root && !samePath(model.root, app.project.root) && app.project.contains(model.root))));
+	let listOpen = $state(true);
+	let filter = $state('');
+	const long = $derived((model?.repositories.length ?? 0) > 8);
+	const shown = $derived(!model ? [] : long ? sorted(model.repositories, filter) : model.repositories);
+	/** The name, or the path when another repository has the same name. */
+	const labelOf = (repo: Repository) => (model?.repositories.some((r) => r !== repo && r.name === repo.name) ? app.project.relative(repo.root) : repo.name);
+	const pushes = $derived(desktop && app.settings.get('git.commitButton') === 'commitPush');
+	const commit = () => model?.commit({ push: pushes });
+
+	const relDir = (item: ChangeItem) => (model?.root && relative(model.root, dirname(item.change.path))) || '';
 
 	function onMessageKey(event: KeyboardEvent) {
 		if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
 			event.preventDefault();
-			void model?.commit();
+			void commit();
 		}
 	}
 </script>
@@ -67,10 +78,38 @@
 		<p class="message">Git was not found. Install Git and make sure it is on your PATH, then reopen the folder.</p>
 	{:else if !model.root}
 		<div class="message">
-			<p>This folder is not a Git repository.</p>
-			<button type="button" class="primary" disabled={!!model.busy} onclick={() => model?.remote('init')}>Initialize Repository</button>
+			<p>There is no Git repository in this folder{app.settings.get('git.searchDepth') ? ' or its subfolders' : ''}.</p>
+			<button type="button" class="primary" disabled={!!model.busy} onclick={() => model?.init()}>Initialize Repository</button>
 		</div>
 	{:else}
+		{#if listed}
+			<div class="group-header">
+				<button type="button" class="group-toggle" aria-expanded={listOpen} onclick={() => (listOpen = !listOpen)}>
+					<span class="twisty" class:open={listOpen}><ChevronRight size={14} aria-hidden="true" /></span>
+					Repositories
+					<span class="count">{model.repositories.length}</span>
+				</button>
+			</div>
+			{#if listOpen}
+				{#if long}<div class="filter"><SearchInput bind:value={filter} placeholder="Filter repositories" label="Filter repositories" /></div>{/if}
+				<div class="repositories" role="listbox" aria-label="Repositories">
+					{#each shown as repo (repo.root)}
+						{@const s = repo.status}
+						<div class="repository" class:chosen={repo === model.active}>
+							<button type="button" role="option" aria-selected={repo === model.active} title={repo.root} onclick={() => model?.select(repo)}>
+								<span class="name">{labelOf(repo)}</span>
+								<span class="dir">{repo.branch ?? ''}</span>
+								{#if s && (s.ahead || s.behind)}<span class="sync">{s.behind}&#8595; {s.ahead}&#8593;</span>{/if}
+								{#if repo.changed}<span class="count" title="{repo.changed} changed {repo.changed === 1 ? 'file' : 'files'}">{repo.changed}</span>{/if}
+							</button>
+							{#if desktop && s?.upstream && (s.ahead || s.behind)}
+								<IconButton icon={Repeat} size={13} label="Sync {repo.name} (pull, then push)" class={repo.busy ? 'spin' : ''} disabled={!!repo.busy} onclick={() => model?.sync(repo)} />
+							{/if}
+						</div>
+					{/each}
+				</div>
+			{/if}
+		{/if}
 		<HideableGroup group="git.header" label="Source Control Header">
 			<header class="header">
 				<Hideable id="git.branch" label="Branch">
@@ -84,7 +123,7 @@
 				</Hideable>
 				<div class="actions">
 					<Hideable id="git.refresh" label="Refresh">
-						<IconButton icon={RefreshCw} size={14} label="Refresh" class={model.busy ? 'spin' : ''} onclick={() => model?.refresh()} />
+						<IconButton icon={RefreshCw} size={14} label="Refresh" class={model.busy ? 'spin' : ''} onclick={() => app.run('git.refresh')} />
 					</Hideable>
 					{#if desktop}
 					<Hideable id="git.pull" label="Pull">
@@ -108,10 +147,31 @@
 				bind:value={model.message}
 				onkeydown={onMessageKey}
 			></textarea>
-			<button type="button" class="primary" disabled={!!model.busy || !items.length} onclick={() => model?.commit()}>
-				<Check size={14} aria-hidden="true" />
-				{model.busy ? `${model.busy}…` : hasStaged ? 'Commit' : 'Commit All'}
-			</button>
+			<div class="split">
+				<button type="button" class="primary" disabled={!!model.busy || !items.length} onclick={commit}>
+					<Check size={14} aria-hidden="true" />
+					{model.busy ? `${model.busy}…` : `${hasStaged ? 'Commit' : 'Commit All'}${pushes ? ' & Push' : ''}`}
+				</button>
+				{#if desktop}
+					<DropdownMenu.Root>
+						<DropdownMenu.Trigger class="more" title="What this button does" aria-label="What the Commit button does"><ChevronDown size={14} aria-hidden="true" /></DropdownMenu.Trigger>
+						<DropdownMenu.Portal>
+							<DropdownMenu.Content class="cc-menu-content" align="end" sideOffset={2}>
+								<DropdownMenu.RadioGroup value={pushes ? 'commitPush' : 'commit'} onValueChange={(value) => app.settings.set('git.commitButton', value === 'commitPush' ? 'commitPush' : 'commit')}>
+									{#each [['commit', 'Commit'], ['commitPush', 'Commit & Push']] as [value, label] (value)}
+										<DropdownMenu.RadioItem class="cc-menu-item" value={value!}>
+											{#snippet children({ checked })}
+												<span class="cc-menu-check">{#if checked}<Check size={14} aria-hidden="true" />{/if}</span>
+												<span class="cc-menu-label">{label}</span>
+											{/snippet}
+										</DropdownMenu.RadioItem>
+									{/each}
+								</DropdownMenu.RadioGroup>
+							</DropdownMenu.Content>
+						</DropdownMenu.Portal>
+					</DropdownMenu.Root>
+				{/if}
+			</div>
 		</div>
 		{#if !desktop}
 			<!-- The web version works on this device only (web-git.ts). -->
@@ -265,6 +325,86 @@
 	textarea:focus {
 		outline: none;
 		border-color: var(--cc-accent);
+	}
+	.filter {
+		padding: 0 var(--cc-space-3) var(--cc-space-1);
+	}
+	.repositories {
+		flex: none;
+		max-height: 176px;
+		overflow: auto;
+		padding-bottom: var(--cc-space-1);
+		border-bottom: var(--cc-border-width) solid var(--cc-border);
+	}
+	.repository {
+		display: flex;
+		align-items: center;
+		height: 22px;
+		padding-right: var(--cc-space-2);
+	}
+	.repository:hover {
+		background: var(--cc-bg-hover);
+	}
+	.repository.chosen {
+		background: var(--cc-bg-active);
+	}
+	.repository > button:first-child {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		gap: var(--cc-space-2);
+		min-width: 0;
+		height: 100%;
+		padding: 0 var(--cc-space-1) 0 24px;
+		border: none;
+		background: transparent;
+		color: var(--cc-fg);
+		font: inherit;
+		text-align: left;
+	}
+	.repository .name {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.repository .dir {
+		flex: 1;
+	}
+	.repository .count {
+		background: var(--cc-bg-hover);
+		color: var(--cc-fg-muted);
+		font-size: var(--cc-font-size-xs);
+	}
+	.repository :global(.cc-icon-button) {
+		width: 20px;
+		height: 20px;
+	}
+	.repository :global(.spin svg) {
+		animation: spin 1s linear infinite;
+	}
+	.split {
+		display: flex;
+		gap: 1px;
+	}
+	.split .primary {
+		flex: 1;
+	}
+	.split .primary:not(:last-child) {
+		border-top-right-radius: 0;
+		border-bottom-right-radius: 0;
+	}
+	.split :global(.more) {
+		display: grid;
+		flex: none;
+		place-items: center;
+		width: 26px;
+		padding: 0;
+		border: none;
+		border-radius: 0 var(--cc-radius-sm) var(--cc-radius-sm) 0;
+		background: var(--cc-accent);
+		color: #fff;
+	}
+	.split :global(.more:hover) {
+		filter: brightness(1.1);
 	}
 	.primary {
 		display: inline-flex;

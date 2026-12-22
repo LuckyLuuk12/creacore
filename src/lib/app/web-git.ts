@@ -190,6 +190,7 @@ async function indexBlob(g: Git, root: string, path: string): Promise<Uint8Array
 	return oid ? (await g.readBlob({ fs: gitFs, dir: root, oid })).blob : undefined;
 }
 
+const NOT_SEARCHED = new Set(['node_modules', 'bower_components', 'vendor', 'target', 'dist', 'build', 'out', 'venv']);
 const NAME_KEY = 'user.name';
 const EMAIL_KEY = 'user.email';
 
@@ -200,6 +201,21 @@ export const webGit = {
 		const g = await load();
 		const root = await g.findRoot({ fs: gitFs, filepath: path }).catch(() => null);
 		return { gitVersion: `isomorphic-git ${g.version()}`, root };
+	},
+
+	/** Repositories in subfolders, as `git::repositories` finds them in the app. */
+	async repositories(root: string, depth: number): Promise<string[]> {
+		const found: string[] = [];
+		let level = [root];
+		for (let d = 0, seen = 0; d < depth && seen < 2000; d++) {
+			const lists = await Promise.all(level.map((folder) => web.list(folder).catch(() => [])));
+			level = lists.flat().filter((e) => e.isDir && !e.name.startsWith('.')).map((e) => e.path).slice(0, 2000 - seen);
+			seen += level.length;
+			const heads = await Promise.all(level.map((folder) => web.stat(`${folder}/.git/HEAD`).catch(() => null)));
+			found.push(...level.filter((_, i) => heads[i]));
+			level = level.filter((folder) => !NOT_SEARCHED.has(folder.slice(folder.lastIndexOf('/') + 1)));
+		}
+		return found.sort((a, b) => a.localeCompare(b));
 	},
 
 	async status(root: string): Promise<GitStatus> {

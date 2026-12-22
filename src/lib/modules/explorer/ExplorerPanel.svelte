@@ -22,6 +22,7 @@
 	import HoverPreview, { type Hovered } from './HoverPreview.svelte';
 	import RowThumbnail from './RowThumbnail.svelte';
 	import { explorerModel, EXPLORER_CONTEXT_MENU, refreshSystemClipboard, setExplorerContext } from './index';
+	import { keepScroll } from '#lib/shell/keep-scroll.ts';
 
 	let { panel: _panel }: PanelProps = $props();
 	const app = getApp();
@@ -399,6 +400,7 @@
 					class:drop-root={dropTarget === model.root}
 					bind:this={scroller}
 					bind:clientHeight={viewportHeight}
+					{@attach keepScroll}
 					onscroll={(e) => ((scrollTop = e.currentTarget.scrollTop), hoverEnd())}
 					role="tree"
 					aria-label="Files of {app.project.name}"

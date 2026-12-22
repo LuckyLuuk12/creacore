@@ -98,7 +98,7 @@ class DropOverlay {
 
 function typing(element: Element | null): boolean {
 	const el = element as HTMLElement | null;
-	return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+	return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.classList.contains('cc-select') || el.isContentEditable);
 }
 
 /**

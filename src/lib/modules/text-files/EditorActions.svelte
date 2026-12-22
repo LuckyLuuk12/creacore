@@ -11,6 +11,8 @@
 			.groupedItems('editor/title')
 			.flat()
 			.filter((e): e is MenuItem => !isSubmenu(e) && evaluateWhen(e.when, app.context) && app.commands.isAvailable(e.command))
+			// Extensions often add one command to both the title and its run menu, which are one bar here.
+			.filter((e, i, all) => all.findIndex((other) => other.command === e.command) === i)
 	);
 </script>
 

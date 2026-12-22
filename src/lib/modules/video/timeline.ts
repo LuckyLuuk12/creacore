@@ -12,6 +12,7 @@
 import { baseSize, effectsOf, place, transformOf, type Effects, type Transform } from './layout';
 import type { Captions } from './captions';
 import type { TextStyle } from './text';
+import { shiftAt, withShift, type Shift } from './audio/tune';
 import { keyedAt, motionPoints, splitKeys, withKey, type Animation, type Key, type MotionPoint } from './motion';
 
 export type AssetKind = 'video' | 'audio' | 'image';
@@ -61,6 +62,8 @@ export interface Clip {
 	eq?: Partial<Equalizer>;
 	/** Sound: less background noise, and the same loudness throughout. */
 	cleanup?: Cleanup;
+	/** Sound: stretches moved to another pitch, in seconds of the file. */
+	tune?: Shift[];
 	/** Pictures: place, size, turn and opacity over time (`motion.ts`), sorted by time. */
 	keys?: Key[];
 	/** Pictures: how the clip comes in. Right after another clip this is the transition between them. */
@@ -193,6 +196,13 @@ let counter = 0;
 export function newId(prefix: string): string {
 	counter++;
 	return `${prefix}${Date.now().toString(36)}${counter.toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/** An edit of sound alone: it has no video tracks. Adding a picture makes it a video edit. */
+export const isSoundEdit = (p: Project) => !p.tracks.some((t) => t.kind === 'video');
+
+export function emptySoundEdit(): Project {
+	return { ...emptyProject(), tracks: [{ id: 'a1', kind: 'audio', name: 'Audio 1', off: false }] };
 }
 
 export function emptyProject(): Project {
@@ -382,12 +392,13 @@ export function addTrack(p: Project, kind: TrackKind): Project {
 
 /**
  * Removes a track and its clips; their linked partners stay, unlinked.
- * The last video and the last audio track stay. Tracks still named
+ * The last audio track stays, and the last video track while it holds
+ * something (without video tracks this is a sound edit). Tracks still named
  * "Video 3" and so on are renumbered.
  */
 export function removeTrack(p: Project, trackId: string): Project {
 	const track = p.tracks.find((t) => t.id === trackId);
-	if (!track || p.tracks.filter((t) => t.kind === track.kind).length < 2) return p;
+	if (!track || !canRemoveTrack(p, track)) return p;
 	const gone = p.clips.filter((c) => c.trackId === trackId);
 	const links = new Set(gone.map((c) => c.link).filter(Boolean));
 	const clips = p.clips.filter((c) => c.trackId !== trackId).map((c) => (c.link && links.has(c.link) ? { ...c, link: undefined } : c));
@@ -397,6 +408,49 @@ export function removeTrack(p: Project, trackId: string): Project {
 		.filter((t) => t.id !== trackId)
 		.map((t) => (t.kind !== track.kind ? t : (n++, new RegExp(`^${label} \\d+$`).test(t.name) ? { ...t, name: `${label} ${n}` } : t)));
 	return { ...p, tracks, clips };
+}
+
+export const canRemoveTrack = (p: Project, track: Track) =>
+	p.tracks.filter((t) => t.kind === track.kind).length > 1 || (track.kind === 'video' && p.tracks.some((t) => t.kind === 'audio') && !p.clips.some((c) => c.trackId === track.id));
+
+/** Moves a stretch of a sound clip (seconds of its file) to another pitch; 0 cents is as recorded. */
+export function setTune(p: Project, id: string, changes: readonly Shift[]): Project {
+	return {
+		...p,
+		clips: p.clips.map((c) => {
+			if (c.id !== id) return c;
+			const tune = changes.reduce((shifts, s) => withShift(shifts, s.from, s.to, s.cents), c.tune ?? []);
+			return { ...c, tune: tune.length ? tune : undefined };
+		})
+	};
+}
+
+/** Moves whole sound clips up or down; what was tuned inside them moves along. */
+export function transpose(p: Project, ids: Iterable<string>, cents: number): Project {
+	const targets = new Set(ids);
+	let next = p;
+	for (const c of p.clips) {
+		if (targets.has(c.id) && trackOf(p, c)?.kind === 'audio') next = tuneBy(next, c.id, c.in, c.out, cents);
+	}
+	return next;
+}
+
+/** Moves a stretch (seconds of the file) from the pitch it has now; differences inside it stay. */
+export function tuneBy(p: Project, id: string, from: number, to: number, cents: number): Project {
+	const c = p.clips.find((c) => c.id === id);
+	if (!c) return p;
+	const edges = [...new Set([from, to, ...(c.tune ?? []).flatMap((s) => [s.from, s.to])].filter((t) => t >= from && t <= to))].sort((a, b) => a - b);
+	return setTune(
+		p,
+		id,
+		edges.slice(1).map((end, i) => ({ from: edges[i]!, to: end, cents: shiftAt(c.tune, (edges[i]! + end) / 2) + cents }))
+	);
+}
+
+/** The clip's tuned stretches that are heard, or undefined. */
+export function tuneOf(c: Clip): Shift[] | undefined {
+	const heard = c.tune?.filter((s) => s.to > c.in && s.from < c.out);
+	return heard?.length ? heard : undefined;
 }
 
 /** Changes the equalizer of sound clips; values are clamped to EQ_MIN..EQ_MAX. */
@@ -752,6 +806,7 @@ export interface ExportClip {
 	hold?: number;
 	denoise?: boolean;
 	even?: boolean;
+	tune?: Shift[];
 }
 
 /** Largest side the export scales a picture to, so a huge zoom cannot exhaust memory. */
@@ -820,7 +875,8 @@ export function flatten(
 			eq: track.kind === 'audio' && c.eq ? eqOf(c) : undefined,
 			...(held.has(c.id) ? { hold: held.get(c.id) } : {}),
 			...(track.kind === 'audio' && c.cleanup?.denoise ? { denoise: true } : {}),
-			...(track.kind === 'audio' && c.cleanup?.even ? { even: true } : {})
+			...(track.kind === 'audio' && c.cleanup?.even ? { even: true } : {}),
+			...(track.kind === 'audio' && tuneOf(c) ? { tune: tuneOf(c) } : {})
 		});
 	}
 	return { width: p.width, height: p.height, fps: p.fps, duration: projectLength(p), clips };

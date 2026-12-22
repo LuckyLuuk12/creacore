@@ -6,6 +6,8 @@
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import type { LogLevel } from '#lib/core/logging/log-service.ts';
 	import type { PanelProps } from '#lib/workspace/registry/panel-registry.ts';
+	import Select from '#lib/components/ui/Select.svelte';
+	import { choices } from '#lib/components/ui/options.ts';
 
 	let {}: PanelProps = $props();
 	const app = getApp();
@@ -41,9 +43,7 @@
 	<div class="toolbar">
 		<label>
 			<span class="cc-sr-only">Minimum level</span>
-			<select bind:value={minLevel}>
-				{#each levels as level (level)}<option value={level}>{level}</option>{/each}
-			</select>
+			<Select small label="Lowest level" bind:value={minLevel} options={choices(levels)} />
 		</label>
 		<input class="filter" bind:value={filter} placeholder="Filter" aria-label="Filter log" spellcheck="false" />
 		<span class="spacer"></span>
@@ -78,7 +78,6 @@
 	.spacer {
 		flex: 1;
 	}
-	select,
 	.filter {
 		height: 22px;
 		border: var(--cc-border-width) solid var(--cc-border-strong);

@@ -247,7 +247,9 @@ export class ExtensionViews implements Disposable {
 		return this.#menus
 			.filter((m) => m.menu === menu && this.when.holds(m.when, keys))
 			.map((m) => ({ ...m, inline: m.group.startsWith(menu === 'view/title' ? 'navigation' : 'inline') }))
-			.sort((a, b) => a.group.localeCompare(b.group) || a.order - b.order);
+			.sort((a, b) => a.group.localeCompare(b.group) || a.order - b.order)
+			// Once as a button and once in the menu is fine; twice in the same place is not.
+			.filter((m, i, all) => all.findIndex((other) => other.command === m.command && other.inline === m.inline) === i);
 	}
 
 	holds(when: string | undefined, view: string): boolean {

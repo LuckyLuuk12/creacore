@@ -22,6 +22,12 @@ export interface NoteTask {
 	/** 1 is the highest. */
 	priority?: 1 | 2 | 3 | 4;
 	tags: string[];
+	/** From "🆔 12"; shown as #12. */
+	number?: number;
+	/** Line of the task this one is under. */
+	parent?: number;
+	/** The line after its description: the indented lines below it. */
+	end: number;
 }
 export interface ParsedNote {
 	links: NoteLink[];
@@ -33,6 +39,7 @@ export interface ParsedNote {
 const TASK = /^((?:\s|>)*)(?:[-*+]|\d+[.)])\s+\[(.)\]\s+(.*)$/;
 const TAG = /(?:^|[\s([,;])#([\p{L}\p{N}_/-]*[\p{L}_][\p{L}\p{N}_/-]*)/gu;
 const DUE = /(?:📅|🗓️?|\bdue::?)\s*(\d{4}-\d{2}-\d{2})|\[due::\s*(\d{4}-\d{2}-\d{2})\]/u;
+const NUMBER = /🆔\s*(\d{1,9})(?![\w-])/u;
 const PRIORITY: Record<string, 1 | 2 | 3 | 4> = { '🔺': 1, '⏫': 1, '🔼': 2, '🔽': 3, '⏬': 4 };
 
 const tagsIn = (text: string) => [...text.matchAll(TAG)].map((m) => m[1]!.replace(/\/+$/, '').toLowerCase()).filter(Boolean);
@@ -46,14 +53,36 @@ function parseTask(line: number, indent: string, status: string, body: string): 
 		indent: indent.replace(/\t/g, '    ').replace(/>/g, '').length,
 		due: due?.[1] ?? due?.[2],
 		priority: sign ? PRIORITY[sign] : undefined,
-		tags: tagsIn(body),
+		tags: [...new Set(tagsIn(body))],
+		number: Number(NUMBER.exec(body)?.[1]) || undefined,
+		end: line + 1,
 		text: body
 			.replace(DUE, '')
+			.replace(NUMBER, '')
 			.replace(/(?:✅|➕|🛫|⏳|❌)\s*\d{4}-\d{2}-\d{2}/gu, '')
 			.replace(/🔺|⏫|🔼|🔽|⏬/gu, '')
 			.replace(/\s{2,}/g, ' ')
 			.trim()
 	};
+}
+
+/** How far a line is indented; a tab counts as four. */
+export const indentOf = (line: string) => /^\s*/.exec(line)![0].replace(/\t/g, '    ').length;
+
+/** Finds what is under each task: its description, and the tasks in it. */
+function nest(tasks: NoteTask[], lines: string[]): void {
+	const open: NoteTask[] = [];
+	for (const task of tasks) {
+		while (open.length && open.at(-1)!.end <= task.line) open.pop();
+		task.parent = open.at(-1)?.line;
+		if (/^\s*>/.test(lines[task.line]!)) continue;
+		for (let i = task.line + 1; i < lines.length; i++) {
+			if (!lines[i]!.trim()) continue;
+			if (indentOf(lines[i]!) <= task.indent) break;
+			task.end = i + 1;
+		}
+		if (task.end > task.line + 1) open.push(task);
+	}
 }
 
 export function parseNote(text: string): ParsedNote {
@@ -113,6 +142,7 @@ export function parseNote(text: string): ParsedNote {
 		}
 		for (const tag of tagsIn(plain.replace(/\]\([^)]*\)/g, ' ').replace(/https?:\S+/g, ' '))) out.tags.push({ tag, line: i });
 	}
+	nest(out.tasks, lines);
 	return out;
 }
 

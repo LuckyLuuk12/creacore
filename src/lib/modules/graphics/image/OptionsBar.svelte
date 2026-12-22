@@ -46,6 +46,7 @@
 	import { EFFECTS } from './raster';
 	import Hideable from '#lib/shell/customize/Hideable.svelte';
 	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
 
 	interface Props {
 		model: ImageModel;
@@ -186,9 +187,7 @@
 				<Hideable id="graphics.option.connected" label="Connected Only"><label class="check" title="Off: every pixel of that colour, also elsewhere"><input type="checkbox" checked={s.contiguous} onchange={(e) => paint.update({ contiguous: e.currentTarget.checked })} /> Connected only</label></Hideable>
 			{/if}
 			{#if s.tool === 'text'}
-				<Hideable id="graphics.option.font" label="Font"><select class="select" value={s.font} onchange={(e) => paint.update({ font: e.currentTarget.value })} aria-label="Font">
-					{#each FONTS as font (font)}<option value={font} style:font-family={font}>{font}</option>{/each}
-				</select></Hideable>
+				<Hideable id="graphics.option.font" label="Font"><Select small label="Font" value={s.font} options={FONTS.map((f) => ({ value: f, label: f, font: f }))} onchange={(font) => paint.update({ font })} /></Hideable>
 				<Hideable id="graphics.option.fontSize" label="Font Size"><input class="num" type="number" min="4" max="512" value={s.fontSize} aria-label="Font size" onchange={(e) => paint.update({ fontSize: Math.max(4, +e.currentTarget.value) })} /></Hideable>
 				<Hideable id="graphics.option.bold" label="Bold"><IconButton icon={Bold} size={14} label="Bold" active={s.bold} onclick={() => paint.update({ bold: !s.bold })} /></Hideable>
 				<Hideable id="graphics.option.italic" label="Italic"><IconButton icon={Italic} size={14} label="Italic" active={s.italic} onclick={() => paint.update({ italic: !s.italic })} /></Hideable>
@@ -208,9 +207,7 @@
 				<label class="field">H <input class="num" type="number" min="1" max={model.height} value={r.h} onchange={(e) => setCrop({ h: +e.currentTarget.value })} /></label></Hideable>
 				<Hideable id="graphics.option.cropAspect" label="Crop Aspect"><label class="field">
 					Aspect
-					<select class="select" value={aspectKey} onchange={(e) => setAspect(e.currentTarget.value)}>
-						{#each ASPECTS as a (a.id)}<option value={a.id}>{a.label}</option>{/each}
-					</select>
+					<Select small label="Aspect ratio" value={aspectKey} options={ASPECTS.map((a) => ({ value: a.id as string, label: a.label }))} onchange={setAspect} />
 				</label></Hideable>
 				<Hideable id="graphics.option.cropApply" label="Crop Button"><button type="button" class="text-button primary" title="Crop to the frame (Enter, or double-click inside it)" onclick={onapplycrop}>Crop</button></Hideable>
 				<Hideable id="graphics.option.cropReset" label="Reset Crop Button"><button type="button" class="text-button" title="Reset the frame to the whole image (Esc)" onclick={() => (model.cropRect = { x: 0, y: 0, w: model.width, h: model.height })}>Reset</button></Hideable>
@@ -361,15 +358,6 @@
 		border-color: var(--cc-accent);
 		background: var(--cc-accent);
 		color: var(--cc-fg-on-accent, #fff);
-	}
-	.select {
-		height: 22px;
-		padding: 0 4px;
-		border: 1px solid var(--cc-border);
-		border-radius: var(--cc-radius-sm);
-		background: var(--cc-bg-input, transparent);
-		color: var(--cc-fg);
-		font: inherit;
 	}
 	.num {
 		width: 52px;

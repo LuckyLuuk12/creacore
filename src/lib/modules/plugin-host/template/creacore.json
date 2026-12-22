@@ -1,0 +1,13 @@
+{
+	"id": "word-count",
+	"name": "Word Count",
+	"version": "1.0.0",
+	"description": "Counts the words in the active editor.",
+	"api": 1,
+	"main": "main.js",
+	"permissions": ["editor"],
+	"commands": [{ "id": "count", "title": "Count Words", "menu": "editor" }],
+	"panels": [{ "id": "counts", "title": "Word Count", "location": "right" }],
+	"status": [{ "id": "words", "title": "Words", "side": "right", "command": "count" }],
+	"settings": [{ "key": "selection", "title": "Count the Selection", "description": "Count only the selected text when there is a selection.", "type": "boolean", "default": true }]
+}

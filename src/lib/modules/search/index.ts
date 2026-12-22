@@ -84,6 +84,8 @@ export const searchModule: ModuleDefinition = {
 				label: 'Search',
 				zone: ToolbarZones.start,
 				order: 15.5,
+				needs: 'projectOpen',
+				needsText: 'no folder is open',
 				icon: Search,
 				command: `workbench.panel.${SEARCH_PANEL}.toggle`,
 				toggled: `panelShown.${SEARCH_PANEL}`,

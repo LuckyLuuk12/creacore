@@ -5,7 +5,7 @@ import { listDir, readText } from '#lib/app/native-project.ts';
 import { join } from '#lib/core/paths/paths.ts';
 import { insertSnippet, registerLanguageFeatures } from '#lib/modules/text-files/code/intelligence.svelte.ts';
 import { activeCodeView } from '#lib/modules/text-files/code/views.ts';
-import { bodyFrom, cleanJson, fits, parseSnippets, toStored, type Snippet } from './snippets';
+import { bodyFrom, cleanJson, fits, parseSnippets, toStored, withOwnNames, type Snippet } from './snippets';
 import { projectSnippets } from './state.svelte';
 
 declare module '#lib/core/settings/settings-service.ts' {
@@ -30,6 +30,8 @@ export const snippetsModule: ModuleDefinition = {
 	name: 'Snippets',
 	category: 'Editors',
 	description: 'Your own pieces of code: type a short text in the code editor and pick the snippet. Also reads the snippets in .vscode of a project.',
+	enabledByDefault: false,
+	suggestFor: { files: ['code-snippets'] },
 	dependencies: ['text-files'],
 
 	register({ app, subscriptions: subs, id }) {
@@ -98,7 +100,7 @@ export const snippetsModule: ModuleDefinition = {
 					const range = view?.state.selection.main;
 					if (!view || !range || range.empty) return void app.notifications.info('Select some code first');
 					const body = bodyFrom(view.state.sliceDoc(range.from, range.to));
-					const known = parseSnippets(app.settings.get('snippets.user'));
+					const known = withOwnNames(parseSnippets(app.settings.get('snippets.user')));
 					const prefix = await app.dialogs.prompt({ title: 'New Snippet', message: 'The short text you type to get this code.', okLabel: 'Create', validate: (v) => (/^[\w$@-]+$/.test(v.trim()) ? (known.some((s) => s.name === v.trim()) ? 'There is a snippet with this name already' : undefined) : 'Use letters, digits, - and _ only') });
 					if (!prefix) return;
 					const ext = /\.([^./\\]+)$/.exec(app.editorArea.activeDocument?.resource ?? '')?.[1];

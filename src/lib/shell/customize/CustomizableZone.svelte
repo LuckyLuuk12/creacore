@@ -3,6 +3,7 @@
 	import { getApp } from '#lib/app/app-context.ts';
 	import type { CustomizableItem } from '#lib/core/customization/customization-service.ts';
 	import { dragState, ITEM_MIME } from './drag';
+	import Space from './Space.svelte';
 
 	/**
 	 * Renders the visible items of one zone and lets the user drag them to a
@@ -100,7 +101,7 @@
 				dragState.end();
 			}}
 		>
-			{@render item(entry)}
+			{#if entry.space}<Space item={entry} {orientation} />{:else}{@render item(entry)}{/if}
 		</div>
 	{/each}
 </div>

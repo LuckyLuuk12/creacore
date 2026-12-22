@@ -29,6 +29,7 @@
 	import { androidStorage } from './places';
 	import { filesState } from './state.svelte';
 	import Thumb from './Thumb.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
 
 	let { editor }: EditorProps = $props();
 	const app = getApp();
@@ -340,9 +341,7 @@
 		{#if view !== 'details'}
 			<label class="sort">
 				<span>Sort</span>
-				<select value={model.sortBy} onchange={(e) => model.setSort(e.currentTarget.value as FolderSort)}>
-					{#each sorts as s (s.value)}<option value={s.value}>{s.label}</option>{/each}
-				</select>
+				<Select small label="Sort by" value={model.sortBy} options={sorts} onchange={(by) => model.setSort(by)} />
 			</label>
 		{/if}
 		<div class="views" role="radiogroup" aria-label="View">
@@ -624,12 +623,6 @@
 		gap: 4px;
 		color: var(--cc-fg-muted);
 		font-size: var(--cc-font-size-sm);
-	}
-	.sort select {
-		border: var(--cc-border-width) solid var(--cc-border);
-		border-radius: var(--cc-radius-sm);
-		background: var(--cc-bg-input);
-		color: var(--cc-fg);
 	}
 	:global(.folder-trigger) {
 		display: flex;

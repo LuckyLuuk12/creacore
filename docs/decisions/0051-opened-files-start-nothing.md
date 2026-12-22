@@ -17,6 +17,8 @@ terminal, hooks and filters included.
   looked at, as those have settings of their own; a submodule on another
   commit still shows. Auto Fetch runs no hooks and skips repositories that
   set their own SSH command, credential helper or transport.
+  Searching subfolders for repositories only looks at files, and skips a
+  `.git` file that points to another computer, as opening it would connect.
 - **FFmpeg** (`video.rs`, `LOCAL_ONLY`): every input may only be a local
   file, so a playlist dressed as a video cannot reach the internet in any
   FFmpeg version.

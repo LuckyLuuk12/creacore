@@ -18,6 +18,7 @@ import { createSingletonModel } from './editors/open.svelte';
 import { registerProjectCommands } from './project-commands';
 import { DEFAULT_SEARCH_EXCLUDE, ProjectFileIndex } from './project-files.svelte';
 import { setFileIndex } from './palette';
+import { suggestPlugins } from './suggest-plugins';
 import { followEditorLayout } from './layout-follower';
 
 /**
@@ -141,6 +142,7 @@ export const workbenchModule: ModuleDefinition = {
 		app.theme.setPreference(app.settings.get('workbench.colorTheme'));
 		subs.add(app.settings.watch('workbench.colorTheme', (value) => app.theme.setPreference(value)));
 		void setNativeTheme(app.theme.current.kind).catch(() => undefined);
+		subs.add(suggestPlugins(app));
 		subs.add(app.theme.onDidChange(({ scheme }) => void setNativeTheme(scheme).catch(() => undefined)));
 
 		// User keybindings live in settings.

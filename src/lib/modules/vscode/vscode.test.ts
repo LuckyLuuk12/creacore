@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { compatibility, keybinding, localize, parseJsonc } from './manifest';
-import { normalize } from './registry';
+import { normalize, withPage } from './registry';
 import { resolveTheme, schemeOf, themeTokens } from './themes';
 import { matchGlob } from './glob';
 import { languageIdOf } from './languages';
@@ -10,6 +10,12 @@ import { Range, Uri } from './host/types';
 import { toCodeMirrorSnippet } from '#lib/modules/text-files/code/intelligence.svelte.ts';
 
 describe('VS Code extensions', () => {
+	it('adds a page without showing an extension twice', () => {
+		const ext = (name: string) => ({ namespace: 'Pub', name, version: '1', files: {} });
+		const list = withPage([ext('a'), ext('b')], [ext('B'), ext('c'), ext('c')]);
+		expect(list.map((e) => e.name)).toEqual(['a', 'b', 'c']);
+	});
+
 	it('tells what can run', () => {
 		const base = { publisher: 'p', name: 'n', version: '1.0.0' };
 		expect(compatibility({ ...base, contributes: { themes: [] } }).support).toBe('full');

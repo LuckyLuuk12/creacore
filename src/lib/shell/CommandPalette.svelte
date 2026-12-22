@@ -96,7 +96,7 @@
 				autofocus
 			/>
 			<div class="palette-list" id="palette-list" role="listbox" bind:this={list}>
-				{#each items as { item, highlights }, index (item.id)}
+				{#each items as { item, highlights }, index (`${item.id}:${index}`)}
 					{@const Icon = item.icon}
 					{#if item.group}<div class="palette-group" role="presentation">{item.group}</div>{/if}
 					<div

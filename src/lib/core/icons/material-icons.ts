@@ -68,6 +68,9 @@ export function materialIconId({ name, folder, expanded, light }: IconQuery): st
 	return dark.file;
 }
 
+/** The SVG of an icon by its id. */
+export const materialIconFile = (id: string) => urlOf(id);
+
 export function materialIconUrl(query: IconQuery): string | undefined {
 	return urlOf(materialIconId(query));
 }

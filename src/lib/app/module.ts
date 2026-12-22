@@ -56,6 +56,13 @@ export interface ModuleDefinition {
 	required?: boolean;
 	/** False for opt-in modules: off until the user turns them on in Extensions. */
 	enabledByDefault?: boolean;
+	/** For opt-in modules: when to offer turning it on. Asked once, and never after the user turned it off. */
+	suggestFor?: {
+		/** Extensions of opened files, lowercase without dot. */
+		files?: string[];
+		/** Looks at the names in an opened folder (not its subfolders), all lowercase. */
+		folder?: (names: string[]) => boolean;
+	};
 	/** Needs the native side (a shell, git, Node, local networking): left out of the web version. */
 	desktopOnly?: boolean;
 	/** Modules that must be active before this one activates. */

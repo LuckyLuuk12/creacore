@@ -11,6 +11,7 @@
 	import { enumOptions, type SettingDefinition, type SettingKey, type SettingTarget } from '#lib/core/settings/settings-service.ts';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import type { SingletonEditorModel } from './open.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
 
 	/**
 	 * Settings editor. Navigation: a category sidebar with live counts and
@@ -197,11 +198,7 @@
 										<span>{def.title}</span>
 									</label>
 								{:else if def.type === 'enum'}
-									<select value={value as string} onchange={(e) => update(def, e.currentTarget.value)} aria-label={def.title}>
-										{#each enumOptions(def) as option (option.value)}
-											<option value={option.value}>{option.label}</option>
-										{/each}
-									</select>
+									<Select style="min-width: min(240px, 100%)" value={value as string} options={enumOptions(def)} onchange={(v) => update(def, v)} label={def.title} />
 								{:else if def.type === 'number'}
 									<input
 										type="number"
@@ -494,7 +491,6 @@
 	.control {
 		margin-top: var(--cc-space-2);
 	}
-	.control select,
 	.control input[type='text'],
 	.control input[type='number'] {
 		height: var(--cc-size-control);

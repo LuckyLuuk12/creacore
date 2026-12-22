@@ -20,6 +20,7 @@
 	import { DEFAULT_COLORS, paintState } from '../paint-state.svelte';
 	import { ImageModel } from '../image/image-model.svelte';
 	import { cssColor, parseHex, toHex, type Palette } from '../image/raster';
+	import Select from '#lib/components/ui/Select.svelte';
 
 	/**
 	 * Colours for the image editor: the current primary and secondary colour,
@@ -216,9 +217,7 @@
 							{#if section.id === 'palette'}
 								<div class="palette-bar saved">
 									{#if s.palettes.length}
-										<select aria-label="Palette" value={saved?.name} onchange={(e) => paint.update({ palette: e.currentTarget.value })}>
-											{#each s.palettes as p (p.name)}<option>{p.name}</option>{/each}
-										</select>
+										<Select small grow label="Palette" value={saved?.name} options={s.palettes.map((p) => ({ value: p.name, label: p.name }))} onchange={(palette) => paint.update({ palette })} />
 									{/if}
 									<button type="button" class="text-button" onclick={newPalette}><Plus size={12} aria-hidden="true" /> New</button>
 									<button type="button" class="tool" title="Import a palette file" aria-label="Import a palette file" onclick={importPalette}><FileInput size={14} /></button>
@@ -287,15 +286,6 @@
 <style>
 	.saved {
 		flex-wrap: wrap;
-	}
-	.saved select {
-		flex: 1 1 100px;
-		min-width: 0;
-		border: var(--cc-border-width) solid var(--cc-border);
-		border-radius: var(--cc-radius-sm);
-		background: var(--cc-bg-input);
-		color: var(--cc-fg);
-		font: inherit;
 	}
 	.palette-bar {
 		display: flex;

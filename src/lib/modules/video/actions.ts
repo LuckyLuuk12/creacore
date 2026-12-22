@@ -1,9 +1,11 @@
 import type { Application } from '#lib/app/application.svelte.ts';
 import { pickOpenPath, pickSavePath } from '#lib/app/native.ts';
-import { nativeErrorMessage } from '#lib/app/native-project.ts';
+import { deletePaths, nativeErrorMessage } from '#lib/app/native-project.ts';
 import { basename, dirname, join, stem } from '#lib/core/paths/paths.ts';
+import { isTauri } from '#lib/core/platform/platform.ts';
 import { captionStrip } from './captions';
-import { exportFormats, exportVideo, makePreviewCopy } from './media';
+import { tunedSource } from './audio/sound';
+import { exportFormats, exportVideo, makePreviewCopy, soundFormats } from './media';
 import { defaultText, drawText, textImage } from './text';
 import {
 	activeAt,
@@ -70,11 +72,13 @@ export function stepFrames(model: VideoModel, frames: number): void {
 	model.time = Math.max(0, Math.min(model.length, Math.round(model.time / frame + frames) * frame));
 }
 
+export const SOUND_FILTERS = [{ name: 'Audio', extensions: AUDIO_EXTENSIONS }];
 export const MEDIA_FILTERS = [{ name: 'Video, audio and images', extensions: [...VIDEO_EXTENSIONS, ...SHARED_VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS, ...STILL_EXTENSIONS] }];
 
 /** Picks a file and adds it to the media list (and at the playhead when `place`). */
 export async function importMedia(app: Application, model: VideoModel, place: boolean): Promise<void> {
-	const path = await pickOpenPath({ title: 'Add Media', filters: MEDIA_FILTERS });
+	// A picture or video added to a sound edit makes it a video edit.
+	const path = await pickOpenPath({ title: 'Add Media', filters: model.soundOnly ? [...SOUND_FILTERS, ...MEDIA_FILTERS] : MEDIA_FILTERS });
 	if (!path) return;
 	await model.addMedia([path], place ? { time: model.time } : undefined).catch((error) => app.notifications.error('Could not add the file', error.message));
 }
@@ -125,19 +129,28 @@ export async function exportEdit(app: Application, model: VideoModel, ext: strin
 		app.notifications.error('Some media files are missing', `Find them in the Media panel first: ${lost.map((a) => a.name).join(', ')}`);
 		return;
 	}
-	const format = exportFormats().find((f) => f.ext === ext) ?? exportFormats()[0]!;
+	const formats = model.soundOnly ? soundFormats() : exportFormats();
+	const format = formats.find((f) => f.ext === ext) ?? formats[0]!;
 	const from = model.sourcePath ?? model.projectPath;
 	const name = `${stem(from ? basename(from) : 'Untitled')}${model.sourcePath && !model.dirty ? '' : ' (edit)'}.${format.ext}`;
 	const output = await pickSavePath({
-		title: 'Export Video',
+		title: model.soundOnly ? 'Export Sound' : 'Export Video',
 		defaultPath: from ? join(dirname(from), name) : name,
 		filters: [{ name: format.label, extensions: [format.ext] }]
 	});
 	if (!output) return;
 	model.playing = false;
+	const made: string[] = [];
 	try {
 		// Text is drawn here, as the preview shows it, and handed over as pictures.
 		const project = { ...flatten(model.project, (c) => (c.text ? textImage(c.text) : undefined)), captions: captionStrip(model.project, drawText) };
+		// Tuned sound is made here too, as it is heard in the editor.
+		for (const clip of project.clips) {
+			if (!clip.tune) continue;
+			clip.source = await tunedSource(clip.source, clip.tune);
+			clip.tune = undefined;
+			made.push(clip.source);
+		}
 		const job = await exportVideo(project, output, (progress) => {
 			if (model.exporting) model.exporting.progress = progress;
 		});
@@ -151,5 +164,7 @@ export async function exportEdit(app: Application, model: VideoModel, ext: strin
 		else app.notifications.error('Export failed', message);
 	} finally {
 		model.exporting = undefined;
+		if (isTauri()) void deletePaths(made, true).catch(() => {});
+		else for (const url of made) URL.revokeObjectURL(url);
 	}
 }

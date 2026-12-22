@@ -38,6 +38,8 @@
 	import { IMAGE_FILTER, insertImage, pickFile } from './insert';
 	import { isBox, type FontFamily, type PdfObject, type TextAlign } from './objects';
 	import { pdfTools, type PdfSelection, type PdfTool, type PdfToolSettings } from './tools.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
+	import { choices } from '#lib/components/ui/options.ts';
 
 	/**
 	 * Editing tools for a PDF: undo, the tools, the style of new or selected
@@ -204,11 +206,7 @@
 				</label>
 			{/if}
 			{#if isText}
-				<select aria-label="Font" value={value.font} {disabled} onchange={(e) => set({ font: e.currentTarget.value as FontFamily })}>
-					<option value="helvetica">Helvetica</option>
-					<option value="times">Times</option>
-					<option value="courier">Courier</option>
-				</select>
+				<Select small label="Font" value={value.font} {disabled} options={choices<FontFamily>({ helvetica: 'Helvetica', times: 'Times', courier: 'Courier' })} onchange={(font) => set({ font })} />
 				<label class="field" title="Font size (points)">
 					<input class="num" type="number" min="4" max="288" step="0.5" value={value.size} {disabled} onchange={(e) => set({ size: Math.max(4, +e.currentTarget.value) })} />
 					<span>pt</span>
@@ -322,8 +320,7 @@
 		width: 110px;
 	}
 	.num,
-	.name,
-	select {
+	.name {
 		height: 22px;
 		padding: 0 4px;
 		border: 1px solid var(--cc-border);

@@ -2,6 +2,7 @@ import FileCheck from '@lucide/svelte/icons/file-check';
 import type { Application } from '#lib/app/application.svelte.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import { nativeErrorMessage, statPath } from '#lib/app/native-project.ts';
+import { materialIconFile, materialIconId } from '#lib/core/icons/material-icons.ts';
 import { os, isTauri } from '#lib/core/platform/platform.ts';
 import { codeExtensions } from '#lib/modules/text-files/code/languages.ts';
 
@@ -30,8 +31,18 @@ export function supportedExtensions(app: Application): string[] {
 }
 
 async function register(app: Application, force: boolean): Promise<boolean> {
-	const types = supportedExtensions(app).map((ext) => ({ ext, description: `${ext.toUpperCase()} File` }));
-	return invoke<boolean>('file_types_register', { types, force });
+	const types = supportedExtensions(app).map((ext) => ({ ext, description: `${ext.toUpperCase()} File`, icon: materialIconId({ name: `file.${ext}` }) }));
+	if (await invoke<boolean>('file_types_current', { types, force })) return false;
+	// Windows shows the icons of the explorer for files that have no thumbnail.
+	const icons: Record<string, string> = {};
+	await Promise.all(
+		[...new Set(types.map((t) => t.icon))].map(async (id) => {
+			const url = materialIconFile(id);
+			const svg = url && (await fetch(url).then((r) => (r.ok ? r.text() : undefined), () => undefined));
+			if (svg) icons[id] = svg;
+		})
+	);
+	return invoke<boolean>('file_types_register', { types, icons, force });
 }
 
 /** Opens files the app was started with or that a second launch passed on. */
@@ -70,7 +81,7 @@ export const fileTypesModule: ModuleDefinition = {
 					key: 'system.registerFileTypes',
 					title: 'Offer CreaCore for Its File Types',
 					description:
-						'On Windows, list CreaCore under "Open with" and in Settings > Default apps for every file type it opens. Nothing becomes the default unless you choose it there; Explorer keeps showing thumbnails and previews.',
+						'On Windows, list CreaCore under "Open with" and in Settings > Default apps for every file type it opens. Nothing becomes the default unless you choose it there; Explorer keeps showing thumbnails and previews, and other files get the icon of their type.',
 					category: 'System',
 					type: 'boolean',
 					default: true

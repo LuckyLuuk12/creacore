@@ -65,7 +65,7 @@
 </script>
 
 {#if !model}
-	<EmptyState title="No video open">Open a video, sound or picture file, or a .ccvideo project, to edit it here.</EmptyState>
+	<EmptyState title="Nothing open to edit">Open a video, sound or picture file, or a .ccvideo project, to edit it here.</EmptyState>
 {:else}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="media" class:over {ondragover} ondragleave={() => (over = false)} {ondrop}>

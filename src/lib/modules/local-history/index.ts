@@ -91,7 +91,7 @@ export const localHistoryModule: ModuleDefinition = {
 			app.toolbar.register({
 				id: 'localHistory.toggle',
 				label: 'Local History',
-				hiddenByDefault: true,
+				hiddenByDefault: true, needs: 'projectOpen || activeEditorHasPath', needsText: 'no folder or file is open',
 				zone: ToolbarZones.start,
 				order: 18,
 				icon: History,

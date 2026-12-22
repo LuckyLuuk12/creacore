@@ -3,11 +3,26 @@
  * sound are encoded with WebCodecs (mediabunny) and go to the file while
  * recording, so length is not limited by memory.
  */
-import type { AudioCodec, MediaStreamAudioTrackSource, MediaStreamVideoTrackSource, VideoCodec } from 'mediabunny';
+import type { AudioCodec, CanvasSource, MediaStreamAudioTrackSource, MediaStreamVideoTrackSource, VideoCodec } from 'mediabunny';
 import { openStream } from '#lib/app/native-project.ts';
+
+/** A picture that is drawn by us, frame by frame. */
+export interface Drawing {
+	canvas: HTMLCanvasElement;
+	width: number;
+	height: number;
+}
+
+export type Quality = 'low' | 'medium' | 'high' | 'veryHigh';
 
 export interface Recording {
 	path: string;
+	/** Adds the drawing as it is now, at a time in seconds. */
+	frame(time: number, duration: number): void;
+	/** Frames left out because encoding could not keep up. */
+	dropped(): number;
+	/** Bytes written so far. */
+	bytes(): number;
 	pause(): void;
 	resume(): void;
 	/** Finishes the file. */
@@ -35,14 +50,18 @@ export interface Plan {
 	ext: 'mp4' | 'webm' | 'm4a';
 	video?: { codec: VideoCodec; width: number; height: number };
 	audio?: { codec: AudioCodec };
+	quality: Quality;
 }
 
+const isTrack = (v: MediaStreamTrack | Drawing | undefined): v is MediaStreamTrack => !!v && 'kind' in v;
+const qualityOf = (m: typeof import('mediabunny'), quality: Quality) => ({ low: m.QUALITY_LOW, medium: m.QUALITY_MEDIUM, high: m.QUALITY_HIGH, veryHigh: m.QUALITY_VERY_HIGH })[quality];
+
 /** Picks a file format this device can encode; MP4 with H.264 and AAC where possible, as it opens everywhere. */
-export async function planFor(video: MediaStreamTrack | undefined, audio: MediaStreamTrack | undefined, fps: number): Promise<Plan> {
+export async function planFor(video: MediaStreamTrack | Drawing | undefined, audio: MediaStreamTrack | undefined, fps: number, quality: Quality = 'high'): Promise<Plan> {
 	const m = await import('mediabunny');
-	const settings = video?.getSettings();
+	const settings = isTrack(video) ? video.getSettings() : video;
 	const size = settings ? evenSize(settings.width ?? 1280, settings.height ?? 720, 3840) : undefined;
-	const videoCodec = size ? await m.getFirstEncodableVideoCodec(['avc', 'vp9', 'vp8'], { ...size, frameRate: fps, quality: m.QUALITY_HIGH }) : undefined;
+	const videoCodec = size ? await m.getFirstEncodableVideoCodec(['avc', 'vp9', 'vp8'], { ...size, frameRate: fps, quality: qualityOf(m, quality) }) : undefined;
 	if (size && !videoCodec) throw new Error('This device cannot encode video.');
 	const mp4 = !videoCodec || videoCodec === 'avc';
 	const audioCodec = audio ? await m.getFirstEncodableAudioCodec(mp4 ? ['aac', 'opus'] : ['opus'], { numberOfChannels: 2, sampleRate: 48000, quality: m.QUALITY_HIGH }) : undefined;
@@ -50,23 +69,35 @@ export async function planFor(video: MediaStreamTrack | undefined, audio: MediaS
 	return {
 		ext: !videoCodec ? 'm4a' : mp4 ? 'mp4' : 'webm',
 		video: size && videoCodec ? { codec: videoCodec, ...size } : undefined,
-		audio: audioCodec ? { codec: audioCodec } : undefined
+		audio: audioCodec ? { codec: audioCodec } : undefined,
+		quality
 	};
 }
 
-export async function startRecording(path: string, plan: Plan, video: MediaStreamTrack | undefined, audio: MediaStreamTrack | undefined): Promise<Recording> {
+/**
+ * `began` (a `performance.now()`) is the moment files recorded together count
+ * from, so that they line up although their first frames do not come at once.
+ */
+export async function startRecording(path: string, plan: Plan, video: MediaStreamTrack | Drawing | undefined, audio: MediaStreamTrack | undefined, began?: number): Promise<Recording> {
 	const m = await import('mediabunny');
 	const file = await openStream(path);
+	let bytes = 0;
 	const output = new m.Output({
 		format: plan.ext === 'webm' ? new m.WebMOutputFormat() : new m.Mp4OutputFormat({ fastStart: false }),
-		target: new m.StreamTarget(new WritableStream({ write: (chunk) => file.write(chunk.position, chunk.data), close: () => file.close(), abort: () => file.abort() }), { chunked: true, chunkSize: 4 * 1024 * 1024 })
+		target: new m.StreamTarget(new WritableStream({ write: (chunk) => ((bytes = Math.max(bytes, chunk.position + chunk.data.length)), file.write(chunk.position, chunk.data)), close: () => file.close(), abort: () => file.abort() }), { chunked: true, chunkSize: 4 * 1024 * 1024 })
 	});
+	// mediabunny counts from the first frame of a file and has no option for this.
+	if (began !== undefined) (output as unknown as { _firstMediaStreamTimestamp: number })._firstMediaStreamTimestamp = began / 1000;
 	const sources: (MediaStreamVideoTrackSource | MediaStreamAudioTrackSource)[] = [];
+	let drawn: CanvasSource | undefined;
 	try {
-		if (video && plan.video) {
+		if (video && !isTrack(video) && plan.video) {
+			drawn = new m.CanvasSource(video.canvas, { codec: plan.video.codec, quality: qualityOf(m, plan.quality), keyFrameInterval: 2, latencyMode: 'realtime' });
+			output.addVideoTrack(drawn);
+		} else if (isTrack(video) && plan.video) {
 			const { codec, width, height } = plan.video;
 			// A window that changes size keeps its shape inside the first size.
-			const source = new m.MediaStreamVideoTrackSource(video as never, { codec, quality: m.QUALITY_HIGH, keyFrameInterval: 2, sizeChangeBehavior: 'contain', transform: { width, height, alpha: 'discard' } });
+			const source = new m.MediaStreamVideoTrackSource(video as never, { codec, quality: qualityOf(m, plan.quality), keyFrameInterval: 2, sizeChangeBehavior: 'contain', transform: { width, height, alpha: 'discard' } });
 			output.addVideoTrack(source);
 			sources.push(source);
 		}
@@ -81,23 +112,28 @@ export async function startRecording(path: string, plan: Plan, video: MediaStrea
 		await file.abort().catch(() => {});
 		throw error;
 	}
-	const failed = Promise.race(sources.map((s) => s.errorPromise)) as Promise<never>;
+	let waiting = 0;
+	let dropped = 0;
+	let last = -1;
+	let fail = (_: unknown) => {};
+	const drawing = new Promise<never>((_, reject) => (fail = reject));
+	const failed = Promise.race([drawing, ...sources.map((s) => s.errorPromise)]) as Promise<never>;
 	failed.catch(() => {});
 	return {
 		path,
 		failed,
+		dropped: () => dropped,
+		bytes: () => bytes,
+		frame: (time, duration) => {
+			if (!drawn || time <= last) return;
+			// Encoders take a moment to start.
+			if (waiting >= 24) return void dropped++;
+			last = time;
+			waiting++;
+			drawn.add(time, duration).then(() => waiting--, fail);
+		},
 		pause: () => sources.forEach((s) => s.pause()),
 		resume: () => sources.forEach((s) => s.resume()),
 		stop: () => output.finalize()
 	};
-}
-
-/** One sound of several (microphone, computer), or the only one as it is. */
-export function mixSounds(tracks: MediaStreamTrack[]): { track: MediaStreamTrack | undefined; close: () => void } {
-	if (tracks.length < 2) return { track: tracks[0], close: () => {} };
-	const context = new AudioContext({ sampleRate: 48000 });
-	const out = context.createMediaStreamDestination();
-	for (const track of tracks) context.createMediaStreamSource(new MediaStream([track])).connect(out);
-	void context.resume();
-	return { track: out.stream.getAudioTracks()[0], close: () => void context.close() };
 }

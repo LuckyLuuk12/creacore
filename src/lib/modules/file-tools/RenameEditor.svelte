@@ -6,6 +6,8 @@
 	import { basename, dirname, join } from '#lib/core/paths/paths.ts';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import { DEFAULT_RULE, planNames, renameSteps, type PlannedName, type RenameItem } from './rename';
+	import Select from '#lib/components/ui/Select.svelte';
+	import { choices } from '#lib/components/ui/options.ts';
 
 	/** Renames many files at once, with every new name shown first. */
 	let { editor }: EditorProps = $props();
@@ -83,10 +85,10 @@
 		<label title="{'{name}'} the name, {'{n}'} a number, {'{n:3}'} a number with 3 digits, {'{date}'} the day it was changed, {'{folder}'} the folder">New name <input bind:value={rule.pattern} spellcheck="false" autocapitalize="off" /></label>
 		<label>Numbers from <input type="number" class="short" bind:value={() => rule.start, (v) => (rule.start = Number.isInteger(v) ? v : 1)} /></label>
 		<label>Letters
-			<select bind:value={rule.letters}><option value="keep">As they are</option><option value="lower">lower case</option><option value="upper">UPPER CASE</option><option value="title">Every Word</option></select>
+			<Select label="Letters" bind:value={rule.letters} options={choices({ keep: 'As they are', lower: 'lower case', upper: 'UPPER CASE', title: 'Every Word' })} />
 		</label>
 		<label>Extension
-			<select bind:value={rule.extension}><option value="keep">As it is</option><option value="lower">.jpg</option><option value="upper">.JPG</option></select>
+			<Select label="Extension" bind:value={rule.extension} options={choices({ keep: 'As it is', lower: '.jpg', upper: '.JPG' })} />
 		</label>
 		<p class="hint">{'{name}'} the name, {'{n}'} or {'{n:3}'} a number, {'{date}'} the day the file was changed, {'{folder}'} its folder.</p>
 		<div class="actions">
@@ -134,8 +136,7 @@
 		gap: var(--cc-space-2);
 		color: var(--cc-fg-muted);
 	}
-	input:not([type='checkbox']),
-	select {
+	input:not([type='checkbox']) {
 		height: 28px;
 		padding: 0 var(--cc-space-2);
 		border: var(--cc-border-width) solid var(--cc-border);

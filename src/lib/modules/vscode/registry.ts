@@ -80,7 +80,7 @@ async function fetchJson<T>(url: string): Promise<T> {
 	return (await response.json()) as T;
 }
 
-const SORT = { relevance: 'relevance', downloads: 'downloadCount', rating: 'averageRating', date: 'timestamp' } as const;
+const SORT = { relevance: 'relevance', downloads: 'downloadCount', rating: 'rating', date: 'timestamp' } as const;
 
 export function search(query: string, options: { offset?: number; size?: number; sort?: SortBy; category?: string } = {}): Promise<SearchResult> {
 	const { offset = 0, size = 30, sort = 'relevance', category } = options;
@@ -88,6 +88,15 @@ export function search(query: string, options: { offset?: number; size?: number;
 	let url = `${REGISTRY}/api/-/search?query=${encode(query)}&offset=${offset}&size=${size}&sortBy=${SORT[sort]}&sortOrder=desc`;
 	if (category) url += `&category=${encode(category)}`;
 	return fetchJson(url);
+}
+
+/** `namespace.name` in lower case, as installed extensions are named. */
+export const keyOf = (e: { namespace: string; name: string }) => `${e.namespace}.${e.name}`.toLowerCase();
+
+/** A list with the next page added. The order can change between two pages, so an extension may come again. */
+export function withPage(known: readonly RegistryExtension[], page: readonly RegistryExtension[]): RegistryExtension[] {
+	const seen = new Set(known.map(keyOf));
+	return [...known, ...page.filter((e) => !seen.has(keyOf(e)) && seen.add(keyOf(e)))];
 }
 
 export function details(namespace: string, name: string): Promise<RegistryDetails> {

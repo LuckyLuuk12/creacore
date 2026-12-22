@@ -14,8 +14,10 @@
 	import { compatibility } from './manifest';
 	import { nodeAvailable } from './host/node.svelte';
 	import * as registry from './registry';
-	import type { RegistryExtension, SortBy } from './registry';
+	import { keyOf, type RegistryExtension, type SortBy } from './registry';
 	import { extensionHost } from './state.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
+	import { choices } from '#lib/components/ui/options.ts';
 
 	let {}: PanelProps = $props();
 	const app = getApp();
@@ -25,6 +27,8 @@
 	let sort = $state<SortBy>('relevance');
 	let results = $state<RegistryExtension[]>([]);
 	let total = $state(0);
+	/** How many the registry has sent; more than `results` when one came twice. */
+	let loaded = $state(0);
 	let searching = $state(false);
 	let error = $state<string | undefined>();
 	let installing = $state<Record<string, boolean>>({});
@@ -38,10 +42,11 @@
 		error = undefined;
 		try {
 			// With no query the marketplace shows what is most used.
-			const result = await registry.search(query.trim(), { offset: append ? results.length : 0, size: PAGE, sort: query.trim() ? sort : 'downloads' });
+			const result = await registry.search(query.trim(), { offset: append ? loaded : 0, size: PAGE, sort: query.trim() ? sort : 'downloads' });
 			if (mine !== token) return;
-			results = append ? [...results, ...result.extensions] : result.extensions;
-			total = result.totalSize;
+			results = registry.withPage(append ? results : [], result.extensions);
+			loaded = (append ? loaded : 0) + result.extensions.length;
+			total = result.extensions.length ? result.totalSize : loaded;
 		} catch (e) {
 			if (mine === token) error = nativeErrorMessage(e);
 		} finally {
@@ -63,8 +68,6 @@
 			return !q || `${e.manifest.displayName ?? ''} ${e.manifest.name} ${e.manifest.publisher} ${e.manifest.description ?? ''}`.toLowerCase().includes(q);
 		})
 	);
-
-	const keyOf = (e: { namespace: string; name: string }) => `${e.namespace}.${e.name}`.toLowerCase();
 
 	async function install(e: RegistryExtension) {
 		if (!service) return;
@@ -132,12 +135,7 @@
 			{#if query.trim()}
 				<label class="sort">
 					Sort by
-					<select bind:value={sort}>
-						<option value="relevance">Relevance</option>
-						<option value="downloads">Downloads</option>
-						<option value="rating">Rating</option>
-						<option value="date">Last updated</option>
-					</select>
+					<Select small label="Sort by" bind:value={sort} options={choices<SortBy>({ relevance: 'Relevance', downloads: 'Downloads', rating: 'Rating', date: 'Last updated' })} />
 				</label>
 			{/if}
 			{#if error}
@@ -169,7 +167,7 @@
 				{:else}
 					{#if !searching}<EmptyState title="No extensions found" />{/if}
 				{/each}
-				{#if results.length < total}
+				{#if loaded < total}
 					<div class="more"><Button size="sm" disabled={searching} onclick={() => load(true)}>{searching ? 'Loading…' : 'Show More'}</Button></div>
 				{/if}
 			{/if}
@@ -217,13 +215,6 @@
 		padding: 0 var(--cc-space-3) var(--cc-space-1);
 		font-size: 12px;
 		color: var(--cc-fg-muted);
-	}
-	.sort select {
-		background: var(--cc-bg-input);
-		color: var(--cc-fg);
-		border: 1px solid var(--cc-border);
-		border-radius: var(--cc-radius-sm, 4px);
-		font: inherit;
 	}
 	.row {
 		display: flex;

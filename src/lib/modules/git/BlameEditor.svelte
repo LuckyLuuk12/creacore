@@ -4,6 +4,7 @@
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import type { FileHistoryModel } from './state.svelte';
+	import { keepScroll } from '#lib/shell/keep-scroll.ts';
 
 	/** The lines of a file with the commit that last changed each. */
 	let { editor }: EditorProps = $props();
@@ -41,7 +42,7 @@
 {#if error}
 	<EmptyState title="Cannot show this">{error}</EmptyState>
 {:else}
-	<div class="blame" bind:clientHeight={height} onscroll={(e) => (top = e.currentTarget.scrollTop)}>
+	<div class="blame" bind:clientHeight={height} {@attach keepScroll} onscroll={(e) => (top = e.currentTarget.scrollTop)}>
 		<div style:height="{(lines?.length ?? 0) * ROW}px">
 			<div style:transform="translateY({first * ROW}px)">
 				{#each shown as l, i (first + i)}

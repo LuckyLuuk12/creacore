@@ -216,10 +216,25 @@ toolbar, the body, the status bar.
   vertical like an activity bar), on the right, or at the top. Its items
   can show a pressed state through a `toggled` when-expression;
   `panelShown.<id>` is true while a panel is the front tab of an expanded
-  group. Toggling a shown panel collapses its group.
+  group. Toggling a shown panel collapses its group. Items without use in
+  the open folder are left out through `needs`, and people can put spaces
+  between them (ADR 0055).
 - **Bottom area.** Terminal, Output and Notifications share a group that
   starts collapsed. Ctrl+J or a toolbar button expands it, and opening any
   of its panels expands it too.
+
+### Shared controls
+
+Use these from `components/ui` in place of the browser's own controls, which
+look and act differently on each system:
+
+- `Select` for `<select>`. With `onchange` the caller holds the value,
+  without it bind `value`. `choices()` in `options.ts` makes options.
+- `DatePicker` and `TimeField` for date and time fields. Nothing changes
+  until the typed text is a whole date (`core/dates`).
+- `{@attach keepScroll}` on a scrolling list that draws only the rows in
+  view: browsers put it back at the top, without an event, when its panel
+  was away.
 
 ## Native layer (Rust)
 
@@ -233,7 +248,7 @@ toolbar, the body, the status bar.
   streamed through an IPC channel; see ADR 0011);
 - `fs_list_dir`, `fs_stat`, `fs_create`, `fs_rename`, `fs_copy`,
   `fs_delete`, `project_watch`, `project_unwatch` (project folders; ADR 0013);
-- `git_info`, `git_status`, `git_stage`, `git_unstage`, `git_discard`,
+- `git_info`, `git_repositories`, `git_status`, `git_stage`, `git_unstage`, `git_discard`,
   `git_commit`, `git_branches`, `git_diff`, `git_log`, `git_remote` (the git
   command line; ADR 0015);
 - `convert_catalog`, `convert_targets`, `convert_file` (ADR 0016);

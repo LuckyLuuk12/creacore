@@ -16,6 +16,9 @@
 		type ViewDeclaration
 	} from './meta-bind';
 	import { renderInline } from './render';
+	import DatePicker from '#lib/components/ui/DatePicker.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
+	import TimeField from '#lib/components/ui/TimeField.svelte';
 
 	/**
 	 * One Meta Bind field: an input bound to a property, a view of values,
@@ -231,22 +234,25 @@
 				onblur={() => commitDraft(d, true)}
 			/>
 		{:else if type === 'date' || type === 'datepicker'}
-			<input type="date" value={display(value).slice(0, 10)} onchange={(e) => set(d, e.currentTarget.value || null)} />
+			<DatePicker value={display(value).slice(0, 10) || undefined} disabled={readOnly} onchange={(day) => set(d, day ?? null)} />
 		{:else if type === 'time'}
-			<input type="time" value={display(value)} onchange={(e) => set(d, e.currentTarget.value || null)} />
+			<TimeField value={display(value)} disabled={readOnly} onchange={(time) => set(d, time ?? null)} />
 		{:else if type === 'datetime'}
-			<input type="datetime-local" value={display(value).slice(0, 16)} onchange={(e) => set(d, e.currentTarget.value || null)} />
+			{@const [day, time] = display(value).slice(0, 16).split(/[T ]/)}
+			<DatePicker value={day || undefined} disabled={readOnly} onchange={(next) => set(d, next ? `${next}T${time || '00:00'}` : null)} />
+			<TimeField value={time} disabled={readOnly || !day} onchange={(next) => set(d, `${day}T${next ?? '00:00'}`)} />
 		{:else if type === 'inlineselect' || type === 'suggester' || type === 'imagesuggester'}
 			{@const opts = options(d.args)}
-			<select value={String(value ?? '')} onchange={(e) => set(d, opts.find((o) => String(o.value) === e.currentTarget.value)?.value ?? e.currentTarget.value)}>
-				{#if !opts.some((o) => String(o.value) === String(value ?? ''))}<option value={String(value ?? '')}>{display(value)}</option>{/if}
-				{#each opts as o (String(o.value))}<option value={String(o.value)}>{o.label}</option>{/each}
-			</select>
+			<Select
+				value={String(value ?? '')}
+				options={[...(opts.some((o) => String(o.value) === String(value ?? '')) ? [] : [{ value: String(value ?? ''), label: display(value) }]), ...opts.map((o) => ({ value: String(o.value), label: o.label }))]}
+				onchange={(v) => set(d, opts.find((o) => String(o.value) === v)?.value ?? v)}
+			/>
 		{:else if type === 'select' || type === 'multiselect'}
 			{@const multi = type === 'multiselect'}
 			{#if title}<span class="title">{title}</span>{/if}
 			<span class="options">
-				{#each options(d.args) as o (String(o.value))}
+				{#each options(d.args) as o, i (i)}
 					{@const chosen = multi ? asList(value).some((x) => x === o.value) : value === o.value}
 					<button type="button" class:chosen onclick={() => (multi ? toggleOption(d, o.value) : set(d, o.value))}>
 						{#if multi}<input type="checkbox" checked={chosen} tabindex="-1" />{/if}{o.label}
@@ -334,10 +340,6 @@
 
 	input[type='text'],
 	input[type='number'],
-	input[type='date'],
-	input[type='time'],
-	input[type='datetime-local'],
-	select,
 	textarea {
 		font: inherit;
 		color: var(--cc-fg);

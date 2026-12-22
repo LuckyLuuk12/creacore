@@ -28,12 +28,28 @@ export interface CustomizableItem {
 	locked?: boolean;
 	/** Hidden until the user shows it (from the container's context menu). */
 	hiddenByDefault?: boolean;
+	/** Why there is no use for it now, such as "no media in this folder": left out, unless the user always wants it. */
+	unused?: string;
+	/** An empty space the user put in, instead of a button. */
+	space?: Space;
 }
+
+/** An empty space between buttons. */
+export interface Space {
+	/** Pixels along the container. */
+	size: number;
+	/** With a line through the middle. */
+	line: boolean;
+}
+
+export const SPACE_SIZES = { min: 4, max: 600 };
 
 export interface ZoneArrangement<T extends CustomizableItem> {
 	zone: ZoneDescriptor;
 	visible: T[];
 	hidden: T[];
+	/** Not hidden by the user, but without use now. */
+	unused: T[];
 }
 
 /** How an icon button is shown. */
@@ -47,9 +63,14 @@ interface CustomizationData {
 	shown: string[];
 	/** Buttons not shown as just their icon. */
 	display: Record<string, ButtonDisplay>;
+	/** Shown also when there is no use for them. */
+	always: string[];
+	/** Empty spaces by id, with the group they are in. */
+	spaces: Record<string, Space & { group: string }>;
 }
 
 const VERSION = 1;
+const clampSpace = (size: number) => Math.round(Math.min(SPACE_SIZES.max, Math.max(SPACE_SIZES.min, size)));
 
 /**
  * Stores how the user arranged the shell's containers (toolbar, status bar,
@@ -67,8 +88,11 @@ export class CustomizationService implements Disposable {
 	/** Last arranged order of every zone (visible and hidden ids). */
 	#lastOrder = new Map<string, string[]>();
 	#labels = new Map<string, string>();
+	/** Items left out of the last arrangement because there is no use for them. */
+	#unused = new Set<string>();
 	/** Items registered as hidden by default. */
 	#hiddenByDefault = new Set<string>();
+	#builtinSpaces = new Map<string, Space & { group: string }>();
 	/**
 	 * Hideable buttons and controls of containers without zones (an editor's
 	 * tool strip, a panel's toolbar), by group: label and how many copies are
@@ -85,7 +109,7 @@ export class CustomizationService implements Disposable {
 		this.#store = new PersistedDocument<CustomizationData>(storage, {
 			key: 'customization',
 			version: VERSION,
-			defaults: () => ({ zones: {}, hidden: [], shown: [], display: {} }),
+			defaults: () => ({ zones: {}, hidden: [], shown: [], display: {}, always: [], spaces: {} }),
 			validate: (raw) => {
 				const d = (raw ?? {}) as Partial<CustomizationData>;
 				const zones: Record<string, string[]> = {};
@@ -96,7 +120,12 @@ export class CustomizationService implements Disposable {
 				}
 				const ids = (list: unknown) => (Array.isArray(list) ? list.filter((id): id is string => typeof id === 'string') : []);
 				const display = Object.fromEntries(Object.entries(d.display ?? {}).filter(([, v]) => v === 'both' || v === 'text'));
-				return { zones, hidden: ids(d.hidden), shown: ids(d.shown), display };
+				const spaces = Object.fromEntries(
+					Object.entries(d.spaces ?? {})
+						.filter(([, s]) => typeof s?.group === 'string' && Number.isFinite(s.size))
+						.map(([id, s]) => [id, { group: s.group, size: clampSpace(s.size), line: s.line === true }])
+				);
+				return { zones, hidden: ids(d.hidden), shown: ids(d.shown), display, always: ids(d.always), spaces };
 			},
 			onError
 		});
@@ -157,11 +186,87 @@ export class CustomizationService implements Disposable {
 			}
 			this.#lastOrder.set(zone.id, ordered.map((i) => i.id));
 			for (const item of ordered) this.#labels.set(item.id, item.label);
+			const unused = (i: T) => !!i.unused && !i.locked && !data.always.includes(i.id);
+			for (const item of ordered) {
+				if (unused(item)) this.#unused.add(item.id);
+				else this.#unused.delete(item.id);
+			}
+			const visible = ordered.filter((i) => i.locked || (!hidden.has(i.id) && !unused(i)));
+			const buttons = visible.map((i) => !i.space);
 			return {
 				zone,
-				visible: ordered.filter((i) => i.locked || !hidden.has(i.id)),
+				visible: visible.filter((i, at) => !this.#builtinSpaces.has(i.id) || (buttons.lastIndexOf(true) > at && buttons.indexOf(true) < at && buttons.includes(true))),
+				unused: ordered.filter((i) => !hidden.has(i.id) && unused(i)),
 				hidden: ordered.filter((i) => !i.locked && hidden.has(i.id))
 			};
+		});
+	}
+
+	/** Whether the item is shown also when there is no use for it. */
+	isAlways(itemId: string): boolean {
+		this.#tracker.track();
+		return this.#store.value.always.includes(itemId);
+	}
+
+	setAlways(itemId: string, always: boolean): void {
+		if (always === this.isAlways(itemId)) return;
+		this.#update((data) => {
+			data.always = always ? [...data.always, itemId] : data.always.filter((id) => id !== itemId);
+		});
+	}
+
+	/**
+	 * A space that is there by default, to arrange with a container's items.
+	 * It shows only while there is something on both sides of it, and can be
+	 * sized, moved and removed like one the user put in.
+	 */
+	builtinSpace(id: string, group: string, zone: string, size: number): CustomizableItem {
+		this.#tracker.track();
+		this.#builtinSpaces.set(id, { group, size, line: false });
+		const { size: now, line } = this.#store.value.spaces[id] ?? { size, line: false };
+		return { id, label: 'Space', zone, space: { size: now, line } };
+	}
+
+	/** The empty spaces of a container, to arrange with its items. */
+	spacesOf(group: string): CustomizableItem[] {
+		this.#tracker.track();
+		const zone = this.zonesOf(group)[0]?.id;
+		if (!zone) return [];
+		return Object.entries(this.#store.value.spaces)
+			.filter(([id, s]) => s.group === group && !this.#builtinSpaces.has(id))
+			.map(([id, { size, line }]) => ({ id, label: line ? 'Space with a line' : 'Space', zone, space: { size, line } }));
+	}
+
+	/** Puts an empty space in a zone, before `beforeId` or at the end. Returns its id. */
+	addSpace(zoneId: string, beforeId?: string, space: Space = { size: 16, line: false }): string | undefined {
+		const zone = this.#zones.get(zoneId);
+		if (!zone) return undefined;
+		const taken = this.#store.value.spaces;
+		let n = 1;
+		while (taken[`space.${n}`]) n++;
+		const id = `space.${n}`;
+		this.#update((data) => {
+			data.spaces = { ...data.spaces, [id]: { group: zone.group, size: clampSpace(space.size), line: space.line } };
+		});
+		this.move(id, zoneId, beforeId);
+		return id;
+	}
+
+	changeSpace(id: string, changes: Partial<Space>): void {
+		const space = this.#store.value.spaces[id] ?? this.#builtinSpaces.get(id);
+		if (!space) return;
+		const next = { ...space, ...changes };
+		next.size = clampSpace(next.size);
+		this.#update((data) => {
+			data.spaces = { ...data.spaces, [id]: next };
+		});
+	}
+
+	removeSpace(id: string): void {
+		if (this.#builtinSpaces.has(id)) this.setHidden(id, true);
+		this.#update((data) => {
+			data.spaces = Object.fromEntries(Object.entries(data.spaces).filter(([s]) => s !== id));
+			for (const [zone, ids] of Object.entries(data.zones)) if (ids.includes(id)) data.zones[zone] = ids.filter((i) => i !== id);
 		});
 	}
 
@@ -276,6 +381,11 @@ export class CustomizationService implements Disposable {
 		const order = (this.#lastOrder.get(zoneId) ?? []).filter((id) => id !== itemId);
 		const index = beforeId ? order.indexOf(beforeId) : -1;
 		order.splice(index < 0 ? order.length : index, 0, itemId);
+		// Items that are not registered now (a module that is off) keep their place after the one before them.
+		const stored = (this.#store.value.zones[zoneId] ?? []).filter((id) => id !== itemId);
+		stored.forEach((id, i) => {
+			if (!order.includes(id)) order.splice(order.indexOf(stored[i - 1] ?? '') + 1, 0, id);
+		});
 		this.#update((data) => {
 			for (const [zone, ids] of Object.entries(data.zones)) {
 				if (zone !== zoneId && ids.includes(itemId)) data.zones[zone] = ids.filter((id) => id !== itemId);
@@ -288,7 +398,7 @@ export class CustomizationService implements Disposable {
 	moveBy(itemId: string, zoneId: string, delta: -1 | 1): void {
 		const order = this.#lastOrder.get(zoneId) ?? [];
 		const hidden = this.#hiddenIds();
-		const visible = order.filter((id) => !hidden.has(id));
+		const visible = order.filter((id) => !hidden.has(id) && !this.#unused.has(id));
 		const index = visible.indexOf(itemId);
 		const target = index + delta;
 		if (index < 0 || target < 0 || target >= visible.length) return;
@@ -303,6 +413,8 @@ export class CustomizationService implements Disposable {
 		const ids = new Set(zones.flatMap((z) => this.#lastOrder.get(z) ?? []));
 		this.#update((data) => {
 			for (const zone of zones) delete data.zones[zone];
+			data.always = data.always.filter((id) => !ids.has(id));
+			data.spaces = Object.fromEntries(Object.entries(data.spaces).filter(([, s]) => s.group !== group));
 			data.hidden = data.hidden.filter((id) => !ids.has(id));
 			data.shown = data.shown.filter((id) => !ids.has(id));
 			data.display = Object.fromEntries(Object.entries(data.display).filter(([id]) => !ids.has(id)));
@@ -313,8 +425,8 @@ export class CustomizationService implements Disposable {
 		this.#tracker.track();
 		const zones = this.zonesOf(group).map((z) => z.id);
 		const ids = new Set(zones.flatMap((z) => this.#lastOrder.get(z) ?? []));
-		const { zones: placed, hidden, shown, display } = this.#store.value;
-		return zones.some((z) => placed[z]) || [...hidden, ...shown, ...Object.keys(display)].some((id) => ids.has(id));
+		const { zones: placed, hidden, shown, display, always } = this.#store.value;
+		return zones.some((z) => placed[z]) || [...hidden, ...shown, ...always, ...Object.keys(display)].some((id) => ids.has(id));
 	}
 
 	/** Hidden items of a container as last arranged, with their labels. */

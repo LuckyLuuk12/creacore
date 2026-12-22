@@ -16,6 +16,8 @@
 	import { EMPTY_AUTOMATION, newStep, parseAutomation, STEP_NAMES, writeAutomation, type Automation, type Plan, type Step } from './automation';
 	import { inputsOf } from './inputs.svelte';
 	import { canUndo, plan as makePlan, noTrash, run, undo, type Outcome } from './run';
+	import Select from '#lib/components/ui/Select.svelte';
+	import { choices } from '#lib/components/ui/options.ts';
 
 	/** The steps on one side, what they make of the chosen files on the other. */
 	let { editor }: EditorProps = $props();
@@ -169,9 +171,7 @@
 								<label>Find <input value={step.find} spellcheck="false" oninput={(e) => setStep(i, { ...step, find: e.currentTarget.value })} /></label>
 								<label>Replace with <input value={step.replace} spellcheck="false" oninput={(e) => setStep(i, { ...step, replace: e.currentTarget.value })} /></label>
 								<label>Letters
-									<select value={step.letters} onchange={(e) => setStep(i, { ...step, letters: e.currentTarget.value as typeof step.letters })}>
-										<option value="keep">As they are</option><option value="lower">lower case</option><option value="upper">UPPER CASE</option><option value="title">Every Word</option>
-									</select>
+									<Select grow label="Letters" value={step.letters} options={choices({ keep: 'As they are', lower: 'lower case', upper: 'UPPER CASE', title: 'Every Word' })} onchange={(letters) => setStep(i, { ...step, letters })} />
 								</label>
 								<label>Numbers from <input type="number" min="0" value={step.start} oninput={(e) => setStep(i, { ...step, start: whole(e, 1) })} /></label>
 								<p>{'{name}'} the name, {'{n}'} or {'{n:3}'} a number, {'{date}'} the day the file was changed, {'{folder}'} its folder.</p>
@@ -189,9 +189,7 @@
 				<Button size="sm" onclick={async () => { const path = await pickFolder('Folder for the Results'); if (path) change({ folder: path }); }}>Choose…</Button>
 				<p>From each file's own folder, or a whole path. {'{type}'}, {'{year}'}, {'{month}'} and {'{folder}'} sort files into folders.</p>
 				<label>Originals
-					<select value={automation.originals} onchange={(e) => change({ originals: e.currentTarget.value as Automation['originals'] })}>
-						<option value="keep">Stay where they are</option><option value="trash">{noTrash ? 'Are replaced (deleted for good)' : 'Are replaced (to the trash)'}</option>
-					</select>
+					<Select grow value={automation.originals} options={choices({ keep: 'Stay where they are', trash: noTrash ? 'Are replaced (deleted for good)' : 'Are replaced (to the trash)' })} onchange={(originals) => change({ originals })} />
 				</label>
 			</fieldset>
 		</section>
@@ -316,8 +314,7 @@
 		gap: var(--cc-space-2);
 		color: var(--cc-fg-muted);
 	}
-	input:not([type='range']),
-	select {
+	input:not([type='range']) {
 		box-sizing: border-box;
 		flex: 1;
 		min-width: 0;

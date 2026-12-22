@@ -11,6 +11,7 @@
 	import type { Issue } from './check';
 	import { rangeLabel, VERSIONS } from './formats';
 	import { packState } from './pack.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
 
 	let {}: PanelProps = $props();
 	const app = getApp();
@@ -46,16 +47,16 @@
 	<div class="pack">
 		<div class="head">
 			{#if packs.roots.length > 1}
-				<select
-					aria-label="Resource pack"
+				<Select
+					grow
+					label="Resource pack"
 					value={packs.root}
-					onchange={(e) => {
-						packs.root = e.currentTarget.value;
+					options={packs.roots.map((root) => ({ value: root, label: app.project.relative(root) || root }))}
+					onchange={(root) => {
+						packs.root = root;
 						void packs.refresh();
 					}}
-				>
-					{#each packs.roots as root (root)}<option value={root}>{app.project.relative(root) || root}</option>{/each}
-				</select>
+				/>
 			{:else}
 				<strong>{app.project.relative(packs.root!) || app.project.root.split(/[\\/]/).at(-1)}</strong>
 			{/if}
@@ -68,16 +69,13 @@
 			{#each [['from', 'From version'], ['to', 'To version']] as const as [key, label] (key)}
 				<label>
 					{label}
-					<select
+					<Select
+						style="width: 60%"
+						label={label}
 						value={meta[key]}
-						onchange={(e) => {
-							const value = Number(e.currentTarget.value);
-							void packs.setMeta(key === 'from' ? { from: value, to: Math.max(value, meta.to) } : { to: value, from: Math.min(value, meta.from) });
-						}}
-					>
-						{#if !VERSIONS.some((v) => v.format === meta[key])}<option value={meta[key]}>Format {meta[key]}</option>{/if}
-						{#each VERSIONS.toReversed() as v (v.format)}<option value={v.format}>{v.label} ({v.format})</option>{/each}
-					</select>
+						options={[...(VERSIONS.some((v) => v.format === meta[key]) ? [] : [{ value: meta[key], label: `Format ${meta[key]}` }]), ...VERSIONS.toReversed().map((v) => ({ value: v.format, label: `${v.label} (${v.format})` }))]}
+						onchange={(value) => void packs.setMeta(key === 'from' ? { from: value, to: Math.max(value, meta.to) } : { to: value, from: Math.min(value, meta.from) })}
+					/>
 				</label>
 			{/each}
 			<p>Works in {rangeLabel(meta.from, meta.to)}.</p>
@@ -132,8 +130,7 @@
 		align-items: center;
 		gap: var(--cc-space-2);
 	}
-	.head strong,
-	.head select {
+	.head strong {
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
@@ -142,12 +139,10 @@
 	label {
 		justify-content: space-between;
 	}
-	label input,
-	label select {
+	label input {
 		width: 60%;
 	}
-	input,
-	select {
+	input {
 		box-sizing: border-box;
 		min-width: 0;
 		height: 26px;

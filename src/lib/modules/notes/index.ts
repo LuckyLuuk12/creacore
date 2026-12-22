@@ -8,6 +8,7 @@ import { basename, dirname, join } from '#lib/core/paths/paths.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
 import { activeCodeView } from '#lib/modules/text-files/code/views.ts';
 import { fillTemplate, formatDate } from './parse';
+import { isMobile } from '#lib/core/platform/platform.ts';
 
 export const LINKS_PANEL = 'notes.links';
 export const GRAPH_EDITOR = 'notes.graph';
@@ -44,7 +45,7 @@ export const notesModule: ModuleDefinition = {
 		const graph = () => ({ typeId: GRAPH_EDITOR, title: 'Graph of Notes', resource: undefined, singletonKey: GRAPH_EDITOR, model: {} });
 		subs.add(app.editors.register({ typeId: GRAPH_EDITOR, label: 'Graph of Notes', icon: Waypoints, owner: id, component: () => import('./GraphEditor.svelte'), session: { save: () => ({}), restore: graph } }));
 		subs.add(
-			app.toolbar.register({ id: 'notes.links', label: 'Links and Tags', icon: Link, zone: ToolbarZones.start, order: 22, hiddenByDefault: true, command: `workbench.panel.${LINKS_PANEL}.toggle`, toggled: `panelShown.${LINKS_PANEL}`, owner: id })
+			app.toolbar.register({ id: 'notes.links', label: 'Links and Tags', icon: Link, zone: ToolbarZones.start, order: 22, situational: true, hiddenByDefault: isMobile, needs: 'folderHas.notes', needsText: 'no notes in this folder', command: `workbench.panel.${LINKS_PANEL}.toggle`, toggled: `panelShown.${LINKS_PANEL}`, owner: id })
 		);
 
 		const root = (): string | undefined => {

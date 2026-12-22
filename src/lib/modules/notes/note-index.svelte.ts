@@ -114,6 +114,12 @@ export class NoteIndex {
 		}
 	}
 
+	/** Takes over a note's text that is being written, so that nobody waits for the watcher. */
+	replace(file: string, text: string): void {
+		if (!this.notes.has(file)) return void this.#later();
+		this.notes = new Map(this.notes).set(file, parseNote(text));
+	}
+
 	path(file: string): string {
 		return join(this.#app.project.root ?? '', ...file.split('/'));
 	}
@@ -176,6 +182,7 @@ export class NoteIndex {
 let shared: { app: Application; index: NoteIndex } | undefined;
 /** One index for all modules that read notes. */
 export function noteIndex(app: Application): NoteIndex {
-	if (shared?.app !== app) shared = { app, index: new NoteIndex(app) };
-	return shared.index;
+	// Outside the panel that asks first: what it derives must outlive that panel.
+	if (shared?.app !== app) $effect.root(() => void (shared = { app, index: new NoteIndex(app) }));
+	return shared!.index;
 }

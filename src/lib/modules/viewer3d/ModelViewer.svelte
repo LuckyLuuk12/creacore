@@ -20,6 +20,8 @@
 	import { saveFile } from '#lib/modules/blockbench/files.ts';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import { disposeModel, loadModel, measure, setWireframe, type LoadedModel, type ModelStats } from './load';
+	import Select from '#lib/components/ui/Select.svelte';
+	import { choices } from '#lib/components/ui/options.ts';
 
 	/** Shows a 3D model: turn, zoom, play its animations, and save a picture or another format. */
 	let { editor }: EditorProps = $props();
@@ -304,21 +306,7 @@
 		<IconButton icon={Camera} size={15} label="Save a Picture" disabled={!loaded} onclick={savePicture} />
 		<label class="export" title="Export the model in another format">
 			<Download size={14} />
-			<select
-				aria-label="Export the model"
-				disabled={!loaded}
-				value=""
-				onchange={(e) => {
-					const format = e.currentTarget.value;
-					e.currentTarget.value = '';
-					if (format) void exportAs(format);
-				}}
-			>
-				<option value="" disabled>Export</option>
-				<option value="glb">glTF (.glb)</option>
-				<option value="obj">OBJ, shape only</option>
-				<option value="stl">STL, shape only</option>
-			</select>
+			<Select small label="Export the model" disabled={!loaded} value="" placeholder="Export" options={choices<string>({ glb: 'glTF (.glb)', obj: 'OBJ, shape only', stl: 'STL, shape only' })} onchange={(format) => void exportAs(format)} />
 		</label>
 	</div>
 	<div class="stage">
@@ -344,9 +332,7 @@
 	{#if loaded?.animations.length}
 		<div class="animation">
 			<IconButton icon={playing ? Pause : Play} size={15} label={playing ? 'Pause' : 'Play'} onclick={() => (playing = !playing)} />
-			<select aria-label="Animation" bind:value={clip}>
-				{#each loaded.animations as a, i (i)}<option value={i}>{a.name || `Animation ${i + 1}`}</option>{/each}
-			</select>
+			<Select small style="max-width: 180px" label="Animation" bind:value={clip} options={loaded.animations.map((a, i) => ({ value: i, label: a.name || `Animation ${i + 1}` }))} />
 			<input type="range" aria-label="Time" min="0" max={duration} step="0.01" value={time} oninput={(e) => ((playing = false), seek(e.currentTarget.valueAsNumber))} />
 			<span>{time.toFixed(1)} / {duration.toFixed(1)} s</span>
 		</div>
@@ -383,15 +369,6 @@
 		flex: 1;
 		min-width: 60px;
 		accent-color: var(--cc-accent);
-	}
-	select {
-		height: 24px;
-		max-width: 180px;
-		border: var(--cc-border-width) solid var(--cc-border);
-		border-radius: var(--cc-radius-sm);
-		background: var(--cc-bg-input);
-		color: var(--cc-fg);
-		font-size: var(--cc-font-size-xs);
 	}
 	.export {
 		display: flex;

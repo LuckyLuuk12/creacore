@@ -31,6 +31,12 @@ export interface ToolbarItem {
 	toggled?: string;
 	/** Not shown until the user turns it on in the toolbar's context menu. */
 	hiddenByDefault?: boolean;
+	/** When-expression that says whether there is anything to use it for, such as `folderHas.media`; otherwise it is left out. */
+	needs?: string;
+	/** Said of a button that is left out, such as "no media in this folder". */
+	needsText?: string;
+	/** Of use only in some folders: stands after the other buttons, with a space between. */
+	situational?: boolean;
 	/** Kept in the phone's simple mode (`simpleMode`), which shows only these. */
 	simple?: boolean;
 	owner?: string;

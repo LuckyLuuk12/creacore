@@ -23,6 +23,13 @@ describe('format', () => {
 		const more = '{\n\t"nodes":[],\n\t"edges":[],\n\t"metadata":{"version":"1.0"}\n}';
 		expect(writeBoard(parseBoard(more))).toBe(more);
 	});
+	it('gives cards and lines that share an id their own', () => {
+		const card = { id: 'a', type: 'text', x: 0, y: 0, width: 1, height: 1 };
+		const board = parseBoard(JSON.stringify({ nodes: [card, card], edges: [{ fromNode: 'a', toNode: 'a' }, { fromNode: 'a', toNode: 'a' }] }));
+		expect(board.nodes[0]!.id).toBe('a');
+		expect(new Set([...board.nodes, ...board.edges].map((i) => i.id)).size).toBe(4);
+	});
+
 	it('reads empty files and refuses others', () => {
 		expect(parseBoard('')).toEqual({ nodes: [], edges: [] });
 		expect(parseBoard('{}')).toEqual({ nodes: [], edges: [] });

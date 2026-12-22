@@ -3,6 +3,7 @@
 	import { autoUv } from '../format/uv';
 	import type { BlockModel } from '../model.svelte';
 	import { MARKER_COLORS } from '../scene/build';
+	import Select from '#lib/components/ui/Select.svelte';
 
 	/** Settings of the selected element or group, or of the model when nothing is selected. */
 	let { model }: { model: BlockModel } = $props();
@@ -125,10 +126,7 @@
 				{#if face && !face.disabled}
 					<label class="field">
 						<span class="label">Texture</span>
-						<select value={face.texture ?? ''} onchange={(e) => setFace('Face Texture', (f) => (f.texture = e.currentTarget.value || null))}>
-							<option value="">None</option>
-							{#each data?.textures ?? [] as t (t.uuid)}<option value={t.uuid}>{t.key ? `#${t.key}` : t.name}</option>{/each}
-						</select>
+						<Select small style="width: 100%" label="Texture" value={face.texture ?? ''} options={[{ value: '', label: 'None' }, ...(data?.textures ?? []).map((t) => ({ value: t.uuid, label: t.key ? `#${t.key}` : t.name }))]} onchange={(id) => setFace('Face Texture', (f) => (f.texture = id || null))} />
 					</label>
 					{#if !cube.boxUv}
 						<div class="field">
@@ -141,9 +139,7 @@
 						</div>
 						<label class="field">
 							<span class="label">Turn</span>
-							<select value={face.rotation} onchange={(e) => setFace('Face Rotation', (f) => (f.rotation = Number(e.currentTarget.value)))}>
-								{#each [0, 90, 180, 270] as r (r)}<option value={r}>{r}°</option>{/each}
-							</select>
+							<Select small style="width: 100%" label="Rotation" value={face.rotation} options={[0, 90, 180, 270].map((r) => ({ value: r, label: `${r}°` }))} onchange={(r) => setFace('Face Rotation', (f) => (f.rotation = r))} />
 						</label>
 						<div class="buttons">
 							<button type="button" onclick={() => setFace('Auto UV', (f) => (f.uv = autoUv(cube, model.face)))}>Auto UV</button>
@@ -153,10 +149,7 @@
 					{#if java}
 						<label class="field">
 							<span class="label">Cull</span>
-							<select value={face.cullface ?? ''} onchange={(e) => setFace('Cull Face', (f) => (f.cullface = e.currentTarget.value || undefined))}>
-								<option value="">Never</option>
-								{#each FACES as f (f)}<option value={f}>{f}</option>{/each}
-							</select>
+							<Select small style="width: 100%" label="Cull face" value={face.cullface ?? ''} options={[{ value: '', label: 'Never' }, ...FACES.map((f) => ({ value: f as string, label: f }))]} onchange={(side) => setFace('Cull Face', (f) => (f.cullface = side || undefined))} />
 						</label>
 						<label class="field">
 							<span class="label">Tint</span>
@@ -287,8 +280,7 @@
 	}
 
 	input[type='number'],
-	.text,
-	select {
+	.text {
 		width: 100%;
 		min-width: 0;
 		height: 22px;

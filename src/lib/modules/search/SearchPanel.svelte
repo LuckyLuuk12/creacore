@@ -21,6 +21,7 @@
 	import type { TextMatch } from './query';
 	import type { SearchModel } from './search-model.svelte';
 	import { searchState } from './state.svelte';
+	import { keepScroll } from '#lib/shell/keep-scroll.ts';
 
 	let {}: PanelProps = $props();
 	const app = getApp();
@@ -170,7 +171,7 @@
 		<EmptyState title="No matches">Check the options and the files to include and exclude.</EmptyState>
 	{/if}
 
-	<div class="results" role="tree" aria-label="Search results" bind:this={list} bind:clientHeight={height} onscroll={() => (scrollTop = list?.scrollTop ?? 0)}>
+	<div class="results" role="tree" aria-label="Search results" bind:this={list} bind:clientHeight={height} {@attach keepScroll} onscroll={() => (scrollTop = list?.scrollTop ?? 0)}>
 		<div class="spacer" style:height="{model.rows.length * ROW}px">
 			{#each visible as row, i (first + i)}
 				<div class="row" style:top="{(first + i) * ROW}px" style:height="{ROW}px" class:active={row.kind === 'match' && row.match === model.current} role="treeitem" aria-selected={row.kind === 'match' && row.match === model.current} aria-level={row.kind === 'file' ? 1 : 2} aria-expanded={row.kind === 'file' ? !model.collapsed.has(row.file.path) : undefined}>

@@ -7,6 +7,7 @@
 	import { cssFilter, effectsOf, fadeAt, place, type Placement, type Transform } from './layout';
 	import { keyedAt, transformAt } from './motion';
 	import { mediaUrl } from './media';
+	import SoundPlayer from './audio/SoundPlayer.svelte';
 	import { textImage } from './text';
 	import { assetOf, clipBase, clipEnd, clipLength, eqOf, gainAt, holds, shownAt, sourceTime, trackOf, type Clip } from './timeline';
 	import Transformer from './Transformer.svelte';
@@ -22,7 +23,7 @@
 	 * seeking frame by frame, without sound. Clicking a picture selects it;
 	 * the selected picture gets handles to move, scale, turn and crop it.
 	 */
-	let { model, visible }: { model: VideoModel; visible: boolean } = $props();
+	let { model, visible, soundOnly = false }: { model: VideoModel; visible: boolean; /** Plays without showing a picture. */ soundOnly?: boolean } = $props();
 
 	const app = getApp();
 	const elements = new Map<string, HTMLMediaElement | HTMLImageElement>();
@@ -116,6 +117,8 @@
 
 	// Sound through Web Audio, so it can be louder than the players allow.
 	let audio: AudioContext | undefined;
+	/** All sound comes together here, on its way to the speakers and the live view. */
+	let mix: GainNode | undefined;
 	/** Per sound clip: bass, mids and treble filters, then the volume. */
 	const gains = new Map<string, { gain: GainNode; source: MediaElementAudioSourceNode; even?: DynamicsCompressorNode; low: BiquadFilterNode; mid: BiquadFilterNode; high: BiquadFilterNode }>();
 
@@ -123,14 +126,26 @@
 		elements.set(id, node);
 		if (node instanceof HTMLAudioElement) {
 			try {
-				audio ??= new AudioContext();
+				if (!audio || !mix) {
+					audio = new AudioContext();
+					mix = new GainNode(audio, { channelCount: 2, channelCountMode: 'explicit' });
+					mix.connect(audio.destination);
+					const sides = audio.createChannelSplitter(2);
+					const [left, right] = [0, 1].map((side) => {
+						const analyser = new AnalyserNode(audio!, { fftSize: 4096, smoothingTimeConstant: 0.6 });
+						sides.connect(analyser, side);
+						return analyser;
+					});
+					mix.connect(sides);
+					model.monitor = { context: audio, left: left!, right: right! };
+				}
 				const gain = audio.createGain();
 				// The same crossovers as the export (video.rs) and the drawn waves.
 				const low = new BiquadFilterNode(audio, { type: 'lowshelf', frequency: 250, gain: 0 });
 				const mid = new BiquadFilterNode(audio, { type: 'peaking', frequency: 1000, Q: 0.7, gain: 0 });
 				const high = new BiquadFilterNode(audio, { type: 'highshelf', frequency: 4000, gain: 0 });
 				const source = audio.createMediaElementSource(node);
-				source.connect(low).connect(mid).connect(high).connect(gain).connect(audio.destination);
+				source.connect(low).connect(mid).connect(high).connect(gain).connect(mix);
 				gains.set(id, { gain, source, low, mid, high });
 			} catch {
 				// Without Web Audio the player's own volume (up to 100%) is used.
@@ -241,6 +256,7 @@
 	onDestroy(() => {
 		cancelAnimationFrame(raf);
 		for (const element of elements.values()) if (!(element instanceof HTMLImageElement)) element.pause();
+		model.monitor = undefined;
 		void audio?.close();
 	});
 
@@ -297,6 +313,7 @@
 	}
 </script>
 
+{#if !soundOnly}
 <div class="viewport">
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
@@ -359,13 +376,14 @@
 			<p class="note">Drag videos, sounds or pictures from the Explorer or the Media panel onto the timeline.</p>
 		{/if}
 	</div>
-	{#each sounds as clip (clip.id)}
-		{@const url = urls[pathOf(clip)]}
-		{#if url}
-			<audio crossorigin="anonymous" src={url} preload="auto" use:register={clip.id} onloadedmetadata={() => sync(true)}></audio>
-		{/if}
-	{/each}
 </div>
+{/if}
+{#each sounds as clip (clip.id)}
+	{@const url = urls[pathOf(clip)]}
+	{#if url}
+		<SoundPlayer {clip} path={pathOf(clip)} {url} {register} onready={() => sync(true)} onfail={(error) => app.reportError(error, 'Could not tune the sound')} />
+	{/if}
+{/each}
 
 <style>
 	.viewport {

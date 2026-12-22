@@ -42,6 +42,7 @@
 		type Project
 	} from '../timeline';
 	import { VideoModel } from '../video-model.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
 
 	/**
 	 * Settings of the selected clip (speed, volume, volume points; for
@@ -166,7 +167,7 @@
 </script>
 
 {#if !model}
-	<EmptyState title="No video open">Select a clip in a video edit to change it.</EmptyState>
+	<EmptyState title="Nothing open to edit">Select a clip in a video or sound edit to change it.</EmptyState>
 {:else if clip}
 	<div class="panel">
 		<p class="title">{clipName(model.project, clip)}{clips.length > 1 ? ` and ${clips.length - 1} more` : ''}</p>
@@ -187,9 +188,7 @@
 			<h3>Text</h3>
 			<textarea class="wide-input" rows="3" value={text.content} oninput={(e) => style({ content: e.currentTarget.value }, false)} onchange={(e) => style({ content: e.currentTarget.value })}></textarea>
 			<div class="row">
-				<select class="grow" value={text.font} onchange={(e) => style({ font: e.currentTarget.value })} title="Font">
-					{#each FONTS.includes(text.font) ? FONTS : [text.font, ...FONTS] as f (f)}<option value={f} style:font-family={f}>{f}</option>{/each}
-				</select>
+				<Select small grow title="Font" label="Font" value={text.font} options={(FONTS.includes(text.font) ? FONTS : [text.font, ...FONTS]).map((f) => ({ value: f, label: f, font: f }))} onchange={(font) => style({ font })} />
 				<input class="number" type="number" min="4" max="2000" value={text.size} title="Size in frame pixels" onchange={(e) => style({ size: Math.max(4, num(e)) })} />
 				<input type="color" list="cc-palette" value={text.color} title="Colour" oninput={(e) => style({ color: e.currentTarget.value }, false)} onchange={(e) => style({ color: e.currentTarget.value })} />
 			</div>
@@ -357,9 +356,7 @@
 			{#if fromKey}
 				<div class="row">
 					<span class="label">To the next</span>
-					<select class="grow" value={fromKey.ease} onchange={(e) => key(e.currentTarget.value as Ease)}>
-						{#each EASES as e (e.id)}<option value={e.id}>{e.label}</option>{/each}
-					</select>
+					<Select small grow label="How it goes on" value={fromKey.ease} options={EASES.map((e) => ({ value: e.id, label: e.label }))} onchange={key} />
 				</div>
 			{/if}
 			<p class="hint">
@@ -373,10 +370,7 @@
 				{@const now = picture[side]}
 				<div class="row">
 					<span class="label">{name}</span>
-					<select class="grow" value={now?.kind ?? ''} aria-label={name} onchange={(e) => animate(side, e.currentTarget.value, now?.seconds ?? 0.5)}>
-						<option value="">At once</option>
-						{#each ANIMATIONS as a (a.id)}<option value={a.id}>{a.label}</option>{/each}
-					</select>
+					<Select small grow label={name} value={now?.kind ?? ''} options={[{ value: '', label: 'At once' }, ...ANIMATIONS.map((a) => ({ value: a.id as string, label: a.label }))]} onchange={(kind) => animate(side, kind, now?.seconds ?? 0.5)} />
 					<input class="number" type="number" min="0.05" max="60" step="0.1" disabled={!now} value={now?.seconds ?? 0.5} aria-label="{name}: seconds" onchange={(e) => animate(side, now!.kind, num(e))} />
 					<span>s</span>
 				</div>
@@ -438,6 +432,9 @@
 			<dt>File</dt>
 			<dd title={model.projectPath ?? model.sourcePath}>{model.projectPath ? model.title : model.dirty ? 'Unsaved (Save writes a .ccvideo project)' : 'Not saved as a project'}</dd>
 		</dl>
+		{#if model.soundOnly}
+			<p class="hint">Select a clip on the timeline to change its volume, speed and tone.</p>
+		{:else}
 		<h3>Frame</h3>
 		<div class="row">
 			<input class="number wide-number" type="number" min="16" max="7680" value={model.project.width} onchange={(e) => setProject({ width: Number(e.currentTarget.value) })} title="Width" />
@@ -445,18 +442,15 @@
 			<input class="number wide-number" type="number" min="16" max="4320" value={model.project.height} onchange={(e) => setProject({ height: Number(e.currentTarget.value) })} title="Height" />
 			<span>px</span>
 		</div>
-		<select
-			class="wide"
-			value=""
-			onchange={(e) => {
-				const preset = PRESETS[Number(e.currentTarget.value)];
-				if (preset) setProject({ width: preset.w, height: preset.h });
-				e.currentTarget.value = '';
-			}}
-		>
-			<option value="">Frame size presets…</option>
-			{#each PRESETS as p, i (p.label)}<option value={String(i)}>{p.label}</option>{/each}
-		</select>
+		<Select
+				small
+				style="width: 100%"
+				label="Frame size presets"
+				value={-1}
+				placeholder="Frame size presets…"
+				options={PRESETS.map((p, i) => ({ value: i, label: p.label }))}
+				onchange={(i) => setProject({ width: PRESETS[i]!.w, height: PRESETS[i]!.h })}
+			/>
 		<h3>Frame rate</h3>
 		<div class="chips">
 			{#each [24, 25, 30, 50, 60] as rate (rate)}
@@ -464,6 +458,7 @@
 			{/each}
 		</div>
 		<p class="hint">Select a clip on the timeline (or click a picture in the preview) to change it. The export uses this frame size and rate.</p>
+		{/if}
 	</div>
 {/if}
 
@@ -522,8 +517,7 @@
 		accent-color: var(--cc-accent);
 	}
 
-	.number,
-	select {
+	.number {
 		height: 24px;
 		background: var(--cc-bg-input);
 		color: var(--cc-fg);
@@ -606,10 +600,6 @@
 		font-variant-numeric: tabular-nums;
 	}
 
-	.grow {
-		flex: 1;
-		min-width: 0;
-	}
 
 	.row + .row,
 	.row + .chips,

@@ -16,6 +16,8 @@ export const automationsModule: ModuleDefinition = {
 	name: 'Automations',
 	category: 'Tools',
 	description: 'Resize, convert, rename and move many files with steps you save once and use again. Every result is shown before it is made.',
+	enabledByDefault: false,
+	suggestFor: { files: ['automation'] },
 	dependencies: ['text-files'],
 
 	register({ app, subscriptions: subs, id }) {

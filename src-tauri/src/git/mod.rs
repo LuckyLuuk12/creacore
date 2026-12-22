@@ -135,6 +135,59 @@ pub fn info(path: &Path) -> RepoInfo {
     RepoInfo { git_version, root }
 }
 
+/// Folders of packages and build results: large, and what is in them is not the person's own work.
+const NOT_SEARCHED: [&str; 8] = ["node_modules", "bower_components", "vendor", "target", "dist", "build", "out", "venv"];
+const MAX_FOLDERS: usize = 20_000;
+const MAX_REPOSITORIES: usize = 100;
+
+/// Whether a repository starts here. Only looks at files; git is not started.
+fn is_repository(folder: &Path) -> bool {
+    let dot_git = folder.join(".git");
+    let Ok(meta) = std::fs::symlink_metadata(&dot_git) else { return false };
+    if meta.is_dir() {
+        return dot_git.join("HEAD").is_file();
+    }
+    // Submodules and worktrees have a file with the place. One on another computer would be connected to by just looking.
+    meta.is_file()
+        && meta.len() < 4096
+        && std::fs::read_to_string(&dot_git).is_ok_and(|text| text.strip_prefix("gitdir:").is_some_and(|to| !to.trim().replace('\\', "/").starts_with("//")))
+}
+
+/// Repositories in the subfolders of `root`, up to `depth` levels down; the nearest are found first.
+/// Links and hidden folders are not followed.
+pub fn repositories(root: &Path, depth: usize) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut level = vec![root.to_path_buf()];
+    let mut seen = 0;
+    'search: for _ in 0..depth {
+        let mut next = Vec::new();
+        for folder in &level {
+            let Ok(entries) = std::fs::read_dir(folder) else { continue };
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if !entry.file_type().is_ok_and(|t| t.is_dir()) || name.starts_with('.') {
+                    continue;
+                }
+                seen += 1;
+                if seen > MAX_FOLDERS || found.len() >= MAX_REPOSITORIES {
+                    break 'search;
+                }
+                let path = entry.path();
+                if is_repository(&path) {
+                    found.push(path.display().to_string());
+                }
+                if !NOT_SEARCHED.contains(&name.as_ref()) {
+                    next.push(path);
+                }
+            }
+        }
+        level = next;
+    }
+    found.sort_by_key(|p| p.to_lowercase());
+    found
+}
+
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Change {
@@ -523,6 +576,26 @@ mod tests {
         assert!(auto_fetch(root).is_ok());
         git(&["config", "core.sshCommand", "x"]);
         assert!(auto_fetch(root).is_err());
+    }
+
+    #[test]
+    fn finds_repositories_in_subfolders() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for repo in ["b", "a/deep", "a/deep/inner", "node_modules/x", ".hidden/x", "1/2/3/4"] {
+            std::fs::create_dir_all(root.join(repo).join(".git")).unwrap();
+            std::fs::write(root.join(repo).join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        }
+        std::fs::create_dir_all(root.join("empty/.git")).unwrap();
+        for (folder, to) in [("module", "../.git/modules/module"), ("far", "//server/share"), ("far2", "\\\\server\\share")] {
+            std::fs::create_dir(root.join(folder)).unwrap();
+            std::fs::write(root.join(folder).join(".git"), format!("gitdir: {to}\n")).unwrap();
+        }
+        let names = |depth| repositories(root, depth).iter().map(|p| Path::new(p).strip_prefix(root).unwrap().display().to_string().replace('\\', "/")).collect::<Vec<_>>();
+        assert_eq!(names(3), ["a/deep", "a/deep/inner", "b", "module"]);
+        assert_eq!(names(1), ["b", "module"]);
+        assert_eq!(names(4).len(), 5);
+        assert!(names(0).is_empty());
     }
 
     #[test]

@@ -56,3 +56,9 @@ old one.
 | [0049](0049-smaller-modules.md) | Smaller modules that store their work in open file formats | Accepted |
 | [0050](0050-button-styles-and-tooltips.md) | Own tooltips, button styles, palette-based themes and two-step shortcuts | Accepted |
 | [0051](0051-opened-files-start-nothing.md) | Opening or looking at files starts no program they name: git settings, playlists, script names | Accepted |
+| [0052](0052-plugins.md) | Plugins made by others run closed off, with only the permissions the person agreed to | Accepted |
+| [0053](0053-sound-editor.md) | Sound has its own editor layout: views of notes, loudness and frequencies, and tuning by dragging | Accepted |
+| [0054](0054-recorder-studio.md) | The recorder is a studio with scenes, sources and an audio mixer, drawn on one canvas | Accepted |
+| [0055](0055-less-clutter.md) | Less clutter: special modules off until needed, toolbar buttons only where they have use, and spaces | Accepted |
+| [0056](0056-sqlite.md) | SQLite files as tables, in memory and off the main thread | Accepted |
+| [0057](0057-tasks.md) | Tasks keep everything in their note: description, links, number and column; own dropdown and date picker | Accepted |

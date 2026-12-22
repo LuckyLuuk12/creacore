@@ -14,6 +14,8 @@ export const iconsFontsModule: ModuleDefinition = {
 	name: 'Icons and Fonts',
 	category: 'Graphics',
 	description: 'Make the icons for Windows, websites, Android and macOS from one picture, and view and compare fonts.',
+	enabledByDefault: false,
+	suggestFor: { files: ['ttf', 'otf', 'woff', 'woff2'] },
 
 	register({ app, subscriptions: subs, id }) {
 		const icon = (path: string) => ({ typeId: ICON_EDITOR, title: `Icons: ${basename(path)}`, singletonKey: `${ICON_EDITOR}:${path}`, model: { path } });

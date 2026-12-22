@@ -14,6 +14,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { FRAME_HASH } from '../src/lib/modules/plugin-host/frame.ts';
 import { join, relative, resolve } from 'node:path';
 
 const root = resolve(import.meta.dir, '..');
@@ -117,6 +118,8 @@ const hashes = [...index.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/scri
 	.map((m) => m[1]!)
 	.filter((code) => code.trim())
 	.map((code) => `'sha256-${createHash('sha256').update(code).digest('base64')}'`);
+// The frame installed plugins run in.
+hashes.push(`'${FRAME_HASH}'`);
 
 const csp = [
 	"default-src 'self'",

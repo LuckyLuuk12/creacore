@@ -9,12 +9,15 @@ import GitMerge from '@lucide/svelte/icons/git-merge';
 import UserPen from '@lucide/svelte/icons/user-pen';
 import { gitState, type DiffModel, type FileHistoryModel } from './state.svelte';
 import { publishRepository } from './publish';
+import { isMobile } from '#lib/core/platform/platform.ts';
 
 declare module '#lib/core/settings/settings-service.ts' {
 	interface SettingValues {
 		'git.autoFetch': number;
 		'git.smartCommit': boolean;
 		'git.fadeIgnored': boolean;
+		'git.searchDepth': number;
+		'git.commitButton': 'commit' | 'commitPush';
 	}
 }
 
@@ -65,6 +68,29 @@ export const gitModule: ModuleDefinition = {
 					category: 'Source Control',
 					type: 'boolean',
 					default: false
+				},
+				{
+					key: 'git.commitButton',
+					title: 'Commit Button',
+					description: 'What the Commit button and Ctrl+Enter do. The arrow next to the button changes it too. The web version cannot push.',
+					category: 'Source Control',
+					type: 'enum',
+					default: 'commit',
+					options: [
+						{ value: 'commit', label: 'Commit' },
+						{ value: 'commitPush', label: 'Commit & Push' }
+					]
+				},
+				{
+					key: 'git.searchDepth',
+					title: 'Search Subfolders for Repositories',
+					description: 'How many folders deep to look for Git repositories in the open folder. 0 only uses the open folder itself.',
+					category: 'Source Control',
+					type: 'number',
+					default: 4,
+					min: 0,
+					max: 8,
+					step: 1
 				}
 			])
 		);
@@ -82,7 +108,7 @@ export const gitModule: ModuleDefinition = {
 		subs.add(
 			app.toolbar.register({
 				id: 'git.toggle',
-				hiddenByDefault: true,
+				situational: true, hiddenByDefault: isMobile, needs: 'gitRepository || gitRepositories', needsText: 'no Git repository in this folder',
 				label: 'Source Control',
 				zone: ToolbarZones.start,
 				order: 16,
@@ -129,6 +155,8 @@ export const gitModule: ModuleDefinition = {
 		const commands = [
 			{ id: 'git.refresh', title: 'Refresh', enablement: repo },
 			{ id: 'git.commit', title: 'Commit', enablement: repo },
+			{ id: 'git.commitPush', when: 'isTauri', title: 'Commit & Push', enablement: repo },
+			{ id: 'git.selectRepository', title: 'Switch Repository…', enablement: 'gitRepositories' },
 			{ id: 'git.commitAmend', title: 'Commit (Amend)', enablement: repo },
 			{ id: 'git.stageAll', title: 'Stage All Changes', enablement: repo },
 			{ id: 'git.unstageAll', title: 'Unstage All Changes', enablement: repo },
@@ -142,7 +170,7 @@ export const gitModule: ModuleDefinition = {
 			{ id: 'git.createBranch', title: 'Create Branch…', enablement: repo },
 			{ id: 'git.stash', title: 'Stash', enablement: repo },
 			{ id: 'git.stashPop', title: 'Pop Latest Stash', enablement: repo },
-			{ id: 'git.init', title: 'Initialize Repository', enablement: 'projectOpen && !gitRepository' },
+			{ id: 'git.init', title: 'Initialize Repository', enablement: 'projectOpen && !gitFolderRepository' },
 			{ id: 'git.openDiff', title: 'Open Changes', hideFromPalette: true },
 			{ id: 'git.resolve', title: 'Solve Merge Conflicts in This File', enablement: repo },
 			{ id: 'git.fileHistory', title: 'Show History of This File', enablement: repo },
@@ -163,7 +191,8 @@ export const gitModule: ModuleDefinition = {
 					const status = m?.status;
 					if (!m?.branch) return '';
 					const sync = status?.upstream ? ` ${status.behind}↓ ${status.ahead}↑` : '';
-					return `${m.branch}${m.busy ? ' …' : ''}${sync}`;
+					const name = m.repositories.length > 1 ? `${m.active!.name}: ` : '';
+					return `${name}${m.branch}${m.busy ? ' …' : ''}${sync}`;
 				},
 				tooltip: () => {
 					const m = gitState.model;
@@ -188,22 +217,29 @@ export const gitModule: ModuleDefinition = {
 		});
 		const set = (command: string, handler: (...args: unknown[]) => unknown) => subs.add(app.commands.setHandler(command, handler));
 
-		set('git.refresh', () => m.refresh());
+		set('git.refresh', () => m.reload());
 		set('git.commit', () => m.commit());
+		set('git.commitPush', () => m.commit({ push: true }));
 		set('git.commitAmend', () => m.commit({ amend: true }));
 		set('git.stageAll', () => m.stage(m.items.filter((i) => i.group === 'changes').map((i) => i.change.path)));
 		set('git.unstageAll', () => m.unstage(m.items.filter((i) => i.group === 'staged').map((i) => i.change.path)));
 		set('git.pull', () => m.remote('pull'));
 		set('git.pullRebase', () => m.remote('pullRebase'));
-		set('git.push', () =>
-			!m.remotes.length ? publishRepository(app, m) : m.status?.upstream || !m.status?.branch ? m.remote('push') : m.remote('publish', m.status.branch)
-		);
+		set('git.push', () => m.push());
 		set('git.publishRepository', () => publishRepository(app, m));
 		set('git.sync', () => m.sync());
 		set('git.fetch', () => m.remote('fetch'));
 		set('git.stash', () => m.remote('stash'));
 		set('git.stashPop', () => m.remote('stashPop'));
-		set('git.init', () => m.remote('init'));
+		set('git.init', () => m.init());
+		set('git.selectRepository', async () => {
+			const picked = await app.quickInput.show({
+				placeholder: 'Repository to work in',
+				items: m.repositories.map((r) => ({ id: r.root, label: r.name, description: [app.project.relative(r.root), r.branch, r.changed ? `${r.changed} changed` : ''].filter(Boolean).join(', ') }))
+			});
+			const repo = m.repositories.find((r) => r.root === picked?.id);
+			if (repo) m.select(repo);
+		});
 
 		const createBranch = async () => {
 			const name = await app.dialogs.prompt({
@@ -244,6 +280,11 @@ export const gitModule: ModuleDefinition = {
 		});
 		/** The file a command is for: a path, the tab of a view, or the active editor. */
 		const fileOf = (arg: unknown) => (typeof arg === 'string' ? (app.editorArea.documentOfView(arg)?.resource ?? arg) : app.editorArea.activeDocument?.resource);
+		const rootOf = (path: string) => {
+			const root = m.repositoryOf(path)?.root;
+			if (!root) app.notifications.info('This file is not in a Git repository');
+			return root;
+		};
 		set('git.resolve', async (arg) => {
 			const path = fileOf(arg);
 			const init = path && (await textDocument(app, path, GIT_MERGE));
@@ -251,14 +292,17 @@ export const gitModule: ModuleDefinition = {
 		});
 		set('git.fileHistory', (arg, hash) => {
 			const path = fileOf(arg);
-			if (m.root && path) app.editorArea.open(historyDocument(GIT_HISTORY, { root: m.root, path, hash: typeof hash === 'string' && /^[0-9a-f]{7,}$/.test(hash) ? hash : undefined }));
+			const root = path && rootOf(path);
+			if (root) app.editorArea.open(historyDocument(GIT_HISTORY, { root, path, hash: typeof hash === 'string' && /^[0-9a-f]{7,}$/.test(hash) ? hash : undefined }));
 		});
 		set('git.blame', (arg) => {
 			const path = fileOf(arg);
-			if (m.root && path) app.editorArea.open(historyDocument(GIT_BLAME, { root: m.root, path }));
+			const root = path && rootOf(path);
+			if (root) app.editorArea.open(historyDocument(GIT_BLAME, { root, path }));
 		});
 		set('git.openDiff', (path, staged) => {
-			const root = m.root;
+			// A change of the chosen repository can itself be a repository (a submodule).
+			const root = typeof path === 'string' && (m.items.some((i) => i.change.path === path) ? m.root : rootOf(path));
 			if (!root || typeof path !== 'string') return;
 			app.editorArea.open(diffDocument({ root, path, staged: staged === true }));
 		});

@@ -49,7 +49,8 @@ export function parseScripts(file: string, text: string, files: readonly string[
 	}
 	if (/justfile$/i.test(file)) {
 		// Recipes that need arguments cannot run with one press.
-		return [...text.matchAll(/^(@?)([A-Za-z_][\w-]*)((?:\s+[^:\n]+)?)\s*:(?!=)(.*)$/gm)].filter((m) => m[3]!.trim().split(/\s+/).every((p) => !p || p.includes('=')) && !m[2]!.startsWith('_')).map((m) => ({ name: m[2]!, command: `just ${m[2]}` }));
+		const recipes = [...text.matchAll(/^(@?)([A-Za-z_][\w-]*)((?:\s+[^:\n]+)?)\s*:(?!=)(.*)$/gm)].filter((m) => m[3]!.trim().split(/\s+/).every((p) => !p || p.includes('=')) && !m[2]!.startsWith('_')).map((m) => m[2]!);
+		return [...new Set(recipes)].map((name) => ({ name, command: `just ${name}` }));
 	}
 	const targets = [...text.matchAll(/^([A-Za-z0-9][\w./-]*)\s*:(?![:=])([^\n]*)/gm)].map((m) => m[1]!);
 	return [...new Set(targets)].filter((t) => !t.includes('%')).map((name) => ({ name, command: `make ${name}` }));

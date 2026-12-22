@@ -14,6 +14,8 @@
 	import { arrange, groupNames, PROPERTIES, type Arrangement, type PlaylistItem, type Property } from './arrange';
 	import type { SavedOrder } from './service.svelte';
 	import { spotifyState, type PlaylistModel } from './state.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
+	import { choices } from '#lib/components/ui/options.ts';
 
 	let { editor }: EditorProps = $props();
 	const app = getApp();
@@ -221,28 +223,18 @@
 		{:else if playlist.editable}
 			<div class="tools">
 				<label>Order
-					<select bind:value={sortBy}>
-						<option value="random">Random (shuffle)</option>
-						{#each sortable as p (p)}<option value={p}>by {PROPERTIES[p].label.toLowerCase()}</option>{/each}
-					</select>
+					<Select small label="Sort" bind:value={sortBy} options={[{ value: 'random' as const, label: 'Random (shuffle)' }, ...sortable.map((p) => ({ value: p, label: `by ${PROPERTIES[p].label.toLowerCase()}` }))]} />
 				</label>
 				{#if sortBy !== 'random'}
 					<IconButton icon={ArrowUpDown} label={direction > 0 ? 'Ascending (click for descending)' : 'Descending (click for ascending)'} active={direction < 0} onclick={() => (direction = direction > 0 ? -1 : 1)} />
 				{/if}
 				<span class="sep"></span>
 				<label>Group by
-					<select bind:value={groupBy}>
-						<option value="">Nothing</option>
-						{#each groupable as p (p)}<option value={p}>{PROPERTIES[p].label}</option>{/each}
-					</select>
+					<Select small label="Group by" bind:value={groupBy} options={[{ value: '' as const, label: 'Nothing' }, ...groupable.map((p) => ({ value: p, label: PROPERTIES[p].label }))]} />
 				</label>
 				{#if groupBy}
 					<label>groups
-						<select bind:value={groupOrder}>
-							<option value="name">by name</option>
-							<option value="size">largest first</option>
-							<option value="random">in random order</option>
-						</select>
+						<Select small label="Order of the groups" bind:value={groupOrder} options={choices({ name: 'by name', size: 'largest first', random: 'in random order' })} />
 					</label>
 				{/if}
 				<Button variant="primary" onclick={sort} disabled={!loaded || !!preparing}>{sortBy === 'random' ? 'Shuffle' : 'Sort'}</Button>
@@ -382,14 +374,6 @@
 		align-items: center;
 		gap: var(--cc-space-1);
 		color: var(--cc-fg-muted);
-	}
-	select {
-		background: var(--cc-bg-input);
-		color: var(--cc-fg);
-		border: 1px solid var(--cc-border);
-		border-radius: var(--cc-radius-sm, 4px);
-		font: inherit;
-		padding: 2px 4px;
 	}
 	.muted {
 		color: var(--cc-fg-subtle);

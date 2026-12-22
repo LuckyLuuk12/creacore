@@ -27,7 +27,7 @@
 
 {#each groups as group, groupIndex (groupIndex)}
 	{#if groupIndex > 0}<DropdownMenu.Separator class="cc-menu-separator" />{/if}
-	{#each group as entry (isSubmenu(entry) ? `sub:${entry.submenu}` : `cmd:${entry.command}:${entry.title ?? ''}`)}
+	{#each group as entry, n (`${isSubmenu(entry) ? `sub:${entry.submenu}` : `cmd:${entry.command}`}:${n}`)}
 		{#if isSubmenu(entry)}
 			<DropdownMenu.Sub>
 				<DropdownMenu.SubTrigger class="cc-menu-item">

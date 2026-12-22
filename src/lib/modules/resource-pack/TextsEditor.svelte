@@ -11,6 +11,8 @@
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import { parseId, placeholders } from './check';
 	import { changeJson, packState } from './pack.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
+	import { choices } from '#lib/components/ui/options.ts';
 
 	/** The texts of a pack next to their translation, and its sound events. Changes go to the files at once; Local History keeps the earlier versions. */
 	let {}: EditorProps = $props();
@@ -158,9 +160,9 @@
 				<button type="button" role="tab" aria-selected={tab === 'languages'} onclick={() => (tab = 'languages')}>Languages</button>
 				<button type="button" role="tab" aria-selected={tab === 'sounds'} onclick={() => (tab = 'sounds')}>Sounds</button>
 			</div>
-			<select aria-label="Namespace" value={ns} onchange={(e) => (chosen = e.currentTarget.value)}>{#each namespaces as n (n)}<option>{n}</option>{/each}</select>
+			<Select label="Namespace" value={ns} options={namespaces.map((n) => ({ value: n, label: n }))} onchange={(n) => (chosen = n)} />
 			{#if tab === 'languages'}
-				<select aria-label="Language" value={language} onchange={(e) => (chosenLanguage = e.currentTarget.value)}>{#each names.length ? names : ['en_us'] as n (n)}<option>{n}</option>{/each}</select>
+				<Select label="Language" value={language} options={choices(names.length ? names : ['en_us'])} onchange={(n) => (chosenLanguage = n)} />
 				<Button size="sm" onclick={addLanguage}>Add Language</Button>
 				<Button size="sm" onclick={addKey}>Add Text</Button>
 				<input class="search" type="search" placeholder="Search" aria-label="Search texts" bind:value={search} />
@@ -264,8 +266,7 @@
 		align-items: center;
 		gap: 4px;
 	}
-	input:not([type='checkbox']),
-	select {
+	input:not([type='checkbox']) {
 		box-sizing: border-box;
 		height: 26px;
 		padding: 0 6px;

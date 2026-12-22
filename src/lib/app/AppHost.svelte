@@ -4,6 +4,7 @@
 	import { provideApp } from '#lib/app/app-context.ts';
 	import { builtinModules } from '#lib/app/modules.ts';
 	import { showWindow, windowInfo } from '#lib/app/native.ts';
+	import { installedPlugins } from '#lib/modules/plugin-host/index.ts';
 	import AppShell from '#lib/shell/AppShell.svelte';
 	import { setRunningApp } from '#lib/site/bridge.ts';
 
@@ -12,7 +13,7 @@
 	 * (`/site`) is shown, so open editors and unsaved work are still there on
 	 * the way back.
 	 */
-	const app = new Application({ modules: builtinModules, window: windowInfo() });
+	const app = new Application({ modules: builtinModules, installed: installedPlugins, window: windowInfo() });
 	provideApp(app);
 
 	onMount(() => {

@@ -48,7 +48,7 @@
 	async function finish() {
 		try {
 			await app.documents.save(document.id);
-			if (document.resource) await gitModel()?.stage([document.resource]);
+			if (document.resource) await gitModel()?.stage([document.resource], gitModel()?.repositoryOf(document.resource));
 			app.notifications.success('Conflicts solved', 'The file is staged. Commit when all files are done.');
 		} catch (error) {
 			app.reportError(error, 'Could not save the file');

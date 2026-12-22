@@ -24,6 +24,9 @@ export interface ModuleInfo {
 	dependencies: string[];
 	state: ModuleState;
 	enabled: boolean;
+	/** Turned off by the user, not only by default. */
+	declined: boolean;
+	suggestFor?: ModuleDefinition['suggestFor'];
 	error?: string;
 }
 
@@ -149,6 +152,25 @@ export class ModuleHost {
 		this.#tracker.notify();
 	}
 
+	/** Adds a module while the app runs (an installed plugin) and turns it on. */
+	install(definition: ModuleDefinition): void {
+		this.add(definition);
+		this.#store?.update((d) => {
+			d.disabled = d.disabled.filter((id) => id !== definition.id);
+		});
+		const record = this.#modules.get(definition.id)!;
+		if (definition.dependencies?.some((id) => !this.isEnabled(id))) record.state = 'disabled';
+		else this.#initialize(record);
+		this.#tracker.notify();
+	}
+
+	/** Takes a module out entirely. */
+	async remove(moduleId: string): Promise<void> {
+		await this.dispose(moduleId);
+		this.#modules.delete(moduleId);
+		this.#tracker.notify();
+	}
+
 	/**
 	 * Initialization: runs every module's `register()` in dependency order.
 	 * A failing module is marked failed; the others continue.
@@ -271,6 +293,8 @@ export class ModuleHost {
 			dependencies: r.definition.dependencies ?? [],
 			state: r.state,
 			enabled: r.state !== 'disabled',
+			declined: this.#store?.value.disabled.includes(r.definition.id) ?? false,
+			suggestFor: r.definition.suggestFor,
 			error: r.error
 		}));
 	}

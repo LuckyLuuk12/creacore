@@ -26,6 +26,21 @@ app, as in VS Code.
 - Files and folders that git ignores (`git status --ignored=matching`) are
   shown faded in the explorer, with everything inside an ignored folder;
   `git.fadeIgnored` turns it off. Fading wins over change colors.
+- **Several repositories.** The open folder can hold more than one, as a
+  "projects" folder does. `git_repositories` looks for `.git` in the
+  subfolders without starting git (`git.searchDepth`, 4 levels; not in
+  hidden folders, links, or folders of packages and build results). The
+  panel lists what it finds and works on the chosen one, which is
+  remembered per folder; each keeps its own commit message. With more than
+  eight there is a filter, and those with something to commit or sync come
+  first. Commands for a
+  file use the innermost repository it is in. A repository inside another
+  is not offered as a new file of the outer one. A new or removed
+  repository is noticed when folders outside all known ones change, or
+  with Refresh.
+- **Commit button.** The arrow next to it chooses between Commit and Commit
+  & Push (`git.commitButton`). It changes the button instead of acting at
+  once, so nothing is pushed by a click in a menu.
 
 **Consequences.**
 - Git must be installed; the panel says so otherwise. The browser preview

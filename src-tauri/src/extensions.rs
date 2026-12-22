@@ -75,7 +75,7 @@ fn encode(part: &str) -> String {
 pub fn search_url(query: &str, category: Option<&str>, offset: u32, size: u32, sort: &str) -> String {
     let sort = match sort {
         "downloads" => "downloadCount",
-        "rating" => "averageRating",
+        "rating" => "rating",
         "date" => "timestamp",
         _ => "relevance",
     };
@@ -187,7 +187,9 @@ pub fn list(root: &Path) -> Vec<Installed> {
         .filter(|e| e.path().is_dir() && !e.file_name().to_string_lossy().starts_with('.'))
         .filter_map(|e| {
             let manifest: Value = serde_json::from_str(&std::fs::read_to_string(e.path().join("package.json")).ok()?).ok()?;
-            Some(Installed { id: id_of(&manifest).ok()?, path: e.path().display().to_string(), manifest })
+            let id = id_of(&manifest).ok()?;
+            // A copied folder has the same id; only the one named after it can be used.
+            (e.file_name().to_string_lossy() == id).then(|| Installed { id, path: e.path().display().to_string(), manifest })
         })
         .collect();
     out.sort_by(|a, b| a.id.cmp(&b.id));

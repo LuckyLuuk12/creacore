@@ -15,6 +15,8 @@ export const apiClientModule: ModuleDefinition = {
 	desktopOnly: true,
 	category: 'Tools',
 	description: 'Write HTTP requests in .http files, send them and read the answers.',
+	enabledByDefault: false,
+	suggestFor: { files: ['http', 'rest'] },
 	dependencies: ['text-files'],
 
 	register({ app, subscriptions: subs, id }) {

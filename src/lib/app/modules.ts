@@ -40,6 +40,7 @@ import { viewer3dModule } from '#lib/modules/viewer3d/index.ts';
 import { blockbenchModule } from '#lib/modules/blockbench/index.ts';
 import { resourcePackModule } from '#lib/modules/resource-pack/index.ts';
 import { filesModule } from '#lib/modules/files/index.ts';
+import { pluginHostModule } from '#lib/modules/plugin-host/index.ts';
 import { syncModule } from '#lib/modules/sync/index.ts';
 
 /**
@@ -51,6 +52,7 @@ import { syncModule } from '#lib/modules/sync/index.ts';
  */
 const allModules: ModuleDefinition[] = [
 	workbenchModule,
+	pluginHostModule,
 	explorerModule,
 	filesModule,
 	searchModule,

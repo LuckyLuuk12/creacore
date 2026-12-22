@@ -96,7 +96,7 @@
 			{:else}
 				{#each groups as group, index (index)}
 					<ul class:separated={index > 0}>
-						{#each group as entry (isSubmenu(entry) ? `sub:${entry.submenu}` : `cmd:${entry.command}:${entry.title ?? ''}`)}
+						{#each group as entry, n (`${isSubmenu(entry) ? `sub:${entry.submenu}` : `cmd:${entry.command}`}:${n}`)}
 							{@const disabled = !isSubmenu(entry) && !app.commands.isEnabled(entry.command)}
 							{@const toggled = !isSubmenu(entry) && entry.toggled ? evaluateWhen(entry.toggled, app.context) : false}
 							<li>

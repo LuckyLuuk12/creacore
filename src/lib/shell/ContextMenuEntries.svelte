@@ -26,7 +26,7 @@
 
 {#each groups as group, groupIndex (groupIndex)}
 	{#if groupIndex > 0}<ContextMenu.Separator class="cc-menu-separator" />{/if}
-	{#each group as entry (isSubmenu(entry) ? `sub:${entry.submenu}` : `cmd:${entry.command}:${entry.title ?? ''}`)}
+	{#each group as entry, n (`${isSubmenu(entry) ? `sub:${entry.submenu}` : `cmd:${entry.command}`}:${n}`)}
 		{#if isSubmenu(entry)}
 			<ContextMenu.Sub>
 				<ContextMenu.SubTrigger class="cc-menu-item">

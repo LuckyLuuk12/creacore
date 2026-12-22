@@ -2,7 +2,7 @@ import { snippet } from '@codemirror/autocomplete';
 import { EditorState } from '@codemirror/state';
 import { expect, it } from 'vitest';
 import { toCodeMirrorSnippet } from '../text-files/code/intelligence.svelte';
-import { bodyFrom, cleanJson, fits, parseSnippets, toStored } from './snippets';
+import { bodyFrom, cleanJson, fits, parseSnippets, toStored, withOwnNames } from './snippets';
 
 it('reads VS Code files', () => {
 	const text = '{\n// my "own"\n"Log": { "prefix": ["log", "lg"], "body": ["console.log($1); // x", "$0"], "scope": "typescript,js", },\n/* gone */ "Bad": {"body": 3}, "Plain": {"body": "a, }"},\n}';
@@ -36,4 +36,10 @@ it('turns VS Code syntax into what the editor uses', () => {
 	expect(shown('\\${c\\} #{x} \\\\ {a} ${NAME:${1:none}} $TM_FILENAME', { TM_FILENAME: 'f.ts' })).toBe('${c} #{x} \\ {a} none f.ts');
 	const code = 'const a = `${b}`;\n\\{ }';
 	expect(shown(bodyFrom(code))).toBe(code);
+});
+
+it('keeps every prefix of a snippet', () => {
+	const list = withOwnNames(parseSnippets({ Log: { prefix: ['log', 'cl'], body: 'x' } }));
+	expect(list.map((s) => s.name)).toEqual(['Log', 'Log (cl)']);
+	expect(Object.keys(toStored(list))).toHaveLength(2);
 });

@@ -4,6 +4,9 @@
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import type { ModuleInfo } from '#lib/app/module-host.ts';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
+	import Button from '#lib/components/ui/Button.svelte';
+	import { describePermission } from '#lib/modules/plugin-host/manifest.ts';
+	import { moduleId, pluginState } from '#lib/modules/plugin-host/service.svelte.ts';
 	import type { SingletonEditorModel } from './open.svelte';
 
 	/**
@@ -15,6 +18,7 @@
 	const model = $derived(editor.document.model as SingletonEditorModel);
 	let busy = $state<string | undefined>();
 
+	const installed = $derived(new Map(pluginState.service?.plugins.map((p) => [moduleId(p.manifest.id), p])));
 	const modules = $derived(app.modules.list());
 	const nameOf = (id: string) => modules.find((m) => m.id === id)?.name ?? id;
 	const grouped = $derived.by(() => {
@@ -22,7 +26,7 @@
 		const filtered = modules.filter(
 			(m) => !q || [m.name, m.id, m.description ?? '', m.category ?? ''].some((s) => s.toLowerCase().includes(q))
 		);
-		const order = ['Core', 'Editors', 'Tools', 'Appearance', 'Help'];
+		const order = ['Installed', 'Core', 'Editors', 'Tools', 'Appearance', 'Help'];
 		const categories = [...new Set(filtered.map((m) => m.category ?? 'Other'))].sort(
 			(a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99)
 		);
@@ -88,12 +92,21 @@
 	<header>
 		<SearchInput bind:value={model.query!} placeholder="Search plugins" label="Search plugins" autofocus />
 		<p>Plugins turn on and off immediately. Their panels, commands, menu entries and toolbar buttons appear or disappear without a restart.</p>
+		{#if app.modules.isEnabled('plugin-host')}
+			<div class="actions">
+				<Button size="sm" onclick={() => void app.run('plugins.install')}>Install a Plugin…</Button>
+				<Button size="sm" onclick={() => void app.run('plugins.new')}>New Plugin…</Button>
+				<Button size="sm" onclick={() => void app.run('plugins.loadFolder')}>Load From a Folder…</Button>
+				{#if [...installed.values()].some((p) => p.folder)}<Button size="sm" onclick={() => void app.run('plugins.reload')}>Reload</Button>{/if}
+			</div>
+		{/if}
 	</header>
 	<div class="body">
 		{#each grouped as [category, items] (category)}
 			<section>
 				<h2>{category}</h2>
 				{#each items as m (m.id)}
+					{@const plugin = installed.get(m.id)}
 					<div class="plugin" class:off={!m.enabled}>
 						<div class="info">
 							<div class="title">
@@ -102,7 +115,11 @@
 								<span class="state" data-state={m.state}>{stateLabel(m)}</span>
 							</div>
 							{#if m.description}<p class="description">{m.description}</p>{/if}
-							{#if m.dependencies.length}
+							{#if plugin}
+								<p class="meta">Version {plugin.manifest.version}{plugin.manifest.author ? `, by ${plugin.manifest.author}` : ''}{plugin.folder ? `, in development in ${plugin.folder}` : ''}</p>
+								<p class="meta">{plugin.granted.length ? `May: ${plugin.granted.map((p) => describePermission(p)?.toLowerCase()).join('; ')}` : 'Has no access to your files, your text or the internet'}</p>
+								<div class="actions"><Button size="sm" onclick={() => void app.run('plugins.uninstall', plugin.manifest.id)}>Uninstall</Button></div>
+							{:else if m.dependencies.length}
 								<p class="meta">Requires {m.dependencies.map(nameOf).join(', ')}</p>
 							{/if}
 							{#if m.error}<p class="error">{m.error}</p>{/if}
@@ -256,5 +273,11 @@
 	.switch input:focus-visible + .track {
 		outline: 2px solid var(--cc-focus-ring);
 		outline-offset: 2px;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--cc-space-2);
+		margin-top: var(--cc-space-2);
 	}
 </style>

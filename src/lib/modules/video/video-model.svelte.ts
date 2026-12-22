@@ -6,6 +6,8 @@ import {
 	addAsset,
 	addTrack,
 	emptyProject,
+	emptySoundEdit,
+	isSoundEdit,
 	parseProject,
 	placeAsset,
 	projectLength,
@@ -16,6 +18,12 @@ import {
 } from './timeline';
 
 export type VideoTool = 'select' | 'cut';
+
+export interface Monitor {
+	context: AudioContext;
+	left: AnalyserNode;
+	right: AnalyserNode;
+}
 
 /**
  * One open video edit. Opening a video, audio or image file starts an edit
@@ -45,6 +53,12 @@ export class VideoModel {
 	scale = $state(60);
 	/** Width of the visible timeline, for zooming to fit. */
 	viewWidth = $state(800);
+	/** The timeline's scroll position and the width of its track names; the sound views line up with them. */
+	scrollLeft = $state(0);
+	headerWidth = $state(128);
+	scrollTo?: (left: number) => void;
+	/** What is heard now, for the live view; made when playing first starts. */
+	monitor = $state.raw<Monitor>();
 	/** A running export: progress from 0 to 1. */
 	exporting = $state<{ progress: number; cancel: () => void; target: string }>();
 	/** Ids of media files that are not where they were. */
@@ -56,7 +70,8 @@ export class VideoModel {
 
 	#listeners = new Set<() => void>();
 
-	constructor(path: string | undefined) {
+	constructor(path: string | undefined, sound = false) {
+		if (sound) this.project = emptySoundEdit();
 		if (path && extname(path) === PROJECT_EXTENSION) this.projectPath = path;
 		else this.sourcePath = path;
 		this.title = path ? basename(path) : 'Untitled.ccvideo';
@@ -65,6 +80,11 @@ export class VideoModel {
 
 	get length(): number {
 		return projectLength(this.project);
+	}
+
+	/** Only sound: the editor shows ways to look at it instead of a picture. */
+	get soundOnly(): boolean {
+		return isSoundEdit(this.project);
 	}
 
 	get dirty(): boolean {
@@ -102,7 +122,7 @@ export class VideoModel {
 				this.project = await this.#findMedia(parseProject(await readText(this.projectPath)), dirname(this.projectPath));
 			} else if (this.sourcePath) {
 				const asset = await probe(this.sourcePath);
-				this.project = placeAsset(addAsset(emptyProject(), asset), asset.id, 0).project;
+				this.project = placeAsset(addAsset(asset.kind === 'audio' ? emptySoundEdit() : emptyProject(), asset), asset.id, 0).project;
 			}
 			this.#history = [{ project: this.project, label: 'Open' }];
 			this.#index = 0;
@@ -235,6 +255,8 @@ export class VideoModel {
 		let project = this.project;
 		let time = at?.time ?? 0;
 		const placed: string[] = [];
+		/** Tracks used by files that go on top of each other. */
+		const used = { video: 0, audio: 0 };
 		for (const path of paths) {
 			let asset = project.assets.find((a) => a.path === path);
 			if (!asset) {
@@ -247,12 +269,15 @@ export class VideoModel {
 				project = addAsset(project, asset);
 			}
 			if (at) {
-				if (at.together && placed.length && project.tracks.filter((t) => t.kind === 'video').length <= paths.indexOf(path)) project = addTrack(project, 'video');
-				const above = at.together ? project.tracks.filter((t) => t.kind === 'video')[paths.indexOf(path)]?.id : undefined;
+				const kind = asset.kind === 'audio' ? 'audio' : 'video';
+				if (at.together && placed.length && project.tracks.filter((t) => t.kind === kind).length <= used[kind]) project = addTrack(project, kind);
+				const above = at.together ? project.tracks.filter((t) => t.kind === kind)[used[kind]]?.id : undefined;
 				const result = placeAsset(project, asset.id, time, above ?? at.trackId);
 				project = result.project;
-				if (at.together && placed.length) project = setTransform(project, result.ids, (t) => ({ ...t, scale: 0.24, x: project.width * 0.36, y: project.height * 0.36 }));
+				if (at.together && placed.length && kind === 'video') project = setTransform(project, result.ids, (t) => ({ ...t, scale: 0.24, x: project.width * 0.36, y: project.height * 0.36 }));
 				placed.push(...result.ids);
+				used[kind]++;
+				if (kind === 'video' && asset.hasAudio) used.audio++;
 				// Several files dropped at once go one after another.
 				if (!at.together) time = Math.max(time, ...project.clips.filter((c) => result.ids.includes(c.id)).map((c) => c.start + (c.out - c.in) / c.speed));
 			}

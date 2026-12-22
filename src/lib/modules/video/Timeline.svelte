@@ -12,6 +12,7 @@
 	import {
 		addTrack,
 		BANDS,
+		canRemoveTrack,
 		eqOf,
 		removeTrack,
 		setEq,
@@ -39,6 +40,7 @@
 	} from './timeline';
 	import { PATHS_MIME } from './media';
 	import type { VideoModel } from './video-model.svelte';
+	import { keepScroll } from '#lib/shell/keep-scroll.ts';
 
 	/**
 	 * Tracks and clips. Drag a clip to move it (up or down to another track),
@@ -76,6 +78,11 @@
 
 	$effect(() => {
 		model.viewWidth = viewWidth - header;
+		model.headerWidth = header;
+		model.scrollLeft = scrollLeft;
+	});
+	$effect(() => {
+		model.scrollTo = (left) => void (scroller && (scroller.scrollLeft = left));
 	});
 
 	const STEPS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
@@ -401,7 +408,7 @@
 		handle.addEventListener('pointerup', up);
 	}
 
-	const lastOfKind = (track: Track) => model.project.tracks.filter((t) => t.kind === track.kind).length < 2;
+	const lastOfKind = (track: Track) => !canRemoveTrack(model.project, track);
 </script>
 
 <div
@@ -409,6 +416,7 @@
 	class:cutting={model.tool === 'cut'}
 	bind:this={scroller}
 	bind:clientWidth={viewWidth}
+	{@attach keepScroll}
 	onscroll={() => (scrollLeft = scroller!.scrollLeft)}
 	onwheel={onwheel}
 	ondragover={ondragover}
@@ -536,7 +544,7 @@
 				</div>
 			{/each}
 			<div class="add">
-				<button type="button" title="Add Video Track" onclick={() => model.apply(addTrack(model.project, 'video'), 'Add Track')}><Plus size={12} /> Video</button>
+				{#if !model.soundOnly}<button type="button" title="Add Video Track" onclick={() => model.apply(addTrack(model.project, 'video'), 'Add Track')}><Plus size={12} /> Video</button>{/if}
 				<button type="button" title="Add Audio Track" onclick={() => model.apply(addTrack(model.project, 'audio'), 'Add Track')}><Plus size={12} /> Audio</button>
 			</div>
 			<!-- svelte-ignore a11y_no_static_element_interactions -->

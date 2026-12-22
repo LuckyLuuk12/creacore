@@ -12,6 +12,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'workbench.sidePanelTabs': boolean;
 		'workbench.toolbar.visible': boolean;
 		'workbench.toolbar.position': 'left' | 'right' | 'top';
+		'workbench.toolbar.hideUnused': boolean;
 		'window.titleBar': 'custom' | 'native';
 		'workbench.iconTheme': 'material' | 'minimal' | 'none';
 		'workbench.keybindings': UserKeybinding[];
@@ -100,6 +101,14 @@ export const workbenchSettings = (app: Application): AnySettingDefinition[] => [
 			{ value: 'right', label: 'Right' },
 			{ value: 'top', label: 'Top' }
 		]
+	},
+	{
+		key: 'workbench.toolbar.hideUnused',
+		title: 'Leave Out Toolbar Buttons Without Use',
+		description: 'For example no Media Library button in a folder without pictures, videos or sounds. Right-click the toolbar to always show one of them.',
+		category: 'Appearance',
+		type: 'boolean',
+		default: true
 	},
 	{
 		key: 'workbench.iconTheme',

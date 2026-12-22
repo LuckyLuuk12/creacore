@@ -1,7 +1,9 @@
 import SquarePlay from '@lucide/svelte/icons/square-play';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
+import { SCRIPT_FILES } from './scripts';
 import { ProjectScripts, scriptsState } from './scripts.svelte';
+import { isMobile } from '#lib/core/platform/platform.ts';
 
 export const SCRIPTS_PANEL = 'scripts.panel';
 
@@ -12,6 +14,8 @@ export const scriptsModule: ModuleDefinition = {
 	desktopOnly: true,
 	category: 'Tools',
 	description: 'Lists the scripts of package.json, Cargo, Make and others, and runs them in the terminal.',
+	enabledByDefault: false,
+	suggestFor: { folder: (names) => ['package.json', 'cargo.toml', 'makefile', 'justfile', 'composer.json', 'deno.json'].some((n) => names.includes(n)) },
 	dependencies: ['terminal'],
 
 	register({ app, subscriptions: subs, id }) {
@@ -55,6 +59,8 @@ export const scriptsModule: ModuleDefinition = {
 				}
 			})
 		);
-		subs.add(app.toolbar.register({ id: 'scripts.toggle', label: 'Scripts', icon: SquarePlay, zone: ToolbarZones.start, order: 41, hiddenByDefault: true, command: `workbench.panel.${SCRIPTS_PANEL}.toggle`, toggled: `panelShown.${SCRIPTS_PANEL}`, owner: id }));
+		const names = new Set(SCRIPT_FILES.map((f) => f.toLowerCase()));
+		subs.add(app.contents.register('scripts', (path) => names.has(path.slice(path.lastIndexOf('/') + 1))));
+		subs.add(app.toolbar.register({ id: 'scripts.toggle', label: 'Scripts', icon: SquarePlay, zone: ToolbarZones.start, order: 41, situational: true, hiddenByDefault: isMobile, needs: 'folderHas.scripts', needsText: 'no scripts in this folder', command: `workbench.panel.${SCRIPTS_PANEL}.toggle`, toggled: `panelShown.${SCRIPTS_PANEL}`, owner: id }));
 	}
 };

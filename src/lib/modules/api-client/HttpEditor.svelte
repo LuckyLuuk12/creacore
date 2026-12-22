@@ -14,6 +14,8 @@
 	import { HttpClient } from './client.svelte';
 	import { parseHttpFile, requestAt, toCurl, type HttpRequest } from './http-file';
 	import { httpEditors } from './state';
+	import Select from '#lib/components/ui/Select.svelte';
+	import { choices } from '#lib/components/ui/options.ts';
 
 	/** An `.http` file with a button for each request, and the answer next to it. */
 	let { editor }: EditorProps = $props();
@@ -92,7 +94,7 @@
 	<div class="source"><TextFileEditor {editor} /></div>
 	<div class="side">
 		{#if Object.keys(client.environments).length}
-			<label class="env">Environment <select bind:value={client.environment}><option value="">None</option>{#each Object.keys(client.environments) as e (e)}<option>{e}</option>{/each}</select></label>
+			<label class="env">Environment <Select small label="Environment" bind:value={client.environment} options={[{ value: '', label: 'None' }, ...choices(Object.keys(client.environments))]} /></label>
 		{/if}
 		<ul>
 			{#each file.requests as r (r.line)}

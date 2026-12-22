@@ -31,7 +31,7 @@ const RATE = 48000;
 const CANCELLED = 'export cancelled';
 
 /** Formats the browser can write. */
-export const WEB_EXPORT_FORMATS = new Set(['mp4', 'webm', 'mov', 'mkv', 'wav']);
+export const WEB_EXPORT_FORMATS = new Set(['mp4', 'webm', 'mov', 'mkv', 'wav', 'm4a', 'ogg']);
 
 const clipLength = (c: ExportClip) => (c.out - c.in) / Math.max(0.01, c.speed);
 
@@ -60,7 +60,7 @@ async function decode(context: BaseAudioContext, source: string, cache: Map<stri
 	let buffer = cache.get(source);
 	if (!buffer) {
 		buffer = (async () => {
-			const url = source.startsWith('data:') ? source : await mediaUrl(source);
+			const url = /^(data|blob):/.test(source) ? source : await mediaUrl(source);
 			const data = await (await fetch(url)).arrayBuffer();
 			return context.decodeAudioData(data);
 		})().catch(() => undefined);
@@ -286,13 +286,31 @@ export function exportInBrowser(project: FlatProject, output: string, onProgress
 	const done = (async () => {
 		if (!project.clips.length) throw new Error('the timeline is empty');
 		const ext = output.slice(output.lastIndexOf('.') + 1).toLowerCase();
-		if (!WEB_EXPORT_FORMATS.has(ext)) throw new Error(`Exporting .${ext} needs the desktop app. Choose MP4, WebM, MOV, MKV or WAV.`);
+		if (!WEB_EXPORT_FORMATS.has(ext)) throw new Error(`Exporting .${ext} needs the desktop app. Choose MP4, WebM, MOV, MKV, WAV, M4A or OGG.`);
 		const total = Math.max(0.04, project.duration);
 		const sound = await mix(project, total);
 		check();
 		onProgress(0.05);
 		if (ext === 'wav') {
 			await writeBytes(output, wavOf(sound));
+			onProgress(1);
+			return;
+		}
+		if (ext === 'm4a' || ext === 'ogg') {
+			const m = await import('mediabunny');
+			const codec = await m.getFirstEncodableAudioCodec(ext === 'm4a' ? ['aac', 'opus'] : ['opus', 'vorbis'], { numberOfChannels: 2, sampleRate: RATE });
+			if (!codec) throw new Error(`This browser cannot encode sound for .${ext}. Try WAV.`);
+			const target = new m.BufferTarget();
+			const out = new m.Output({ format: ext === 'm4a' ? new m.Mp4OutputFormat({ fastStart: 'in-memory' }) : new m.OggOutputFormat(), target });
+			cancelOutput = () => out.cancel();
+			const track = new m.AudioBufferSource({ codec, quality: m.QUALITY_HIGH });
+			out.addAudioTrack(track);
+			await out.start();
+			await track.add(sound);
+			track.close();
+			await out.finalize();
+			check();
+			await writeBytes(output, new Uint8Array(target.buffer!));
 			onProgress(1);
 			return;
 		}

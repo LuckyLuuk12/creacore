@@ -26,6 +26,8 @@
 	import type { ImageModel } from '../image-model.svelte';
 	import { cutout, stroke, union, type Brush, type Dirty } from './mask';
 	import { segment } from './segment';
+	import Select from '#lib/components/ui/Select.svelte';
+	import { choices } from '#lib/components/ui/options.ts';
 
 	/**
 	 * Remove Background: the model finds the subject, then this view shows
@@ -323,7 +325,7 @@
 	}
 
 	function onKeyDown(event: KeyboardEvent) {
-		if ((event.target as HTMLElement).closest('input, select')) return;
+		if ((event.target as HTMLElement).closest('input, .cc-select')) return;
 		const mod = event.ctrlKey || event.metaKey;
 		const key = event.key.toLowerCase();
 		let handled = true;
@@ -419,11 +421,7 @@
 			<IconButton icon={Redo} size={15} label="Redo (Ctrl+Y)" disabled={!redoStack.length} onclick={redo} />
 			<IconButton icon={RotateCcw} size={15} label="Back to the automatic result" onclick={reset} />
 			<span class="sep"></span>
-			<select class="backdrop" bind:value={brushState.backdrop} title="Background behind the result" aria-label="Background behind the result">
-				<option value="checker">Checkerboard</option>
-				<option value="white">White</option>
-				<option value="black">Black</option>
-			</select>
+			<Select small bind:value={brushState.backdrop} title="Background behind the result" label="Background behind the result" options={choices({ checker: 'Checkerboard', white: 'White', black: 'Black' })} />
 			<IconButton icon={Ghost} size={15} label="Show removed parts faintly" active={brushState.ghost} onclick={() => (brushState.ghost = !brushState.ghost)} />
 			<IconButton icon={Eye} size={15} label="Hold to see the original (O)" active={showOriginal} onpointerdown={() => (showOriginal = true)} onpointerup={() => (showOriginal = false)} onpointerleave={() => (showOriginal = false)} />
 			<IconButton icon={Maximize} size={15} label="Fit (0)" onclick={fit} />
@@ -551,14 +549,6 @@
 		min-width: 2.5em;
 		color: var(--cc-fg);
 		font-variant-numeric: tabular-nums;
-	}
-	.backdrop {
-		padding: 2px 4px;
-		border: var(--cc-border-width) solid var(--cc-border);
-		border-radius: var(--cc-radius-sm, 4px);
-		background: var(--cc-bg-input);
-		color: var(--cc-fg);
-		font: inherit;
 	}
 	.text-button {
 		padding: 3px 10px;

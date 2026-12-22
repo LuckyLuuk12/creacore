@@ -14,6 +14,9 @@
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import { filterMedia, type Marks, type SortBy } from './library';
 	import { MediaLibrary } from './library.svelte';
+	import { keepScroll } from '#lib/shell/keep-scroll.ts';
+	import Select from '#lib/components/ui/Select.svelte';
+	import { choices } from '#lib/components/ui/options.ts';
 
 	/** All pictures, videos and sounds of a folder as a wall, with ratings and tags. */
 	let { editor }: EditorProps = $props();
@@ -83,7 +86,7 @@
 	}
 	const open = (path: string) => library && app.run('file.openPath', library.full(path));
 	function onkeydown(e: KeyboardEvent) {
-		if ((e.target as HTMLElement).closest('input, select')) return;
+		if ((e.target as HTMLElement).closest('input, .cc-select')) return;
 		if (/^[0-5]$/.test(e.key) && selection.size && !e.ctrlKey && !e.metaKey) rate(Number(e.key));
 		else if (e.key === 'a' && (e.ctrlKey || e.metaKey)) for (const f of shown) selection.add(f.path);
 		else if (e.key === 'Escape' && selection.size) selection.clear();
@@ -116,9 +119,9 @@
 		{#each KINDS as [kind, label] (kind)}
 			<Button size="sm" variant={kinds.has(kind) ? 'primary' : 'secondary'} aria-pressed={kinds.has(kind)} onclick={() => kinds.delete(kind) || kinds.add(kind)}>{label}</Button>
 		{/each}
-		<select aria-label="Rating" bind:value={rating}><option value={0}>Any rating</option>{#each [1, 2, 3, 4, 5] as n (n)}<option value={n}>{'★'.repeat(n)}{n < 5 ? ' and up' : ''}</option>{/each}</select>
-		{#if tags.length}<select aria-label="Tag" bind:value={tag}><option value="">Any tag</option>{#each tags as [t, n] (t)}<option value={t}>{t} ({n})</option>{/each}</select>{/if}
-		<select aria-label="Sort by" bind:value={sort}><option value="newest">Newest first</option><option value="name">By name</option><option value="largest">Largest first</option><option value="rating">Best rated</option></select>
+		<Select label="Rating" bind:value={rating} options={[{ value: 0, label: 'Any rating' }, ...[1, 2, 3, 4, 5].map((n) => ({ value: n, label: `${'★'.repeat(n)}${n < 5 ? ' and up' : ''}` }))]} />
+		{#if tags.length}<Select label="Tag" bind:value={tag} options={[{ value: '', label: 'Any tag' }, ...tags.map(([t, n]) => ({ value: t, label: `${t} (${n})` }))]} />{/if}
+		<Select label="Sort by" bind:value={sort} options={choices<SortBy>({ newest: 'Newest first', name: 'By name', largest: 'Largest first', rating: 'Best rated' })} />
 		<span class="colors" role="group" aria-label="Colour">
 			{#each COLORS as [name, hex] (hex)}<button type="button" class="swatch" style:background={hex} title={name} aria-label={name} aria-pressed={color === hex} onclick={() => (color = color === hex ? undefined : hex)}></button>{/each}
 		</span>
@@ -129,7 +132,7 @@
 	<div class="main">
 		{#if library?.error}<EmptyState title="Could not read the folder">{library.error}</EmptyState>
 		{:else if library && !library.loading && !shown.length}<EmptyState title={library.files.length ? 'Nothing matches' : 'No pictures, videos or sounds here'} />{/if}
-		<div class="wall" bind:this={wall} bind:clientWidth={width} bind:clientHeight={height} onscroll={(e) => (top = e.currentTarget.scrollTop)} role="listbox" aria-multiselectable="true" aria-label="Media" tabindex="-1">
+		<div class="wall" bind:this={wall} bind:clientWidth={width} bind:clientHeight={height} {@attach keepScroll} onscroll={(e) => (top = e.currentTarget.scrollTop)} role="listbox" aria-multiselectable="true" aria-label="Media" tabindex="-1">
 			<div class="space" style:height="{rows * row + GAP}px">
 				{#each visible as f, i (f.path)}
 					{@const at = first * columns + i}
@@ -176,8 +179,7 @@
 		padding: var(--cc-space-2) var(--cc-space-3);
 		border-bottom: var(--cc-border-width) solid var(--cc-border);
 	}
-	input:not([type='range']),
-	select {
+	input:not([type='range']) {
 		height: 26px;
 		min-width: 0;
 		padding: 0 var(--cc-space-2);

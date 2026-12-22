@@ -28,7 +28,7 @@
 				{/if}
 				{#if n.actions.length || n.progress?.cancellable}
 					<div class="actions">
-						{#each n.actions as action (action.label)}
+						{#each n.actions as action, i (i)}
 							<Button
 								size="sm"
 								variant={action.primary ? 'primary' : 'secondary'}

@@ -45,6 +45,8 @@
 	import { FONTS } from '../text';
 	import { assetOf, cutOut, trackOf, type Asset } from '../timeline';
 	import { VideoModel } from '../video-model.svelte';
+	import Select from '#lib/components/ui/Select.svelte';
+	import { choices } from '#lib/components/ui/options.ts';
 
 	/** The captions of the active video edit as a list of text, with their style, speech recognition and subtitle files. */
 	let {}: PanelProps = $props();
@@ -291,8 +293,8 @@
 				<progress max="1" value={job.progress}></progress>
 				<Button size="sm" onclick={job.stop}>Stop</Button>
 			{:else}
-				<label>Quality <select bind:value={quality}>{#each QUALITIES as q (q.id)}<option value={q.id}>{q.label} ({q.size})</option>{/each}</select></label>
-				<label>Language <select bind:value={language}>{#each LANGUAGES as [code, name] (code)}<option value={code}>{name}</option>{/each}</select></label>
+				<label>Quality <Select small style="width: 58%" label="Quality" bind:value={quality} options={QUALITIES.map((q) => ({ value: q.id, label: `${q.label} (${q.size})` }))} /></label>
+				<label>Language <Select small style="width: 58%" label="Language" bind:value={language} options={LANGUAGES.map(([value, label]) => ({ value, label }))} /></label>
 				<Button size="sm" variant="primary" disabled={!speakers.length} onclick={listen}>Make Captions</Button>
 				<p>Runs on this device. Slow without a recent graphics card.</p>
 			{/if}
@@ -300,9 +302,9 @@
 
 		<details>
 			<summary>Style</summary>
-			<label>Font <select value={style.font} onchange={(e) => paint({ font: e.currentTarget.value })}>{#each FONTS as f (f)}<option>{f}</option>{/each}</select></label>
+			<label>Font <Select small style="width: 58%" label="Font" value={style.font} options={FONTS.map((f) => ({ value: f, label: f, font: f }))} onchange={(font) => paint({ font })} /></label>
 			<label>Size <input type="range" min="0.02" max="0.12" step="0.005" value={style.size} onchange={(e) => paint({ size: e.currentTarget.valueAsNumber })} /></label>
-			<label>Place <select value={style.position} onchange={(e) => paint({ position: e.currentTarget.value as CaptionStyle['position'] })}><option value="bottom">Bottom</option><option value="middle">Middle</option><option value="top">Top</option></select></label>
+			<label>Place <Select small style="width: 58%" label="Position" value={style.position} options={choices<CaptionStyle['position']>({ bottom: 'Bottom', middle: 'Middle', top: 'Top' })} onchange={(position) => paint({ position })} /></label>
 			<label>Color <input type="color" list="cc-palette" value={style.color} onchange={(e) => paint({ color: e.currentTarget.value })} /></label>
 			<label>Bold <input type="checkbox" checked={style.bold} onchange={(e) => paint({ bold: e.currentTarget.checked })} /></label>
 			<label>Box behind the text <input type="checkbox" checked={style.background} onchange={(e) => paint({ background: e.currentTarget.checked })} /></label>
@@ -383,12 +385,10 @@
 		gap: var(--cc-space-3);
 		min-height: 26px;
 	}
-	label select,
 	label input[type='range'] {
 		width: 58%;
 		min-width: 0;
 	}
-	select,
 	.times input,
 	textarea {
 		box-sizing: border-box;
@@ -397,9 +397,6 @@
 		background: var(--cc-bg-input);
 		color: var(--cc-fg);
 		font: inherit;
-	}
-	select {
-		height: 24px;
 	}
 	input[type='range'],
 	input[type='checkbox'],

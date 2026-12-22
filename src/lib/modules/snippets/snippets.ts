@@ -63,6 +63,17 @@ export function parseSnippets(value: unknown, scope?: string): Snippet[] {
 	});
 }
 
+/** One name per snippet: one with several prefixes is read as several of the same name. */
+export function withOwnNames(snippets: readonly Snippet[]): Snippet[] {
+	const seen = new Set<string>();
+	return snippets.map((s) => {
+		let name = s.name;
+		for (let n = 1; seen.has(name); n++) name = n === 1 ? `${s.name} (${s.prefix})` : `${s.name} (${s.prefix} ${n})`;
+		seen.add(name);
+		return name === s.name ? s : { ...s, name };
+	});
+}
+
 export function toStored(snippets: readonly Snippet[]): Record<string, Omit<Snippet, 'name'>> {
 	return Object.fromEntries(snippets.map(({ name, ...rest }) => [name, rest]));
 }

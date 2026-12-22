@@ -5,14 +5,14 @@
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
-	import { parseSnippets, toStored, type Snippet } from './snippets';
+	import { parseSnippets, toStored, withOwnNames, type Snippet } from './snippets';
 	import { projectSnippets } from './state.svelte';
 
 	/** The user's snippets as a list with a form. */
 	let { editor }: EditorProps = $props();
 	const app = getApp();
 	const model = $derived(editor.document.model as { selected?: string });
-	const snippets = $derived(parseSnippets(app.settings.get('snippets.user')));
+	const snippets = $derived(withOwnNames(parseSnippets(app.settings.get('snippets.user'))));
 	let filter = $state('');
 	const shown = $derived(snippets.filter((s) => `${s.name} ${s.prefix} ${s.description ?? ''}`.toLowerCase().includes(filter.trim().toLowerCase())));
 	let selected = $state<string>();

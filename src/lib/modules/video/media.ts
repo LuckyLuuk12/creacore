@@ -49,13 +49,20 @@ async function probeInWebview(path: string, kind: 'video' | 'audio' | 'image'): 
 			element.currentTime = 1e7;
 		});
 	}
+	// Only a file at hand is looked into; reading a whole file from the disk for this takes too long.
+	let hasAudio = true;
+	if (kind === 'video' && url.startsWith('blob:')) {
+		const m = await import('mediabunny');
+		const input = new m.Input({ source: new m.BlobSource(await (await fetch(url)).blob()), formats: m.ALL_FORMATS });
+		hasAudio = await input.getPrimaryAudioTrack().then((t) => !!t, () => true);
+	}
 	const result = {
 		duration: Number.isFinite(element.duration) ? element.duration : 0,
 		width: element.videoWidth ?? 0,
 		height: element.videoHeight ?? 0,
 		hasVideo: kind === 'video',
-		// The webview cannot tell whether a video has sound; assume it does.
-		hasAudio: true
+		// Otherwise the webview cannot tell whether a video has sound; assume it does.
+		hasAudio
 	};
 	element.removeAttribute('src');
 	element.load();
@@ -99,6 +106,18 @@ export const EXPORT_FORMATS = [
 	{ ext: 'mp3', label: 'MP3 audio only' },
 	{ ext: 'wav', label: 'WAV audio only' }
 ] as const;
+
+export const SOUND_FORMATS = [
+	{ ext: 'mp3', label: 'MP3 audio' },
+	{ ext: 'wav', label: 'WAV audio (no loss, large)' },
+	{ ext: 'flac', label: 'FLAC audio (no loss)' },
+	{ ext: 'm4a', label: 'M4A audio (AAC)' },
+	{ ext: 'ogg', label: 'Ogg audio' },
+	{ ext: 'opus', label: 'Opus audio (small)' }
+] as const;
+
+/** Formats for sound alone; the browser cannot write MP3 or FLAC. */
+export const soundFormats = () => (isTauri() ? SOUND_FORMATS : SOUND_FORMATS.filter((f) => ['wav', 'm4a', 'ogg'].includes(f.ext)));
 
 /** Formats offered here: the browser cannot write GIF or MP3 (web-export.ts). */
 export const exportFormats = () => (isTauri() ? EXPORT_FORMATS : EXPORT_FORMATS.filter((f) => f.ext !== 'gif' && f.ext !== 'mp3'));

@@ -17,6 +17,7 @@
 	import type { SingletonEditorModel } from '#lib/modules/workbench/editors/open.svelte.ts';
 	import { exportThemeToFile, importThemeFromFile } from './theme-files';
 	import { normalizeColor, withAlpha } from './color';
+	import Select from '#lib/components/ui/Select.svelte';
 
 	/**
 	 * Edits the design tokens of the active theme live. Built-in themes are
@@ -153,11 +154,7 @@
 	<header class="toolbar">
 		<label class="field">
 			<span>Theme</span>
-			<select value={app.theme.preference === SYSTEM_THEME ? theme.id : app.theme.preference} onchange={(e) => selectTheme(e.currentTarget.value)}>
-				{#each app.theme.themes() as t (t.id)}
-					<option value={t.id}>{t.label}{t.custom ? '' : ' (built in)'}</option>
-				{/each}
-			</select>
+			<Select style="min-width: 200px" label="Theme" value={app.theme.preference === SYSTEM_THEME ? theme.id : app.theme.preference} options={app.theme.themes().map((t) => ({ value: t.id, label: `${t.label}${t.custom ? '' : ' (built in)'}` }))} onchange={(id) => selectTheme(id)} />
 		</label>
 		<div class="scheme" role="radiogroup" aria-label="Base scheme">
 			<button type="button" role="radio" aria-checked={theme.kind === 'dark'} class:selected={theme.kind === 'dark'} onclick={() => setKind('dark')}>Dark base</button>
@@ -281,7 +278,6 @@
 		font-size: var(--cc-font-size-sm);
 		color: var(--cc-fg-muted);
 	}
-	select,
 	input.text,
 	input.number {
 		height: var(--cc-size-control);
@@ -290,9 +286,6 @@
 		border-radius: var(--cc-radius-sm);
 		background: var(--cc-bg-input);
 		font-size: var(--cc-font-size-sm);
-	}
-	select {
-		min-width: 200px;
 	}
 	.scheme {
 		display: inline-flex;

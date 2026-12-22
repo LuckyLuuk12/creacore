@@ -115,7 +115,7 @@
 					{#if recordingFor === row.command.id}
 						<em class="prompt">Press the desired key combination, Esc to cancel</em>
 					{:else}
-						{#each row.keys as key (key)}<kbd>{key}</kbd>{' '}{/each}
+						{#each new Set(row.keys) as key (key)}<kbd>{key}</kbd>{' '}{/each}
 					{/if}
 				</span>
 				<span class="when" role="cell"><code>{row.when}</code></span>

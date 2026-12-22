@@ -138,7 +138,7 @@
 </script>
 
 {#snippet buttons(actions: MenuAction[], run: (a: MenuAction) => void)}
-	{#each actions as action (action.command)}
+	{#each actions as action, i (`${action.command}:${i}`)}
 		{#if action.icon}
 			<IconButton icon={action.icon} size={13} label={action.title} onclick={(e) => (e.stopPropagation(), run(action))} />
 		{:else}
@@ -218,7 +218,7 @@
 	{:else if welcome.length}
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 		<div class="welcome" onclick={onLink}>
-			{#each welcome as w (w.contents)}
+			{#each welcome as w, i (i)}
 				<!-- Cleaned by the service: no scripts, frames or pictures. -->
 				<!-- eslint-disable-next-line svelte/no-at-html-tags -->
 				{@html views?.renderWelcome(w.contents) ?? ''}
