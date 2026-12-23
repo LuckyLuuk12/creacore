@@ -7,7 +7,7 @@
 	 * Live preview of an HTML page as it is typed. In the desktop app the
 	 * page is served from its folder (the `preview` URL scheme), so relative
 	 * styles, scripts and pictures load; it runs in a sandboxed frame that
-	 * cannot reach the app. The browser preview shows the text alone.
+	 * cannot reach the app, open windows or start other programs. The browser preview shows the text alone.
 	 */
 	let { text, path, reloadKey = 0 }: { text: string; path: string | undefined; reloadKey?: number } = $props();
 
@@ -47,9 +47,9 @@
 
 <div class="html-preview">
 	{#if src}
-		<iframe title="Page preview" {src} sandbox="allow-scripts allow-forms allow-modals allow-popups"></iframe>
+		<iframe title="Page preview" {src} sandbox="allow-scripts allow-forms allow-modals"></iframe>
 	{:else if srcdoc !== undefined}
-		<iframe title="Page preview" {srcdoc} sandbox="allow-scripts allow-forms allow-modals allow-popups"></iframe>
+		<iframe title="Page preview" {srcdoc} sandbox="allow-scripts allow-forms allow-modals"></iframe>
 	{/if}
 </div>
 

@@ -2,6 +2,10 @@
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import Palette from '@lucide/svelte/icons/palette';
 	import Keyboard from '@lucide/svelte/icons/keyboard';
+	import ChevronRight from '@lucide/svelte/icons/chevron-right';
+	import ChevronsDownUp from '@lucide/svelte/icons/chevrons-down-up';
+	import ChevronsUpDown from '@lucide/svelte/icons/chevrons-up-down';
+	import Shapes from '@lucide/svelte/icons/shapes';
 	import Eye from '@lucide/svelte/icons/eye';
 	import { getApp } from '#lib/app/app-context.ts';
 	import SearchInput from '#lib/components/ui/SearchInput.svelte';
@@ -9,14 +13,18 @@
 	import Button from '#lib/components/ui/Button.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import { enumOptions, type SettingDefinition, type SettingKey, type SettingTarget } from '#lib/core/settings/settings-service.ts';
+	import { markWords, searchWords } from '#lib/core/search/words.ts';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import type { SingletonEditorModel } from './open.svelte';
 	import Select from '#lib/components/ui/Select.svelte';
+	import { SvelteSet } from 'svelte/reactivity';
+	import { tick, untrack } from 'svelte';
 
 	/**
-	 * Settings editor. Navigation: a category sidebar with live counts and
-	 * scroll tracking, full-text search, and filters typed into the search
-	 * box: `@modified` and `@category:<name>`.
+	 * Settings editor. Categories are folded until they are opened. Navigation:
+	 * a category sidebar with live counts and scroll tracking, a search that
+	 * forgives typing mistakes, and filters typed into the search box:
+	 * `@modified` and `@category:<name>`.
 	 */
 	let { editor }: EditorProps = $props();
 	const app = getApp();
@@ -47,26 +55,55 @@
 
 	const definitions = $derived(app.settings.definitions().filter((d) => !d.hidden && (target === 'user' || d.scope === 'workspace')));
 
-	function matches(def: SettingDefinition): boolean {
+	const found = $derived.by(() => {
 		const { text, modified, category } = parsed;
-		if (modified && !isModified(def)) return false;
-		if (category && !def.category.toLowerCase().startsWith(category)) return false;
-		if (!text) return true;
-		return [def.key, def.title, def.description ?? '', def.category].some((s) => s.toLowerCase().includes(text));
-	}
+		const from = definitions.filter((def) => (!modified || isModified(def)) && (!category || def.category.toLowerCase().startsWith(category)));
+		return searchWords(text, from, (def) => [
+			{ text: def.title, weight: 100, fuzzy: true },
+			{ text: def.category, weight: 60, fuzzy: true },
+			{ text: def.key, weight: 40, fuzzy: true },
+			{ text: def.keywords ?? '', weight: 40, fuzzy: true },
+			{ text: def.type === 'enum' ? enumOptions(def).map((o) => o.label).join(' ') : '', weight: 20 },
+			{ text: def.description ?? '', weight: 10 }
+		]);
+	});
+	const searching = $derived(!!parsed.text || parsed.modified || !!parsed.category);
+
+	/** Categories the person folded or unfolded: while searching all start open, else as the setting says. */
+	const toggled = new SvelteSet<string>();
+	const openByDefault = $derived(searching || app.settings.get('workbench.settings.expanded'));
+	const isOpen = (category: string) => openByDefault !== toggled.has(category);
+	const toggle = (category: string) => (toggled.has(category) ? toggled.delete(category) : toggled.add(category));
+	/** What was unfolded before a search comes back after it. */
+	let before: string[] = [];
+	let wasSearching = false;
+	$effect.pre(() => {
+		if (searching === wasSearching) return;
+		wasSearching = searching;
+		const now = untrack(() => [...toggled]);
+		toggled.clear();
+		if (searching) before = now;
+		else for (const category of before) toggled.add(category);
+	});
 
 	const grouped = $derived.by(() => {
 		const groups = new Map<string, SettingDefinition[]>();
-		for (const def of definitions.filter(matches)) {
+		for (const def of found.items) {
 			if (!groups.has(def.category)) groups.set(def.category, []);
 			groups.get(def.category)!.push(def);
 		}
-		return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
+		// A search has its best match on top.
+		return parsed.text ? [...groups.entries()] : [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
 	});
 	const showLayout = $derived(
 		target === 'user' && !parsed.modified && (!parsed.category || LAYOUT_SECTION.toLowerCase().startsWith(parsed.category)) &&
-			(!parsed.text || 'interface layout menu bar toolbar status bar hidden reset'.includes(parsed.text))
+			(!parsed.text || searchWords(parsed.text, ['interface layout menu bar toolbar status bar hidden reset'], (text) => [{ text, weight: 1 }]).items.length > 0)
 	);
+	const sections = $derived([...grouped.map(([category]) => category), ...(showLayout ? [LAYOUT_SECTION] : [])]);
+	const allOpen = $derived(sections.every(isOpen));
+	function setAll(open: boolean) {
+		for (const category of sections) if (isOpen(category) !== open) toggle(category);
+	}
 	const totals = $derived(new Map([...new Set(definitions.map((d) => d.category))].map((c) => [c, definitions.filter((d) => d.category === c).length])));
 	const modifiedCount = $derived(definitions.filter(isModified).length);
 
@@ -88,7 +125,9 @@
 		}
 	}
 
-	function jumpTo(category: string) {
+	async function jumpTo(category: string) {
+		if (!isOpen(category)) toggle(category);
+		await tick();
 		activeCategory = category;
 		body?.querySelector(`[data-category="${CSS.escape(category)}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
 	}
@@ -109,22 +148,23 @@
 		model.query = (words.includes(filter) ? words.filter((w) => w !== filter) : [...words, filter]).join(' ');
 	}
 
-	/** Highlights the free-text part of the query inside `text`. */
-	function highlight(text: string): { text: string; match: boolean }[] {
-		const q = parsed.text;
-		if (!q) return [{ text, match: false }];
-		const index = text.toLowerCase().indexOf(q);
-		if (index < 0) return [{ text, match: false }];
-		return [
-			{ text: text.slice(0, index), match: false },
-			{ text: text.slice(index, index + q.length), match: true },
-			{ text: text.slice(index + q.length), match: false }
-		];
-	}
 </script>
 
 {#snippet marked(text: string)}
-	{#each highlight(text) as part, i (i)}{#if part.match}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
+	{#each markWords(parsed.text, text, found.fuzzy) as part, i (i)}{#if part.match}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}
+{/snippet}
+
+{#snippet heading(category: string, defs: SettingDefinition[])}
+	{@const open = isOpen(category)}
+	{@const changed = defs.filter(isModified).length}
+	<h2>
+		<button type="button" aria-expanded={open} onclick={() => toggle(category)}>
+			<ChevronRight size={16} aria-hidden="true" class="fold" />
+			<span class="name">{@render marked(category)}</span>
+			{#if changed}<span class="badge" title="Settings you changed">{changed} changed</span>{/if}
+			{#if !open}<span class="about">{defs.length ? defs.map((d) => d.title).join(', ') : 'Menu Bar, Toolbar, Status Bar'}</span>{/if}
+		</button>
+	</h2>
 {/snippet}
 
 <div class="settings">
@@ -143,9 +183,17 @@
 					Layout: {workspaceLabel}
 				</button>
 			</div>
-			<button type="button" class="chip" class:on={parsed.modified} onclick={() => toggleFilter('@modified')}>
-				Modified ({modifiedCount})
-			</button>
+			<div class="tools">
+				<button type="button" class="chip" class:on={parsed.modified} onclick={() => toggleFilter('@modified')}>
+					Modified ({modifiedCount})
+				</button>
+				<IconButton
+					icon={allOpen ? ChevronsDownUp : ChevronsUpDown}
+					size={15}
+					label={allOpen ? 'Fold All Categories' : 'Unfold All Categories'}
+					onclick={() => setAll(!allOpen)}
+				/>
+			</div>
 		</div>
 	</header>
 
@@ -171,15 +219,19 @@
 			<div class="links">
 				<span class="links-title">Also configurable</span>
 				<button type="button" onclick={() => app.run('preferences.openThemeEditor')}><Palette size={14} aria-hidden="true" /> Theme Editor</button>
+				<button type="button" onclick={() => app.run('preferences.openFileIcons')}><Shapes size={14} aria-hidden="true" /> File Icons</button>
 				<button type="button" onclick={() => app.run('preferences.openKeybindings')}><Keyboard size={14} aria-hidden="true" /> Keyboard Shortcuts</button>
 			</div>
 		</nav>
 
 		<div class="body" bind:this={body} onscroll={onScroll}>
+			{#if found.fuzzy && parsed.text && grouped.length}
+				<p class="description similar">Nothing has “{parsed.text}” in it. These look like it:</p>
+			{/if}
 			{#each grouped as [category, defs] (category)}
 				<section data-category={category}>
-					<h2>{category}</h2>
-					{#each defs as def (def.key)}
+					{@render heading(category, defs)}
+					{#each isOpen(category) ? defs : [] as def (def.key)}
 						{@const value = current(def)}
 						<div class="setting" class:modified={isModified(def)} id="setting-{def.key}">
 							<div class="label">
@@ -218,6 +270,8 @@
 										spellcheck="false"
 										onchange={(e) => update(def, e.currentTarget.value)}
 									/>
+								{:else if def.edit}
+									<Button size="sm" onclick={() => app.run(def.edit!.command)}>{def.edit.label}</Button>
 								{:else}
 									<code class="json">{JSON.stringify(value)}</code>
 								{/if}
@@ -229,7 +283,8 @@
 
 			{#if showLayout}
 				<section data-category={LAYOUT_SECTION}>
-					<h2>{LAYOUT_SECTION}</h2>
+					{@render heading(LAYOUT_SECTION, [])}
+					{#if isOpen(LAYOUT_SECTION)}
 					<p class="description intro">
 						Drag items in the menu bar, toolbar and status bar to reorder them or move them to another part of the bar.
 						Right-click a bar to hide items or show hidden ones. Panel groups collapse with their chevron or a double-click
@@ -259,6 +314,7 @@
 							{/if}
 						</div>
 					{/each}
+					{/if}
 				</section>
 			{/if}
 
@@ -278,36 +334,6 @@
 		height: 100%;
 		background: var(--cc-bg-editor);
 		container-type: inline-size;
-	}
-	/* Narrow windows and phones: the categories become a scrolling row above the settings. */
-	@container (max-width: 560px) {
-		.header {
-			padding: var(--cc-space-3) var(--cc-space-3) 0;
-		}
-		.row {
-			flex-wrap: wrap;
-		}
-		.layout {
-			flex-direction: column;
-		}
-		.toc {
-			width: auto;
-			flex-direction: row;
-			padding: var(--cc-space-2);
-			border-right: none;
-			border-bottom: var(--cc-border-width) solid var(--cc-border);
-			overflow-x: auto;
-			overflow-y: hidden;
-			scrollbar-width: none;
-		}
-		.toc :global(ul) {
-			display: flex;
-			gap: var(--cc-space-1);
-			white-space: nowrap;
-		}
-		.toc .links {
-			display: none;
-		}
 	}
 	.header {
 		padding: var(--cc-space-4) var(--cc-space-5) 0;
@@ -425,7 +451,7 @@
 	.body {
 		flex: 1;
 		overflow: auto;
-		padding: 0 var(--cc-space-5) var(--cc-space-6);
+		padding: var(--cc-space-2) var(--cc-space-5) var(--cc-space-6);
 	}
 	section {
 		max-width: 860px;
@@ -435,10 +461,64 @@
 		top: 0;
 		z-index: 1;
 		margin: 0;
-		padding: var(--cc-space-4) 0 var(--cc-space-2);
+		padding: var(--cc-space-1) 0;
 		background: var(--cc-bg-editor);
 		font-size: var(--cc-font-size-lg);
 		font-weight: var(--cc-font-weight-semibold);
+	}
+	h2 button {
+		display: flex;
+		align-items: center;
+		gap: var(--cc-space-2);
+		width: 100%;
+		min-height: 34px;
+		padding: var(--cc-space-1) var(--cc-space-2);
+		border: none;
+		border-radius: var(--cc-radius-sm);
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+	}
+	h2 button:hover {
+		background: var(--cc-bg-hover);
+	}
+	h2 .name {
+		flex: none;
+	}
+	h2 .badge {
+		flex: none;
+		font-weight: var(--cc-font-weight-normal, 400);
+	}
+	h2 .about {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		color: var(--cc-fg-subtle);
+		font-size: var(--cc-font-size-sm);
+		font-weight: var(--cc-font-weight-normal, 400);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	h2 :global(.fold) {
+		flex: none;
+		color: var(--cc-fg-muted);
+		transition: transform 120ms;
+	}
+	h2 [aria-expanded='true'] :global(.fold) {
+		transform: rotate(90deg);
+	}
+	.tools {
+		display: flex;
+		align-items: center;
+		gap: var(--cc-space-2);
+		margin-bottom: var(--cc-space-2);
+	}
+	.tools .chip {
+		margin-bottom: 0;
+	}
+	.similar {
+		padding: var(--cc-space-3) var(--cc-space-2) 0;
 	}
 	.setting {
 		padding: var(--cc-space-3) var(--cc-space-4);
@@ -527,5 +607,20 @@
 	}
 	.hidden-items .description {
 		margin: 0;
+	}
+	/* Narrow windows and phones: the folded categories are the list to choose from. */
+	@container (max-width: 560px) {
+		.header {
+			padding: var(--cc-space-3) var(--cc-space-3) 0;
+		}
+		.row {
+			flex-wrap: wrap;
+		}
+		.toc {
+			display: none;
+		}
+		.body {
+			padding: var(--cc-space-2) var(--cc-space-2) var(--cc-space-6);
+		}
 	}
 </style>

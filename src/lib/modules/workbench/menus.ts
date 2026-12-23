@@ -44,6 +44,7 @@ export const workbenchMenuItems: MenuEntry[] = [
 	{ menu: M.preferences, command: 'preferences.openSettings', title: 'Settings', order: 1 },
 	{ menu: M.preferences, command: 'preferences.openKeybindings', title: 'Keyboard Shortcuts', order: 2 },
 	{ menu: M.preferences, command: 'preferences.selectTheme', order: 3 },
+	{ menu: M.preferences, command: 'preferences.openFileIcons', title: 'File Icons', order: 3.5 },
 	{ menu: M.preferences, command: 'preferences.openPlugins', title: 'Plugins', order: 7 },
 	{ menu: M.file, command: 'app.quit', group: '9_app', order: 1 },
 

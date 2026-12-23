@@ -17,40 +17,41 @@ import { textFilesModule } from '#lib/modules/text-files/index.ts';
 import { scratchModule } from '#lib/modules/scratch/index.ts';
 import { graphicsModule } from '#lib/modules/graphics/index.ts';
 import { dataTreeModule } from '#lib/modules/data-tree/index.ts';
-import { diagramsModule } from '#lib/modules/diagrams/index.ts';
-import { ebooksModule } from '#lib/modules/ebooks/index.ts';
-import { mailModule } from '#lib/modules/mail/index.ts';
-import { calendarModule } from '#lib/modules/calendar/index.ts';
-import { datapacksModule } from '#lib/modules/datapacks/index.ts';
-import { midiModule } from '#lib/modules/midi/index.ts';
-import { nbtModule } from '#lib/modules/nbt/index.ts';
+import { diagramsModule } from '#lib/modules/diagrams/about.ts';
+import { ebooksModule } from '#lib/modules/ebooks/about.ts';
+import { mailModule } from '#lib/modules/mail/about.ts';
+import { calendarModule } from '#lib/modules/calendar/about.ts';
+import { datapacksModule } from '#lib/modules/datapacks/about.ts';
+import { midiModule } from '#lib/modules/midi/about.ts';
+import { nbtModule } from '#lib/modules/nbt/about.ts';
 import { hexModule } from '#lib/modules/hex/index.ts';
 import { logViewerModule } from '#lib/modules/log-viewer/index.ts';
-import { notebooksModule } from '#lib/modules/notebooks/index.ts';
+import { notebooksModule } from '#lib/modules/notebooks/about.ts';
 import { vectorModule } from '#lib/modules/vector/index.ts';
 import { videoModule } from '#lib/modules/video/index.ts';
 import { markdownModule } from '#lib/modules/markdown/index.ts';
 import { recorderModule } from '#lib/modules/recorder/index.ts';
-import { automationsModule } from '#lib/modules/automations/index.ts';
+import { automationsModule } from '#lib/modules/automations/about.ts';
 import { boardsModule } from '#lib/modules/boards/index.ts';
 import { notesModule } from '#lib/modules/notes/index.ts';
 import { tasksModule } from '#lib/modules/tasks/index.ts';
 import { fileToolsModule } from '#lib/modules/file-tools/index.ts';
-import { mediaLibraryModule } from '#lib/modules/media-library/index.ts';
-import { iconsFontsModule } from '#lib/modules/icons-fonts/index.ts';
-import { apiClientModule } from '#lib/modules/api-client/index.ts';
-import { snippetsModule } from '#lib/modules/snippets/index.ts';
-import { scriptsModule } from '#lib/modules/scripts/index.ts';
+import { mediaLibraryModule } from '#lib/modules/media-library/about.ts';
+import { iconsFontsModule } from '#lib/modules/icons-fonts/about.ts';
+import { apiClientModule } from '#lib/modules/api-client/about.ts';
+import { snippetsModule } from '#lib/modules/snippets/about.ts';
+import { scriptsModule } from '#lib/modules/scripts/about.ts';
+import { templatesModule } from '#lib/modules/templates/about.ts';
 import { tablesModule } from '#lib/modules/tables/index.ts';
 import { fileTypesModule } from '#lib/modules/file-types/index.ts';
 import { documentsModule } from '#lib/modules/documents/index.ts';
-import { discordModule } from '#lib/modules/discord/index.ts';
+import { discordModule } from '#lib/modules/discord/about.ts';
 import { externalFilesModule } from '#lib/modules/external-files/index.ts';
-import { vscodeModule } from '#lib/modules/vscode/index.ts';
-import { spotifyModule } from '#lib/modules/spotify/index.ts';
+import { vscodeModule } from '#lib/modules/vscode/about.ts';
+import { spotifyModule } from '#lib/modules/spotify/about.ts';
 import { viewer3dModule } from '#lib/modules/viewer3d/index.ts';
-import { blockbenchModule } from '#lib/modules/blockbench/index.ts';
-import { resourcePackModule } from '#lib/modules/resource-pack/index.ts';
+import { blockbenchModule } from '#lib/modules/blockbench/about.ts';
+import { resourcePackModule } from '#lib/modules/resource-pack/about.ts';
 import { filesModule } from '#lib/modules/files/index.ts';
 import { pluginHostModule } from '#lib/modules/plugin-host/index.ts';
 import { syncModule } from '#lib/modules/sync/index.ts';
@@ -105,6 +106,7 @@ const allModules: ModuleDefinition[] = [
 	apiClientModule,
 	snippetsModule,
 	scriptsModule,
+	templatesModule,
 	tablesModule,
 	automationsModule,
 	boardsModule,

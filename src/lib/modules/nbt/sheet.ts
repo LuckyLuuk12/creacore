@@ -21,22 +21,27 @@ export async function makeSheet(shapes: (BlockShape | undefined)[], assets: Asse
 	}
 	const most = Math.max(16, ...[...pictures.values()].map((p) => p.width));
 	const across = Math.ceil(Math.sqrt(pictures.size + 1));
-	const cell = Math.min(most, Math.floor(4096 / across));
+	const room = Math.min(most + 8, Math.floor(4096 / across));
+	// Around each picture its own edge goes on, so that seen from an angle nothing of the next one shows.
+	const pad = Math.min(4, Math.floor(room / 5));
+	const cell = room - 2 * pad;
 	const canvas = document.createElement('canvas');
-	canvas.width = canvas.height = across * cell;
+	canvas.width = canvas.height = across * room;
 	const g = canvas.getContext('2d')!;
 	g.imageSmoothingEnabled = false;
 	const whole = canvas.width;
 	const inset = 0.02;
-	const place = (i: number): Place => [((i % across) * cell + inset) / whole, (Math.floor(i / across) * cell + inset) / whole, (cell - 2 * inset) / whole, (cell - 2 * inset) / whole];
+	const place = (i: number): Place => [((i % across) * room + pad + inset) / whole, (Math.floor(i / across) * room + pad + inset) / whole, (cell - 2 * inset) / whole, (cell - 2 * inset) / whole];
 	g.fillStyle = '#fff';
-	g.fillRect(0, 0, cell, cell);
+	g.fillRect(0, 0, room, room);
 	const places = new Map<string, Place>();
 	let i = 1;
 	for (const [name, picture] of pictures) {
 		// Moving pictures have their frames below each other; the first one will do.
 		const side = Math.min(picture.width, picture.height);
-		g.drawImage(picture, 0, 0, side, side, (i % across) * cell, Math.floor(i / across) * cell, cell, cell);
+		// From where, how much, to where, how large: the edge before, the picture, the edge after.
+		const parts = [[0, 1, 0, pad], [0, side, pad, cell], [side - 1, 1, pad + cell, pad]] as const;
+		for (const [sx, sw, dx, dw] of parts) for (const [sy, sh, dy, dh] of parts) g.drawImage(picture, sx, sy, sw, sh, (i % across) * room + dx, Math.floor(i / across) * room + dy, dw, dh);
 		places.set(name, place(i++));
 		picture.close();
 	}

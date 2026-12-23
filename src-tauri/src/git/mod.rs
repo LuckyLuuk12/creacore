@@ -50,8 +50,20 @@ pub fn run(cwd: &Path, args: &[&str]) -> AppResult<String> {
     } else {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        Err(AppError::Command(if stderr.is_empty() { stdout } else { stderr }))
+        let message = if stderr.is_empty() { stdout } else { stderr };
+        Err(AppError::Command(match certificate_hint(&message) {
+            Some(hint) => format!("{message}\n{hint}"),
+            None => message,
+        }))
     }
+}
+
+/// Virus scanners and company networks sign connections again with a certificate that only Windows knows, not git.
+fn certificate_hint(message: &str) -> Option<&'static str> {
+    let unknown = message.contains("unable to get local issuer certificate") || message.contains("self-signed certificate in certificate chain");
+    (cfg!(windows) && unknown).then_some(
+        "A virus scanner or your network may be checking secure connections. If you trust it, git can use the certificates of Windows: git config --global http.sslBackend schannel",
+    )
 }
 
 /// The settings that come with the repository itself, keys in lower case but for the names in them.
@@ -111,6 +123,74 @@ pub fn auto_fetch(root: &Path) -> AppResult<String> {
         return Err(AppError::Command(format!("not fetched by itself: this repository sets {key}")));
     }
     run(root, &["-c", "core.hooksPath=/dev/null", "-c", "protocol.ext.allow=never", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--all", "--prune", "--no-recurse-submodules"])
+}
+
+/// Addresses that can be cloned: https, ssh and git's own short form of it.
+/// Others (`ext::`, `file://`, options) could start programs or read folders.
+fn clonable(url: &str) -> bool {
+    let clean = !url.starts_with('-') && !url.contains("::") && !url.chars().any(|c| c.is_whitespace() || c.is_control());
+    let short = url.split_once(':').is_some_and(|(host, path)| {
+        host.split_once('@').is_some_and(|(user, host)| [user, host].iter().all(|p| !p.is_empty() && !p.starts_with('-') && p.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b)))) && !path.is_empty() && !path.starts_with('-')
+    });
+    clean && (["https://", "ssh://"].iter().any(|s| url.strip_prefix(s).is_some_and(|rest| !rest.is_empty() && !rest.starts_with('-'))) || short)
+}
+
+/// Clones a repository into a new folder. As a template (`only_files`) it
+/// brings the last commit without its history, and links become plain files,
+/// so that nothing in it points outside the folder.
+pub fn clone(url: &str, branch: Option<&str>, folder: &Path, only_files: bool) -> AppResult<()> {
+    if !clonable(url) {
+        return Err(AppError::InvalidArgument("that is not the address of a git repository (https or ssh)".into()));
+    }
+    if branch.is_some_and(|b| b.is_empty() || b.starts_with('-')) {
+        return Err(AppError::InvalidArgument("that is not a branch name".into()));
+    }
+    let parent = folder.parent().filter(|p| p.is_dir()).ok_or_else(|| AppError::InvalidArgument("the folder to clone in does not exist".into()))?;
+    if std::fs::read_dir(folder).is_ok_and(|mut d| d.next().is_some()) {
+        return Err(AppError::InvalidArgument(format!("{} exists already", folder.display())));
+    }
+    let target = folder.to_string_lossy();
+    let mut args = vec!["-c", "protocol.ext.allow=never", "-c", "protocol.file.allow=never"];
+    if only_files {
+        args.extend(["-c", "core.symlinks=false", "-c", "core.hooksPath=/dev/null"]);
+    }
+    args.push("clone");
+    if only_files {
+        args.extend(["--depth", "1", "--single-branch", "--no-tags"]);
+    }
+    if let Some(branch) = branch {
+        args.extend(["--branch", branch]);
+    }
+    args.extend(["--", url, &target]);
+    run(parent, &args)?;
+    if only_files {
+        remove_history(&folder.join(".git"))?;
+    }
+    Ok(())
+}
+
+/// Git marks its objects read-only, which Windows then refuses to delete.
+fn remove_history(folder: &Path) -> AppResult<()> {
+    #[cfg(windows)]
+    #[allow(clippy::permissions_set_readonly_false)]
+    fn writable(folder: &Path) -> std::io::Result<()> {
+        for entry in std::fs::read_dir(folder)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                writable(&entry.path())?;
+            } else if kind.is_file() {
+                let mut permissions = entry.metadata()?.permissions();
+                permissions.set_readonly(false);
+                std::fs::set_permissions(entry.path(), permissions)?;
+            }
+        }
+        Ok(())
+    }
+    #[cfg(windows)]
+    writable(folder)?;
+    std::fs::remove_dir_all(folder)?;
+    Ok(())
 }
 
 /// Git prints `/` even on Windows; paths shown in the app use the platform's separator.
@@ -533,6 +613,46 @@ pub fn blame(root: &Path, path: &str) -> AppResult<Vec<BlameLine>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removes_history_with_its_read_only_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        run(root, &["init"]).unwrap();
+        std::fs::write(root.join("a.txt"), "a").unwrap();
+        stage(root, &["a.txt".into()]).unwrap();
+        remove_history(&root.join(".git")).unwrap();
+        assert!(!root.join(".git").exists() && root.join("a.txt").exists());
+    }
+
+    #[test]
+    fn explains_unknown_certificates() {
+        assert_eq!(certificate_hint("SSL certificate OpenSSL verify result: unable to get local issuer certificate (20)").is_some(), cfg!(windows));
+        assert!(certificate_hint("SSL certificate problem: certificate has expired").is_none());
+    }
+
+    #[test]
+    #[ignore = "needs the internet"]
+    fn clones_a_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        let (files, all) = (dir.path().join("only files"), dir.path().join("all"));
+        let url = "https://github.com/octocat/Hello-World";
+        clone(url, Some("test"), &files, true).unwrap();
+        assert!(files.join("README").is_file() && !files.join(".git").exists());
+        assert!(clone(url, None, &files, true).is_err());
+        clone(url, None, &all, false).unwrap();
+        assert!(all.join(".git").is_dir());
+    }
+
+    #[test]
+    fn clones_only_from_real_addresses() {
+        for url in ["https://github.com/owner/repo", "https://gitlab.com/a/b.git", "ssh://git@host/repo.git", "git@github.com:owner/repo.git"] {
+            assert!(clonable(url), "{url}");
+        }
+        for url in ["", "https://", "--upload-pack=calc", "ext::sh -c calc", "file:///c:/x", "C:\\x", "C:/x", "../x", "git@-oProxyCommand=x:y", "http://plain.example/x", "https://a b", "ssh://-oProxyCommand=calc/x"] {
+            assert!(!clonable(url), "{url}");
+        }
+    }
 
     #[test]
     fn history_and_blame_follow_a_file() {

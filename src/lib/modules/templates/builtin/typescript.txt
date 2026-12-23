@@ -1,0 +1,109 @@
+=== creacore-template.json
+{
+	"name": "TypeScript Program",
+	"description": "A program for the command line or a server, with Bun or Node.",
+	"category": "Programs",
+	"icon": "square-terminal",
+	"fields": [
+		{ "id": "name", "label": "Name", "default": "My Program" },
+		{ "id": "pm", "label": "Runs with", "type": "choice", "options": [{ "value": "bun", "label": "Bun" }, { "value": "npm", "label": "Node (24 or newer)" }] },
+		{ "id": "server", "label": "With a small web server", "type": "boolean" }
+	],
+	"commands": [
+		{ "run": "{{pm}} install", "label": "Install the packages" },
+		{ "run": "{{pm}} run start", "label": "Start it", "optional": true }
+	],
+	"folder": "{{name.kebab}}",
+	"open": "src/index.ts"
+}
+=== package.json
+{
+	"name": "{{name.kebab}}",
+	"version": "0.0.1",
+	"private": true,
+	"type": "module",
+	"scripts": {
+{{#if pm == bun}}
+		"start": "bun src/index.ts",
+		"dev": "bun --watch src/index.ts",
+		"test": "bun test",
+{{else}}
+		"start": "node src/index.ts",
+		"dev": "node --watch src/index.ts",
+		"test": "node --test",
+{{/if}}
+		"check": "tsc"
+	},
+	"devDependencies": {
+{{#if pm == bun}}
+		"@types/bun": "^1.5.0",
+{{else}}
+		"@types/node": "^26.6.12",
+{{/if}}
+		"typescript": "~7.1.2"
+	}
+}
+=== tsconfig.json
+{
+	"compilerOptions": {
+		"target": "esnext",
+		"module": "nodenext",
+		"types": ["{{#if pm == bun}}bun{{else}}node{{/if}}"],
+		"strict": true,
+		"noEmit": true,
+		"skipLibCheck": true,
+		"noUncheckedIndexedAccess": true,
+		"allowImportingTsExtensions": true,
+		"erasableSyntaxOnly": true,
+		"verbatimModuleSyntax": true
+	},
+	"include": ["src"]
+}
+=== src/greet.ts
+export function greet(name: string): string {
+	return `Hello, ${name}!`;
+}
+=== src/greet.test.ts
+{{#if pm == bun}}
+import { expect, test } from 'bun:test';
+{{else}}
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+{{/if}}
+import { greet } from './greet.ts';
+
+test('greets by name', () => {
+{{#if pm == bun}}
+	expect(greet('you')).toBe('Hello, you!');
+{{else}}
+	assert.equal(greet('you'), 'Hello, you!');
+{{/if}}
+});
+=== src/index.ts
+{{#if server}}
+import { createServer } from 'node:http';
+import { greet } from './greet.ts';
+
+const port = Number(process.env.PORT ?? 3000);
+
+createServer((request, response) => {
+	const { searchParams } = new URL(request.url ?? '/', 'http://localhost');
+	response.setHeader('content-type', 'text/plain; charset=utf-8');
+	response.end(greet(searchParams.get('name') ?? 'world'));
+}).listen(port, '127.0.0.1', () => console.log(`http://127.0.0.1:${port}`));
+{{else}}
+import { greet } from './greet.ts';
+
+const [name = 'world'] = process.argv.slice(2);
+console.log(greet(name));
+{{/if}}
+=== .gitignore
+node_modules
+.env
+.DS_Store
+=== README.md
+# {{name}}
+
+- `{{pm}} install` once, and after changes in `package.json`.
+- `{{pm}} run start` runs it, `{{pm}} run dev` runs it again after every change.
+- `{{pm}} run test` tests it, `{{pm}} run check` looks for mistakes in the types.

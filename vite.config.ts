@@ -2,7 +2,7 @@
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig, type Plugin } from 'vite';
-import { createReadStream, statSync } from 'node:fs';
+import { createReadStream, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { extname, join, normalize, resolve } from 'node:path';
 
 // Tauri expects a fixed dev-server port and serves the static build output.
@@ -82,6 +82,60 @@ function onnxRuntime(): Plugin {
 	};
 }
 
+type Graph = { getModuleInfo(id: string): { importedIds: readonly string[] } | null };
+
+/**
+ * Puts all that the app needs to show its window in two files (packages, and
+ * our own code) instead of a hundred small ones: so many requests took most
+ * of the start. The rest stays apart and loads with its first use.
+ */
+function startFiles() {
+	const root = resolve('src/routes/+layout.svelte').replaceAll('\\', '/');
+	let start: Set<string> | undefined;
+	return {
+		/** Another build (the watcher) has another graph. */
+		reset: () => (start = undefined),
+		name(id: string, graph: Graph): string | null {
+			if (!start) {
+				start = new Set();
+				const todo = [root];
+				for (let next = todo.pop(); next !== undefined; next = todo.pop()) {
+					if (start.has(next)) continue;
+					start.add(next);
+					todo.push(...(graph.getModuleInfo(next)?.importedIds ?? []));
+				}
+			}
+			if (!start.has(id)) return null;
+			return id.includes('/node_modules/') ? 'packages' : 'start';
+		}
+	};
+}
+const start = startFiles();
+
+const out = process.env.CREACORE_OUT ?? 'build';
+
+/**
+ * SvelteKit lists the styles of everything the first page may import later
+ * (each editor and panel) in index.html, and the window waits for them.
+ * Vite loads those together with their code, so only the start's stay.
+ */
+function leanStatic(): ReturnType<typeof adapter> {
+	const inner = adapter({ pages: out, assets: out, fallback: 'index.html' });
+	return {
+		...inner,
+		name: 'creacore-static',
+		async adapt(builder) {
+			await inner.adapt(builder);
+			const file = join(out, 'index.html');
+			const html = readFileSync(file, 'utf8');
+			const links = /[ \t]*<link [^>]*rel="stylesheet"[^>]*>\r?\n?/g;
+			const kept = html.replace(links, (link) => (/\/(start|packages)\.[\w-]+\.css"/.test(link) ? link : ''));
+			if (!kept.match(links)) throw new Error('index.html has no styles of the start: see startFiles() in vite.config.ts');
+			writeFileSync(file, kept);
+		}
+	};
+}
+
 export default defineConfig({
 	plugins: [
 		sveltekit({
@@ -89,12 +143,16 @@ export default defineConfig({
 			// (svelte.config.js is no longer supported).
 			// Static SPA output: Tauri loads index.html; no server-side rendering.
 			// The web version builds into build-web/ (scripts/build-web.ts).
-			adapter: adapter({ pages: process.env.CREACORE_OUT ?? 'build', assets: process.env.CREACORE_OUT ?? 'build', fallback: 'index.html' }),
+			adapter: leanStatic(),
 			// The web version registers it itself (web-updates.ts); the desktop app never does.
 			serviceWorker: { register: false }
 		}),
-		p2r3Convert()
+		p2r3Convert(),
+		{ name: 'creacore-start-files', buildStart: () => void start.reset() }
 	],
+	environments: {
+		client: { build: { rolldownOptions: { output: { codeSplitting: { groups: [{ name: start.name }] } } } } }
+	},
 	worker: {
 		plugins: () => [onnxRuntime()]
 	},

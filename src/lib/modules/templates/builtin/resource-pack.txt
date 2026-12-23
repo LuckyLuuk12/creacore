@@ -1,0 +1,38 @@
+=== creacore-template.json
+{
+	"name": "Resource Pack",
+	"description": "Textures, texts and sounds for Java Edition.",
+	"category": "Minecraft",
+	"icon": "image",
+	"fields": [
+		{ "id": "name", "label": "Name", "default": "My Resource Pack" },
+		{ "id": "format", "label": "Minecraft version", "type": "version", "source": "resource-pack", "options": [{ "value": "104", "label": "26.4" }] },
+		{ "id": "description", "label": "Description", "default": "{{name}}" }
+	],
+	"icons": [{ "path": "pack.png", "size": 128 }],
+	"open": "README.md"
+}
+=== pack.mcmeta
+{
+	"pack": {
+		"description": "{{description.json}}",
+{{#if format >= 65}}
+		"min_format": {{format}},
+		"max_format": {{format}}
+{{else}}
+		"pack_format": {{format}}
+{{/if}}
+	}
+}
+=== assets/minecraft/lang/en_us.json
+{
+	"menu.singleplayer": "Singleplayer"
+}
+=== README.md
+# {{name}}
+
+- `pack.png` is the picture in the list of packs.
+- Textures go in `assets/minecraft/textures`, under the same name as in the game: `block/stone.png`, `item/apple.png`.
+- `assets/minecraft/lang/en_us.json` changes texts of the game.
+
+To try it, put this folder (or a zip of what is in it) in `resourcepacks` in the folder of Minecraft. F3 + T loads it again.

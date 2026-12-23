@@ -1,0 +1,46 @@
+# 0065: Opened files stay harmless
+
+**Context.** CreaCore opens files from anywhere. 0051 made sure that Git and
+FFmpeg start nothing by themselves. A second look at everything between a file
+and the computer found places with one layer of protection where there should
+be two, and some with none.
+
+**Decision.**
+
+- **The key to the backend is for the app's own page** (`guard.rs`,
+  `ipc-main-page.js`). Tauri puts its scripts, with the key for calls, into
+  every frame on Windows and Android. A sandboxed page was refused only
+  because it has no address, and the converter's frame, which works on files
+  of others, was not refused at all. The script is now a copy of Tauri's that
+  stops in frames. A test fails when Tauri gets another version, so that the
+  copy is compared.
+- **Page previews** open no windows, which also keeps them from starting
+  other programs through special links.
+- **Other computers in the network** are contacted only after a question
+  (Windows). A file can name a picture on `\\server\share`, and Windows signs
+  in there by itself. Every backend call is checked in one place, for any
+  argument that is such a path. A yes is remembered, a no until CreaCore
+  closes. Links to such places are not followed to list a folder.
+- **Playlists dressed as videos** are refused before FFmpeg sees them, as they
+  can name any other file.
+- **ImageMagick** is told the format, so that a "png" is not read as one of
+  its script formats.
+- **LibreOffice** runs with a profile of our own: no macros, no active
+  content, nothing loaded from elsewhere, whatever the person's own settings.
+- **Extensions with Node.js** start in a folder, and see files, only when the
+  folder is trusted (`vscode.askTrust`, `vscode.trustedFolders`). Many load
+  settings and code from the project. A message asks once per folder.
+- **Open in Default App** asks before a file that runs by itself (`.exe`,
+  `.lnk`, `.js`, `.hta` and so on).
+- **The current folder** of CreaCore is its own. Windows starts it in the
+  folder of the file that was opened, and programs it runs would look for
+  others there first.
+
+What was already right: the page of the app runs only its own scripts
+(content security policy), all HTML from files is cleaned, unpacking never
+leaves its folder, and the page previews see only their own folder.
+
+**Consequences.** Someone with a folder on a network drive that has no letter
+gets one question per computer. A flaw in a program that reads files (the web
+view, FFmpeg, LibreOffice, the photo codecs of Windows) can still be abused by
+a file made for it: those have to be kept up to date.

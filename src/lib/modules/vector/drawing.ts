@@ -1,4 +1,5 @@
 import DOMPurify from 'dompurify';
+import { followsBox } from './gradients';
 import { applyTo, fromNodes, IDENTITY, multiply, parsePath, parseTransform, short, toNodes, transformPath, writePath, writeTransform, type Box, type Matrix, type Point, type Subpath } from './path';
 
 export const SVG = 'http://www.w3.org/2000/svg';
@@ -137,9 +138,12 @@ export function pointsOf(el: Element): Point[] {
 
 /** Puts a change into the shape itself, which keeps the file clean and lines as thick as they were. Returns whether that could be done. */
 function bake(el: Element, m: Matrix): boolean {
-	// These follow the coordinates of the element, which would no longer be theirs.
-	if (['fill', 'stroke', 'clip-path', 'mask', 'filter', 'style'].some((a) => /url\(/.test(el.getAttribute(a) ?? ''))) return false;
 	const upright = Math.abs(m[1]) < 1e-9 && Math.abs(m[2]) < 1e-9;
+	// These follow the coordinates of the element, which would no longer be theirs.
+	const refers = (a: string) => /url\(/.test(el.getAttribute(a) ?? '');
+	if (['clip-path', 'mask', 'filter'].some(refers) || /(clip-path|mask|filter)[^;]*url\(/.test(el.getAttribute('style') ?? '')) return false;
+	// A gradient of its box goes along, but does not turn or flip.
+	if (['fill', 'stroke', 'style'].some(refers) && !(upright && m[0] > 0 && m[3] > 0 && followsBox(el))) return false;
 	const moved = upright && Math.abs(m[0] - 1) < 1e-9 && Math.abs(m[3] - 1) < 1e-9;
 	switch (el.localName) {
 		case 'path': {
@@ -358,17 +362,22 @@ export function group(elements: readonly Element[]): Element | undefined {
 /** What a group hands down to what is in it. */
 const INHERITED = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'stroke-opacity', 'fill-opacity', 'fill-rule', 'font-size', 'font-family', 'font-weight', 'font-style', 'text-anchor'];
 
+/** Gives a part what it has from its group. */
+export function handDown(g: Element, child: Element): void {
+	const style = (g as SVGElement).style;
+	for (const name of INHERITED) {
+		const value = style?.getPropertyValue(name) || g.getAttribute(name);
+		if (value && !child.hasAttribute(name) && !(child as SVGElement).style?.getPropertyValue(name)) child.setAttribute(name, value);
+	}
+	const opacity = Number(g.getAttribute('opacity') ?? 1);
+	if (opacity < 1) child.setAttribute('opacity', short(opacity * Number(child.getAttribute('opacity') ?? 1)));
+}
+
 export function ungroup(g: Element): Element[] {
 	const own = transformOf(g);
-	const style = (g as SVGElement).style;
 	const children = objectsIn(g);
 	for (const child of children) {
-		for (const name of INHERITED) {
-			const value = style?.getPropertyValue(name) || g.getAttribute(name);
-			if (value && !child.hasAttribute(name) && !(child as SVGElement).style?.getPropertyValue(name)) child.setAttribute(name, value);
-		}
-		const opacity = Number(g.getAttribute('opacity') ?? 1);
-		if (opacity < 1) child.setAttribute('opacity', short(opacity * Number(child.getAttribute('opacity') ?? 1)));
+		handDown(g, child);
 		if (writeTransform(own)) change(child, own);
 	}
 	const now = children.map(current);

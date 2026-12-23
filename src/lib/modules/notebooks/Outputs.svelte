@@ -4,6 +4,7 @@
 	import { openExternalUrl } from '#lib/app/native.ts';
 	import MarkdownPreview from '#lib/modules/markdown/MarkdownPreview.svelte';
 	import { ansiRuns } from '#lib/modules/text-files/ansi.ts';
+	import { latex } from './export';
 	import { bestOf, isInteractive, joined, type MimeData, type Output } from './notebook';
 
 	/** What a cell gave back. Nothing in it runs: scripts are left out. */
@@ -33,7 +34,6 @@ table{border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{padding:3
 			return () => shadow.removeEventListener('click', click);
 		};
 	const picture = (data: MimeData, mime: string) => `data:${mime};base64,${joined(data[mime]).replace(/\s/g, '')}`;
-	const latex = (text: string) => (/^\s*(\$|\\\[|\\begin)/.test(text) ? text.replace(/^\s*\\\[/, '$$$$').replace(/\\\]\s*$/, '$$$$') : `$$${text}$$`);
 </script>
 
 {#snippet terminal(text: string, error = false)}

@@ -1,5 +1,5 @@
 import Blocks from '@lucide/svelte/icons/blocks';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
 import { toDisposable } from '#lib/core/lifecycle/disposable.ts';
 import { extensionHost } from './state.svelte';
@@ -13,6 +13,10 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'vscode.disabledExtensions': string[];
 		/** The node executable for Node.js extensions; empty: the newest found. */
 		'vscode.nodePath': string;
+		/** Ask before Node.js extensions work with a folder. */
+		'vscode.askTrust': boolean;
+		/** Folders they may work with, everything in them included. */
+		'vscode.trustedFolders': string[];
 	}
 }
 
@@ -32,21 +36,16 @@ export interface ExtensionDetailsModel {
  * their themes, commands and shortcuts, and run their web versions in a
  * sandboxed extension host. Opt-in: off until turned on in Plugins.
  */
-export const vscodeModule: ModuleDefinition = {
-	id: 'vscode-extensions',
-	name: 'VS Code Extensions',
-	desktopOnly: true,
-	description: 'Install VS Code extensions from Open VSX: themes, commands, and language extensions for go to definition, references, hover and completion (with Node.js in the desktop app). Experimental.',
-	category: 'Tools',
-	enabledByDefault: false,
-	activation: 'startup',
+export const vscodeParts: ModuleParts = {
 	register({ app, subscriptions: subs, id }) {
 		const category = 'VS Code Extensions';
 		subs.add(
 			app.settings.register([
 				{ key: 'vscode.settings', title: 'Extension Settings', description: 'Values for the settings VS Code extensions declare, by their full key, as in VS Code\'s settings.json.', category, type: 'json', default: {} },
 				{ key: 'vscode.disabledExtensions', title: 'Turned Off Extensions', description: 'Installed extensions that are off, by id.', category, type: 'json', default: [] },
-				{ key: 'vscode.nodePath', title: 'Node.js for Extensions', description: 'The node executable that runs extensions which need Node.js (most language extensions). Empty: the newest Node.js found on this computer. Such extensions get full access to your files.', category, type: 'string', default: '' }
+				{ key: 'vscode.nodePath', title: 'Node.js for Extensions', description: 'The node executable that runs extensions which need Node.js (most language extensions). Empty: the newest Node.js found on this computer. Such extensions get full access to your files.', category, type: 'string', default: '' },
+				{ key: 'vscode.askTrust', title: 'Ask Before Extensions Use a Folder', description: 'Extensions with Node.js can run programs and settings that a folder brings along. With this on, they start in a folder only after you said that you trust it.', category, type: 'boolean', default: true },
+				{ key: 'vscode.trustedFolders', title: 'Trusted Folders', description: 'Folders that extensions with Node.js may work with, everything in them included.', category, type: 'json', default: [] }
 			])
 		);
 		subs.add(

@@ -82,6 +82,9 @@ A `ModuleDefinition` has two phases:
   - one of its panels or editors is displayed;
   - an activation event fires, such as `onWorkspace:graphics`.
 
+A module that is off by default has its description in `about.ts` and the two
+phases in `index.ts`, which loads only when the module is on (ADR 0061).
+
 `ModuleHost` orders modules topologically by `dependencies` and tracks each
 module's state: registered → initialized → active → deactivated, or failed,
 or disabled.
@@ -294,7 +297,7 @@ media processing, belongs in Rust commands that run off the main thread
   open in it. When its files are text, build on the text document
   (`text-files/edits.ts`, `SplitEditor.svelte`; ADR 0059). Give it no
   toolbar button; when only few people need it, turn it off by default with
-  `suggestFor` (ADR 0055).
+  `suggestFor` (ADR 0055) and give it an `about.ts` (ADR 0061).
 - **New command:** call `commands.register({...})` in a module's
   `register()`. Add a `MenuItem` to show it in a menu. It appears in the
   palette automatically.

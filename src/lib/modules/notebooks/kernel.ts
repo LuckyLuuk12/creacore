@@ -6,6 +6,13 @@ export interface Python {
 	environment: string | null;
 }
 
+/** Something that Python knows by now: a variable, a part of one, an argument. */
+export interface Suggestion {
+	name: string;
+	kind: 'variable' | 'function' | 'class' | 'namespace' | 'property';
+	about: string;
+}
+
 export type KernelMessage = { run: number | null } & (
 	| { kind: 'ready'; version: string; path: string }
 	| { kind: 'start'; count: number }
@@ -16,6 +23,7 @@ export type KernelMessage = { run: number | null } & (
 	| { kind: 'clear'; wait: boolean }
 	| { kind: 'ask'; prompt: string; secret: boolean }
 	| { kind: 'done'; ok: boolean; count: number }
+	| { kind: 'suggestions'; ask: number; length: number; items: Suggestion[]; text: string }
 );
 
 /** Running needs the Python of the computer. */

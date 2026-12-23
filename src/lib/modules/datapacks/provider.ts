@@ -1,6 +1,6 @@
 import type { Application } from '#lib/app/application.svelte.ts';
 import { extname, join, samePath } from '#lib/core/paths/paths.ts';
-import type { CodePosition, LanguageFeatureProvider } from '#lib/modules/text-files/code/intelligence.svelte.ts';
+import type { CodePosition, LanguageFeatureProvider } from '#lib/modules/text-files/code/features.svelte.ts';
 import { TextFileModel } from '#lib/modules/text-files/model.svelte.ts';
 import { usagesOf, wordsIn } from './commands';
 import { indexOf, locate } from './pack';

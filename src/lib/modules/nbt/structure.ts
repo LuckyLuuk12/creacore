@@ -43,7 +43,7 @@ const stateOf = (node: NbtNode): BlockState => ({
 });
 
 /** Numbers of 7 bits a byte, as Sponge packs them. */
-function varints(data: ArrayLike<number>, out: Int32Array, names: number[]): void {
+export function varints(data: ArrayLike<number>, out: Int32Array, names: number[]): void {
 	let at = 0;
 	for (let i = 0; i < out.length && at < data.length; i++) {
 		let n = 0;
@@ -65,6 +65,18 @@ export function structureKind(root: NbtNode): string | undefined {
 	if (under(root, 'Schematic', 'Blocks', 'Palette') || has('Palette', 'BlockData', 'Width')) return 'Schematic';
 	if (has('Blocks', 'Data', 'Width', 'Height', 'Length')) return 'Old schematic';
 	return undefined;
+}
+
+/** The boxes of a Litematica schematic, and where each is in the whole. */
+export function regionsOf(root: NbtNode): { node: NbtNode; at: number[]; size: number[] }[] {
+	const regions = child(root, 'Regions')!.children!.map((node) => {
+		const at = ['x', 'y', 'z'].map((k) => num(under(node, 'Position', k)));
+		const size = ['x', 'y', 'z'].map((k) => num(under(node, 'Size', k)));
+		// A negative size runs back from the position.
+		return { node, at: at.map((p, i) => (size[i]! < 0 ? p + size[i]! + 1 : p)), size: size.map(Math.abs) };
+	});
+	const low = [0, 1, 2].map((i) => Math.min(...regions.map((r) => r.at[i]!)));
+	return regions.map((r) => ({ ...r, at: r.at.map((p, i) => p - low[i]!) }));
 }
 
 export function readStructure(root: NbtNode): Structure | undefined {
@@ -100,19 +112,13 @@ export function readStructure(root: NbtNode): Structure | undefined {
 		return { size, palette, blocks, entities: under(root, 'structure', 'entities')?.children?.length ?? 0, kind };
 	}
 	if (kind === 'Litematica schematic') {
-		const regions = child(root, 'Regions')!.children!.map((r) => {
-			const at = ['x', 'y', 'z'].map((k) => num(under(r, 'Position', k)));
-			const size = ['x', 'y', 'z'].map((k) => num(under(r, 'Size', k)));
-			// A negative size runs back from the position.
-			return { node: r, from: at.map((p, i) => (size[i]! < 0 ? p + size[i]! + 1 : p)), size: size.map(Math.abs) };
-		});
+		const regions = regionsOf(root);
 		if (!regions.length) throw new Error('The structure is empty');
-		const low = [0, 1, 2].map((i) => Math.min(...regions.map((r) => r.from[i]!)));
-		const size = [0, 1, 2].map((i) => Math.max(...regions.map((r) => r.from[i]! + r.size[i]!)) - low[i]!) as [number, number, number];
+		const size = [0, 1, 2].map((i) => Math.max(...regions.map((r) => r.at[i]! + r.size[i]!))) as [number, number, number];
 		const blocks = grid(...size);
 		const palette: BlockState[] = [];
 		let entities = 0;
-		for (const { node, from, size: own } of regions) {
+		for (const { node, at, size: own } of regions) {
 			const start = palette.length;
 			palette.push(...(child(node, 'BlockStatePalette')?.children?.map(stateOf) ?? []));
 			const count = palette.length - start;
@@ -128,7 +134,7 @@ export function readStructure(root: NbtNode): Structure | undefined {
 				words[i * 2 + 1] = Number(u >> 32n);
 			});
 			const mask = 2 ** bits - 1;
-			const [ox, oy, oz] = from.map((f, i) => f - low[i]!) as [number, number, number];
+			const [ox, oy, oz] = at as [number, number, number];
 			const [w, h, l] = own as [number, number, number];
 			for (let i = 0; i < w * h * l; i++) {
 				const bit = i * bits;

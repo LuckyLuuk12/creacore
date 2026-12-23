@@ -1,5 +1,5 @@
 import NotebookText from '@lucide/svelte/icons/notebook-text';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { freePath, writeText } from '#lib/app/native-project.ts';
 import { fileDocument, textDocument, textSession } from '#lib/modules/text-files/index.ts';
 import { TextFileModel } from '#lib/modules/text-files/model.svelte.ts';
@@ -17,15 +17,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 }
 
 /** Jupyter notebooks: text, code and its results. Nothing in one runs by itself. */
-export const notebooksModule: ModuleDefinition = {
-	id: 'notebooks',
-	name: 'Notebooks',
-	category: 'Editors',
-	description: 'Read and write Jupyter notebooks (.ipynb), and run their Python cells with the Python of this computer.',
-	enabledByDefault: false,
-	suggestFor: { files: ['ipynb'] },
-	dependencies: ['text-files', 'markdown'],
-
+export const notebooksParts: ModuleParts = {
 	register({ app, subscriptions: subs, id }) {
 		subs.add(
 			app.settings.register([

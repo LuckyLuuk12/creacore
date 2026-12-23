@@ -74,3 +74,12 @@ describe('terminal text', () => {
 		expect(plainText('\x1b[1;32mok\x1b[0m \x1b]0;t\x07x')).toBe('ok x');
 	});
 });
+
+describe('names for suggestions', () => {
+	it('finds what a cell names', async () => {
+		const { namesIn } = await import('./suggest');
+		const found = namesIn('import numpy as np, os.path\nfrom math import sqrt as root, pi\ntotal: int = 3\na, b = 1, 2\nif a == b: pass\nasync def go(x):\n\tpass\nclass Car: ...\nfor row in rows:\n\tpass\nwith open("f") as file:\n\tpass');
+		expect([...found.keys()].sort()).toEqual(['Car', 'a', 'b', 'file', 'go', 'np', 'os', 'pi', 'root', 'row', 'total'].sort());
+		expect(found.get('go')).toBe('function');
+	});
+});

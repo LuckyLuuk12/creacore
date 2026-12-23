@@ -15,7 +15,8 @@
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import { nameOf, toSnbt, type NbtNode, type Type } from './nbt';
 	import type { NbtModel } from './nbt-model.svelte';
-	import { structureKind } from './structure';
+	import { canReplace, replaceBlocks } from './replace';
+	import { structureKind, type BlockState } from './structure';
 
 	/** Minecraft's data as a tree, and as a building when it is one. */
 	let { editor }: EditorProps = $props();
@@ -61,6 +62,16 @@
 			return false;
 		}
 	}
+	function replace(from: string, to: BlockState) {
+		try {
+			const change = model.root && replaceBlocks(model.root, from, to);
+			if (!change) return;
+			model.change(change);
+			app.documents.notifyContentChanged(editor.document);
+		} catch (error) {
+			app.notifications.warn('The blocks could not be replaced', error instanceof Error ? error.message : String(error));
+		}
+	}
 	function step(back: boolean) {
 		if (model.step(back)) app.documents.notifyContentChanged(editor.document);
 	}
@@ -94,13 +105,13 @@
 					<IconButton icon={ListTree} size={15} label="Tree" text="Tree" display="both" active={view === 'tree'} onclick={() => (chosen = 'tree')} />
 				</Hideable>
 			{/if}
+			{#if !model.readOnly}
+				<Hideable id="nbt.history" label="Undo and Redo">
+					<IconButton icon={Undo} size={15} label="Undo" shortcut="Ctrl+Z" onclick={() => step(true)} />
+					<IconButton icon={Redo} size={15} label="Redo" shortcut="Ctrl+Y" onclick={() => step(false)} />
+				</Hideable>
+			{/if}
 			{#if view === 'tree'}
-				{#if !model.readOnly}
-					<Hideable id="nbt.history" label="Undo and Redo">
-						<IconButton icon={Undo} size={15} label="Undo" shortcut="Ctrl+Z" onclick={() => step(true)} />
-						<IconButton icon={Redo} size={15} label="Redo" shortcut="Ctrl+Y" onclick={() => step(false)} />
-					</Hideable>
-				{/if}
 				<Hideable id="nbt.find" label="Find"><div class="search"><SearchInput bind:value={query} placeholder="Find name or value" label="Find name or value" /></div></Hideable>
 				<Hideable id="nbt.copy" label="Copy for Commands"><IconButton icon={Clipboard} size={15} label="Copy the Selection as Written in Commands (SNBT)" disabled={!model.root} onclick={copy} /></Hideable>
 			{/if}
@@ -112,7 +123,7 @@
 		{#if model.error}<EmptyState title="This file could not be read">{model.error}</EmptyState>
 		{:else if !model.root}<p class="wait">Loading…</p>
 		{:else if view === 'preview'}
-			{#await import('./StructureView.svelte') then { default: StructureView }}<StructureView root={model.root} name={editor.document.title} />{/await}
+			{#await import('./StructureView.svelte') then { default: StructureView }}<StructureView root={model.root} name={editor.document.title} replace={model.readOnly || !canReplace(model.root) ? undefined : replace} onkey={key} />{/await}
 		{:else}
 			<DataTree root={model.root} {query} locked={model.readOnly} {act} types={TYPES} {typesIn} typeName={(n) => nameOf((n as NbtNode).type)} read={(_, text) => new Digits(text)} onkey={key} onselect={(n) => (selected = n as NbtNode)} />
 		{/if}

@@ -1,5 +1,5 @@
 import Piano from '@lucide/svelte/icons/piano';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { basename } from '#lib/core/paths/paths.ts';
 import type { DocumentInit } from '#lib/workspace/documents/document-service.svelte.ts';
 
@@ -15,14 +15,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 const midiDocument = (path: string): DocumentInit => ({ typeId: MIDI_PLAYER, title: basename(path), resource: path, singletonKey: `${MIDI_PLAYER}:${path}` });
 
 /** Shows and plays MIDI files. */
-export const midiModule: ModuleDefinition = {
-	id: 'midi',
-	name: 'MIDI Player',
-	category: 'Editors',
-	description: 'Shows MIDI files as a piano roll and plays them with simple sounds, each instrument to be heard alone or left out.',
-	enabledByDefault: false,
-	suggestFor: { files: ['mid', 'midi'] },
-
+export const midiParts: ModuleParts = {
 	register({ app, subscriptions: subs, id }) {
 		const category = 'MIDI';
 		subs.add(

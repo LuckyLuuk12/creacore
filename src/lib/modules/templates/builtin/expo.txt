@@ -1,0 +1,159 @@
+=== creacore-template.json
+{
+	"name": "React Native App",
+	"description": "An app for Android and iOS with Expo and TypeScript. Try it on your own phone with Expo Go.",
+	"category": "Apps",
+	"icon": "smartphone",
+	"fields": [
+		{ "id": "name", "label": "Name", "default": "My App" },
+		{ "id": "pm", "label": "Package manager", "type": "choice", "options": [{ "value": "bun", "label": "Bun" }, { "value": "npm", "label": "npm" }, { "value": "pnpm", "label": "pnpm" }] },
+		{ "id": "app", "label": "App id", "default": "com.example.{{name.flat}}", "pattern": "[a-z][a-z0-9]*(\\.[a-z][a-z0-9]*)+", "message": "Lowercase names with dots between them, such as com.example.myapp.", "help": "The stores know the app by it. It cannot change after the app is published." },
+		{ "id": "web", "label": "Also as a website", "type": "boolean" }
+	],
+	"icons": [
+		{ "path": "assets/icon.png", "size": 1024 },
+		{ "path": "assets/adaptive-icon.png", "size": 1024, "shape": "mark" },
+		{ "path": "assets/favicon.png", "size": 64, "when": "web" }
+	],
+	"commands": [
+		{ "run": "{{pm}} install", "label": "Install the packages" },
+		{ "run": "{{pm}} run start", "label": "Start it", "optional": true }
+	],
+	"folder": "{{name.kebab}}",
+	"open": "App.tsx"
+}
+=== package.json
+{
+	"name": "{{name.kebab}}",
+	"version": "1.0.0",
+	"private": true,
+	"main": "index.ts",
+	"scripts": {
+		"start": "expo start",
+		"android": "expo start --android",
+		"ios": "expo start --ios"{{#if web}},
+		"web": "expo start --web"{{/if}}
+	},
+	"dependencies": {
+		"expo": "~58.1.5",
+		"expo-status-bar": "~58.0.6",
+		"react": "19.3.0",
+{{#if web}}
+		"react-dom": "19.3.0",
+{{/if}}
+		"react-native": "0.88.2"{{#if web}},
+		"react-native-web": "~0.21.4"{{/if}}
+	},
+	"devDependencies": {
+		"@types/react": "~19.3.0",
+		"typescript": "~6.0.3"
+	}
+}
+=== app.json
+{
+	"expo": {
+		"name": "{{name.json}}",
+		"slug": "{{name.kebab}}",
+		"version": "1.0.0",
+		"orientation": "portrait",
+		"icon": "./assets/icon.png",
+		"userInterfaceStyle": "automatic",
+		"ios": {
+			"supportsTablet": true,
+			"bundleIdentifier": "{{app}}"
+		},
+		"android": {
+			"package": "{{app}}",
+			"adaptiveIcon": {
+				"foregroundImage": "./assets/adaptive-icon.png",
+				"backgroundColor": "#2f6feb"
+			}
+		}{{#if web}},
+		"web": {
+			"favicon": "./assets/favicon.png"
+		}{{/if}}
+	}
+}
+=== tsconfig.json
+{
+	"extends": "expo/tsconfig.base",
+	"compilerOptions": {
+		"strict": true
+	}
+}
+=== index.ts
+import { registerRootComponent } from 'expo';
+
+import App from './App';
+
+registerRootComponent(App);
+=== App.tsx
+import { StatusBar } from 'expo-status-bar';
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+export default function App() {
+	const [count, setCount] = useState(0);
+	return (
+		<View style={styles.container}>
+			<Text style={styles.title}>{"{{name.json}}"}</Text>
+			<Text>Change App.tsx to begin.</Text>
+			<Pressable style={styles.button} onPress={() => setCount(count + 1)}>
+				<Text style={styles.label}>Pressed {count} times</Text>
+			</Pressable>
+			<StatusBar style="auto" />
+		</View>
+	);
+}
+
+const styles = StyleSheet.create({
+	container: {
+		flex: 1,
+		alignItems: 'center',
+		justifyContent: 'center',
+		gap: 16,
+		backgroundColor: '#fff'
+	},
+	title: {
+		fontSize: 28,
+		fontWeight: '600'
+	},
+	button: {
+		paddingHorizontal: 20,
+		paddingVertical: 12,
+		borderRadius: 10,
+		backgroundColor: '#2f6feb'
+	},
+	label: {
+		color: '#fff'
+	}
+});
+=== .gitignore
+node_modules/
+
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+.kotlin/
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+.metro-health-check*
+
+.DS_Store
+.env*.local
+*.tsbuildinfo
+
+# Made by Expo when it builds the app.
+/ios
+/android
+=== README.md
+# {{name}}
+
+- `{{pm}} install` once, and after changes in `package.json`.
+- `{{pm}} run start` shows a QR code. Scan it with Expo Go on your phone, or press `a` for an Android emulator.
+- Add packages with `npx expo install <name>`: it picks the version that fits.

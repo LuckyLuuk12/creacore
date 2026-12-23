@@ -1,9 +1,12 @@
 <script lang="ts">
+	import ArrowLeftRight from '@lucide/svelte/icons/arrow-left-right';
 	import Camera from '@lucide/svelte/icons/camera';
+	import Download from '@lucide/svelte/icons/download';
 	import ImageIcon from '@lucide/svelte/icons/image';
 	import ImageOff from '@lucide/svelte/icons/image-off';
 	import List from '@lucide/svelte/icons/list';
 	import Maximize from '@lucide/svelte/icons/maximize';
+	import { DropdownMenu } from 'bits-ui';
 	import { onMount } from 'svelte';
 	import * as THREE from 'three';
 	import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -19,11 +22,19 @@
 	import type { NbtNode } from './nbt';
 	import { colourOf } from './shapes';
 	import { makeSheet } from './sheet';
-	import { countBlocks, isAir, readStructure, type Structure } from './structure';
+	import { FORMATS, type Format } from './formats';
+	import { countBlocks, isAir, parseState, readStructure, type BlockState, type Structure } from './structure';
 	import { openAssets, type Assets } from './textures';
 
 	/** A saved building in 3D: turn it, look inside layer by layer, and see what it is made of. */
-	let { root, name }: { root: NbtNode; name: string } = $props();
+	interface Props {
+		root: NbtNode;
+		name: string;
+		/** Puts another block where one is; undefined when this file cannot be changed. */
+		replace?: (from: string, to: BlockState) => void;
+		onkey?: (event: KeyboardEvent) => boolean;
+	}
+	let { root, name, replace, onkey }: Props = $props();
 	const app = getApp();
 	const textures = $derived(app.settings.get('nbt.textures'));
 	const list = $derived(app.settings.get('nbt.blockList'));
@@ -57,8 +68,8 @@
 	let failure = $state<string>();
 	let busy = $state(true);
 	let cut = $state(false);
-	let picked = $state.raw<{ text: string; at: string }>();
-	let ready = $state.raw<{ structure: Structure; shapes: (BlockShape | undefined)[]; places: Map<string, Place>; plain: Place; textured: boolean }>();
+	let picked = $state.raw<{ block: string; text: string; at: string }>();
+	let ready = $state.raw<{ structure: Structure; shapes: (BlockShape | undefined)[]; places: Map<string, Place>; plain: Place; textured: boolean; sheet: HTMLCanvasElement }>();
 
 	const solid = new THREE.MeshBasicMaterial({ vertexColors: true, alphaTest: 0.3 });
 	const clear = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false });
@@ -98,7 +109,7 @@
 			// Water of the game is see-through by itself.
 			clear.opacity = places.size ? 0.85 : 0.5;
 			const again = ready?.structure === s;
-			ready = { structure: s, shapes, places, plain, textured: places.size > 0 };
+			ready = { structure: s, shapes, places, plain, textured: places.size > 0, sheet: canvas };
 			failure = undefined;
 			if (!again) picked = undefined;
 		})()
@@ -177,7 +188,7 @@
 			if (n >= 0 && shapes[n]) {
 				const { name: block, properties } = s.palette[n]!;
 				const state = Object.entries(properties).map(([k, v]) => `${k}=${v}`).join(', ');
-				picked = { text: block + (state ? ` (${state})` : ''), at: `${cell[0]}, ${cell[1]}, ${cell[2]}` };
+				picked = { block, text: block + (state ? ` (${state})` : ''), at: `${cell[0]}, ${cell[1]}, ${cell[2]}` };
 				return;
 			}
 			const axis = next[0]! <= next[1]! && next[0]! <= next[2]! ? 0 : next[1]! <= next[2]! ? 1 : 2;
@@ -186,6 +197,7 @@
 		}
 	}
 	let down: [number, number] | undefined;
+	let view: HTMLDivElement;
 
 	onMount(() => {
 		let made: THREE.WebGLRenderer;
@@ -253,15 +265,54 @@
 			invalidate();
 		}
 	}
+	let exporting = $state(false);
+	/** The layers that are shown, as a file for other 3D programs. */
+	async function exportAs(format: Format) {
+		if (!ready || exporting) return;
+		exporting = true;
+		try {
+			const { exportStructure } = await import('./export3d');
+			const { file, cut: short } = await exportStructure(ready, low, high, format);
+			const saved = await saveFile('Export', `${stem(name)}.${format}`, { name: FORMATS[format].name, extensions: [format] }, file);
+			if (saved && short) app.notifications.warn(`Saved "${basename(saved)}", but not whole`, 'It is too large for one file. Export some layers at a time.');
+			else if (saved) app.notifications.success(`Saved "${basename(saved)}"`);
+		} catch (error) {
+			app.reportError(error, 'Could not export the structure');
+		} finally {
+			exporting = false;
+		}
+	}
+	/** Asks which block comes in the place of all of one kind. */
+	async function replaceAll(from: string) {
+		if (!replace) return;
+		const { gameIds } = await import('#lib/modules/datapacks/ids.ts');
+		const here = counts.map((c) => c.name);
+		const all = (await gameIds()).block.filter((b) => !here.includes(b) && !isAir(b));
+		const items = [{ id: 'air', label: 'Nothing (air)' }, ...here.filter((b) => b !== from).map((b) => ({ id: b, label: words(b), description: `${b}, also in this structure` })), ...all.map((b) => ({ id: b, label: words(b), description: b }))];
+		const count = counts.find((c) => c.name === from)?.count ?? 0;
+		const choice = await app.quickInput.show({
+			placeholder: `Replace all ${words(from)} (${count.toLocaleString()}) with`,
+			matchOnDescription: true,
+			items: (value) => {
+				const typed = value.trim().toLowerCase();
+				const own = /^([a-z0-9_.-]+:)?[a-z0-9_./-]+(\[[a-z0-9_]+=[a-z0-9_]+(,\s*[a-z0-9_]+=[a-z0-9_]+)*\])?$/.test(typed) && /[:[]/.test(typed);
+				return { items: own ? [{ id: typed, label: typed, description: 'as typed' }, ...items] : items, query: value, emptyMessage: 'Not in the list. Type its full name, such as mod:block or oak_log[axis=x].' };
+			}
+		});
+		if (!choice) return;
+		picked = undefined;
+		replace(from, parseState(choice.id));
+	}
 	const words = (id: string) => id.replace(/^.*:/, '').replace(/_/g, ' ');
 	/** As players count: stacks of 64. */
 	const stacks = (n: number) => (n < 64 ? '' : `${Math.floor(n / 64)} × 64${n % 64 ? ` + ${n % 64}` : ''}`);
 </script>
 
-<div class="view">
+<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+<div class="view" role="group" aria-label="Structure" tabindex="-1" bind:this={view} onkeydown={(e) => onkey?.(e)}>
 	<div class="stage">
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
-		<div class="canvas" bind:this={host} onpointerdown={(e) => (down = [e.clientX, e.clientY])} onpointerup={(e) => down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4 && pick(e)}></div>
+		<div class="canvas" bind:this={host} onpointerdown={(e) => ((down = [e.clientX, e.clientY]), view.focus({ preventScroll: true }))} onpointerup={(e) => down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 4 && pick(e)}></div>
 		{#if made.failure || failure}<div class="message"><EmptyState title="This structure could not be shown">{made.failure ?? failure}</EmptyState></div>
 		{:else if structure}
 			<div class="tools">
@@ -269,6 +320,16 @@
 				<IconButton icon={ImageIcon} size={15} label={textures ? `Textures: ${basename(textures)}. Choose others…` : 'Choose Textures (a Minecraft .jar or a Resource Pack)'} active={!!ready?.textured} onclick={chooseTextures} />
 				{#if textures}<IconButton icon={ImageOff} size={15} label="Plain Colours" onclick={() => app.settings.set('nbt.textures', '')} />{/if}
 				<IconButton icon={Camera} size={15} label="Save a Picture" onclick={savePicture} />
+				<DropdownMenu.Root>
+					<DropdownMenu.Trigger>
+						{#snippet child({ props })}<IconButton {...props} icon={Download} size={15} label="Export the Shown Layers for Other 3D Programs" disabled={!ready || exporting} />{/snippet}
+					</DropdownMenu.Trigger>
+					<DropdownMenu.Portal>
+						<DropdownMenu.Content class="cc-menu-content" sideOffset={4} align="start" collisionPadding={8}>
+							{#each Object.entries(FORMATS) as [format, { label }] (format)}<DropdownMenu.Item class="cc-menu-item" onSelect={() => exportAs(format as Format)}><span class="cc-menu-label">{label}…</span></DropdownMenu.Item>{/each}
+						</DropdownMenu.Content>
+					</DropdownMenu.Portal>
+				</DropdownMenu.Root>
 				<IconButton icon={List} size={15} label="List of Blocks" active={list} onclick={() => app.settings.set('nbt.blockList', !list)} />
 			</div>
 			{#if height > 1}
@@ -277,7 +338,7 @@
 					<label class="only"><input type="checkbox" bind:checked={single} />Only this one</label>
 				</div>
 			{/if}
-			{#if picked}<p class="picked"><b>{picked.text}</b> at {picked.at}</p>{/if}
+			{#if picked}<p class="picked"><b>{picked.text}</b> at {picked.at}{#if replace}<IconButton icon={ArrowLeftRight} size={13} label="Replace All of These" onclick={() => replaceAll(picked!.block)} />{/if}</p>{/if}
 			{#if busy}<p class="busy">Loading…</p>{:else if cut}<p class="busy">Too large to show whole: the top is left out. Show fewer layers.</p>{/if}
 		{/if}
 	</div>
@@ -285,7 +346,7 @@
 		<div class="list">
 			<p>{structure.kind}, {structure.size.join(' × ')}<br />{total.toLocaleString()} blocks{structure.entities ? `, ${structure.entities.toLocaleString()} entities` : ''}</p>
 			<ul>
-				{#each counts as c (c.name)}<li title={stacks(c.count) || undefined}><span class="swatch" style:background="#{colourOf(c.name).toString(16).padStart(6, '0')}"></span><span class="name">{words(c.name)}</span><span class="count">{c.count.toLocaleString()}</span></li>{/each}
+				{#each counts as c (c.name)}<li title={stacks(c.count) || undefined}><span class="swatch" style:background="#{colourOf(c.name).toString(16).padStart(6, '0')}"></span><span class="name">{words(c.name)}</span><span class="count">{c.count.toLocaleString()}</span>{#if replace}<IconButton icon={ArrowLeftRight} size={12} label="Replace {words(c.name)}" onclick={() => replaceAll(c.name)} />{/if}</li>{/each}
 			</ul>
 		</div>
 	{/if}
@@ -295,6 +356,14 @@
 	.view {
 		display: flex;
 		height: 100%;
+	}
+	.view:focus {
+		outline: none;
+	}
+	.picked {
+		display: flex;
+		align-items: center;
+		gap: 5px;
 	}
 	.stage {
 		position: relative;

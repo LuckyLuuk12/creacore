@@ -4,6 +4,8 @@
 	import AlignEndH from '@lucide/svelte/icons/align-end-horizontal';
 	import AlignEndV from '@lucide/svelte/icons/align-end-vertical';
 	import AlignStartH from '@lucide/svelte/icons/align-start-horizontal';
+	import SpreadH from '@lucide/svelte/icons/align-horizontal-distribute-center';
+	import SpreadV from '@lucide/svelte/icons/align-vertical-distribute-center';
 	import AlignStartV from '@lucide/svelte/icons/align-start-vertical';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -24,6 +26,10 @@
 	import Slash from '@lucide/svelte/icons/slash';
 	import Spline from '@lucide/svelte/icons/spline';
 	import Square from '@lucide/svelte/icons/square';
+	import Exclude from '@lucide/svelte/icons/squares-exclude';
+	import Intersect from '@lucide/svelte/icons/squares-intersect';
+	import Subtract from '@lucide/svelte/icons/squares-subtract';
+	import Unite from '@lucide/svelte/icons/squares-unite';
 	import Trash from '@lucide/svelte/icons/trash-2';
 	import Type from '@lucide/svelte/icons/type';
 	import Ungroup from '@lucide/svelte/icons/ungroup';
@@ -41,11 +47,13 @@
 	import SplitEditor from '#lib/modules/text-files/SplitEditor.svelte';
 	import Hideable from '#lib/shell/customize/Hideable.svelte';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
+	import { combine, type Combination } from './combine';
 	import {
 		change,
 		current,
 		duplicate,
 		group,
+		handDown,
 		inOrder,
 		insert,
 		isGroup,
@@ -67,6 +75,7 @@
 		setNodes,
 		setPage,
 		setText,
+		setTransform,
 		textOf,
 		transformOf,
 		ungroup,
@@ -75,8 +84,10 @@
 		type Order,
 		type Source
 	} from './drawing';
+	import GradientBar from './GradientBar.svelte';
+	import { css, dropUnused, gradientAt, placement, readGradient, setGradient, target, type Gradient, type Paint } from './gradients';
 	import { svgToPng } from './png';
-	import { applyTo, around, fromNodes, IDENTITY, invert, multiply, rotation, scaling, short, smooth, splitAfter, translation, writePath, writeTransform, type Box, type Matrix, type Point, type Subpath } from './path';
+	import { applyTo, around, fromNodes, IDENTITY, invert, parsePath, toNodes, transformPath, multiply, rotation, scaling, short, smooth, splitAfter, translation, writePath, writeTransform, type Box, type Matrix, type Point, type Subpath } from './path';
 
 	let { editor }: EditorProps = $props();
 	const app = getApp();
@@ -285,6 +296,7 @@
 
 	function follow(event: PointerEvent, move: (e: PointerEvent) => void, end: (cancelled: boolean, e: PointerEvent) => void) {
 		busy = true;
+		stage?.focus({ preventScroll: true });
 		const own = (fn: (e: PointerEvent) => void) => (e: PointerEvent) => e.pointerId === event.pointerId && fn(e);
 		const onmove = own(move);
 		const stop = (cancelled: boolean) => (e: PointerEvent) => {
@@ -838,6 +850,63 @@
 		});
 		commit(() => changes.forEach(([el, m]) => change(el, m)));
 	}
+	/** The same room between them; the outer two stay. */
+	function distribute(axis: 'x' | 'y') {
+		const size = axis === 'x' ? 'width' : 'height';
+		const list = inOrder(selection)
+			.map((el) => ({ el, box: pageBox(el)! }))
+			.filter((i) => i.box)
+			.sort((a, b) => a.box[axis] + a.box[size] / 2 - b.box[axis] - b.box[size] / 2);
+		if (list.length < 3) return;
+		const [first, last] = [list[0]!.box, list.at(-1)!.box];
+		const room = (last[axis] + last[size] - first[axis] - list.reduce((n, i) => n + i.box[size], 0)) / (list.length - 1);
+		let at = first[axis];
+		const changes = list.map(({ el, box }) => {
+			const by = at - box[axis];
+			at += box[size] + room;
+			return [el, each([el], translation(axis === 'x' ? by : 0, axis === 'y' ? by : 0)).get(el)!] as const;
+		});
+		commit(() => changes.forEach(([el, m]) => change(el, m)));
+	}
+
+	/** The filled shapes in an object; undefined when some of it has no outline (text, pictures). */
+	function shapesIn(el: Element): Element[] | undefined {
+		if (!isGroup(el)) return outline(el) === undefined ? undefined : [el];
+		const parts = objectsIn(el).map(shapesIn);
+		return parts.includes(undefined) ? undefined : parts.flatMap((p) => p!);
+	}
+	const combinable = $derived((void revision, selection.length > 1 && selection.every((el) => shapesIn(el)?.length)));
+	const NAMES: Record<Combination, string> = { union: 'Unite', subtract: 'Subtract', intersect: 'Intersect', exclude: 'Exclude' };
+	/** Makes one shape of several, which looks like the lowest of them. */
+	function combineAll(how: Combination) {
+		if (!combinable) return;
+		const list = inOrder(selection);
+		const lowest = list[0]!;
+		const like = shapesIn(lowest)![0]!;
+		const home = matrixOf(like);
+		const back = invert(home);
+		if (!back) return;
+		try {
+			const parts = list.map((el) => shapesIn(el)!.map((s) => ({ path: transformPath(parsePath(outline(s)!), multiply(back, matrixOf(s))), evenOdd: !!drawn.get(s) && getComputedStyle(drawn.get(s)!).fillRule === 'evenodd' })));
+			const path = combine(parts, how);
+			if (!path.length) return void app.notifications.info(`${NAMES[how]} leaves nothing`, 'The shapes stay as they are.');
+			const place = multiply(invert(parentMatrix(lowest)) ?? IDENTITY, home);
+			commit(() => {
+				if (like !== lowest) {
+					for (let g = like.parentElement!; ; g = g.parentElement!) {
+						handDown(g, like);
+						if (g === lowest) break;
+					}
+					lowest.replaceWith(like);
+					setTransform(like, place);
+				}
+				for (const el of list.slice(1)) removeElement(el);
+				return [setNodes(like, toNodes(path))];
+			});
+		} catch (e) {
+			app.notifications.warn('These shapes cannot be combined', nativeErrorMessage(e));
+		}
+	}
 	function resizeTo(side: 'x' | 'y' | 'width' | 'height', value: number) {
 		if (!bounds || !Number.isFinite(value)) return;
 		if (side === 'x') return nudge(value - bounds.x, 0);
@@ -974,13 +1043,94 @@
 	function paint(which: 'fill' | 'stroke', value: string) {
 		look[which] = value;
 		if (!selection.length) return;
-		commit(() => {
+		commit((s) => {
+			const before = painting(selection).map((el) => paintOf(el, which));
 			for (const el of selection) {
 				setLook(el, which, value);
 				if (which === 'stroke' && value !== 'none' && !styles?.width) setLook(el, 'stroke-width', String(look.width));
 			}
+			for (const b of new Set(before)) if (target(b)) dropUnused(s.document, b);
 		});
 	}
+	// ---- gradients ---------------------------------------------------------------------------
+
+	const stopLook = (stop: Element) => {
+		const s = drawn.get(stop) && getComputedStyle(drawn.get(stop)!);
+		return { color: hex(s?.stopColor || stop.getAttribute('stop-color') || '#000000') ?? '#000000', opacity: Number(s?.stopOpacity || stop.getAttribute('stop-opacity') || 1) };
+	};
+	const gradientOf = (which: Paint): Gradient | undefined => {
+		const el = source && gradientAt(source.document, styles?.[which]);
+		return el && readGradient(el, page, stopLook);
+	};
+	const gradients = $derived((void revision, void painted, { fill: gradientOf('fill'), stroke: gradientOf('stroke') }));
+	const kindOf = (which: Paint) => {
+		const value = selection.length ? (styles?.[which] ?? 'none') : look[which];
+		return value === 'none' ? 'none' : gradients[which]?.kind ?? (value.startsWith('url') ? 'other' : 'color');
+	};
+	/** The shapes that are painted: each has a gradient of its own. */
+	const painting = (els: readonly Element[]): Element[] => els.flatMap((el) => (isGroup(el) ? painting(objectsIn(el)) : [el]));
+	const paintOf = (el: Element, which: Paint) => (drawn.get(el) ? getComputedStyle(drawn.get(el)!)[which] : undefined);
+	const paintGradient = (which: Paint, g: Gradient) =>
+		commit(() => {
+			for (const el of painting(selection)) {
+				setGradient(el, which, paintOf(el, which), g);
+				if (which === 'stroke' && !styles?.width) setLook(el, 'stroke-width', String(look.width));
+			}
+		});
+	function setKind(which: Paint, kind: string) {
+		const now = gradients[which];
+		if (kind === 'none') return paint(which, 'none');
+		if (kind === 'color') return paint(which, now?.stops[0]?.color ?? hex(styles?.[which] ?? '') ?? '#4c8dff');
+		if (kind !== 'linear' && kind !== 'radial') return;
+		const color = hex(styles?.[which] ?? '') ?? '#4c8dff';
+		const stops = now?.stops.length ? now.stops : [{ at: 0, color, opacity: 1 }, { at: 1, color: color === '#ffffff' ? '#4c8dff' : '#ffffff', opacity: 1 }];
+		paintGradient(which, { kind, inBox: true, transform: IDENTITY, stops, ...(kind === 'linear' ? { from: { x: 0, y: 0.25 }, to: { x: 1, y: 0.25 } } : { from: { x: 0.5, y: 0.5 }, to: { x: 0.85, y: 0.15 } }) });
+	}
+
+	/** The ends of the gradient of a single shape, to drag in the drawing. */
+	let pulling = $state.raw<Gradient>();
+	const ends = $derived.by(() => {
+		void painted;
+		const el = selection[0];
+		if (selection.length !== 1 || !el || isGroup(el) || tool !== 'select' || locked) return undefined;
+		const which: Paint | undefined = gradients.fill ? 'fill' : gradients.stroke ? 'stroke' : undefined;
+		const box = which && boxOf(el);
+		if (!box || (gradients[which!]!.inBox && (!box.width || !box.height))) return undefined;
+		const g = pulling ?? gradients[which!]!;
+		const m = multiply(matrixOf(el), placement(g, box));
+		return { el, which: which!, g, m, from: toScreen(applyTo(m, g.from)), to: toScreen(applyTo(m, g.to)) };
+	});
+	function endDown(event: PointerEvent, end: 'from' | 'to') {
+		if (event.button !== 0 || !ends) return;
+		event.stopPropagation();
+		event.preventDefault();
+		const { el, which, g, m } = ends;
+		const back = invert(m);
+		const on = drawn.get(gradientAt(source!.document, paintOf(el, which))!);
+		if (!back) return;
+		const show = (now: Gradient) => {
+			const set = (names: Record<string, number>) => Object.entries(names).forEach(([n, v]) => on?.setAttribute(n, String(v)));
+			if (now.kind === 'linear') set({ x1: now.from.x, y1: now.from.y, x2: now.to.x, y2: now.to.y });
+			else set({ cx: now.from.x, cy: now.from.y, fx: (now.focus ?? now.from).x, fy: (now.focus ?? now.from).y, r: Math.hypot(now.to.x - now.from.x, now.to.y - now.from.y) });
+		};
+		follow(
+			event,
+			(e) => {
+				const p = applyTo(back, toPage(e.clientX, e.clientY));
+				// Moving the middle of a round one takes its edge along.
+				const edge = g.kind === 'radial' && end === 'from' ? { to: { x: g.to.x + p.x - g.from.x, y: g.to.y + p.y - g.from.y }, ...(g.focus && { focus: { x: g.focus.x + p.x - g.from.x, y: g.focus.y + p.y - g.from.y } }) } : {};
+				pulling = { ...g, ...edge, [end]: p };
+				show(pulling);
+			},
+			(cancelled) => {
+				const next = pulling;
+				pulling = undefined;
+				if (next && !cancelled) paintGradient(which, next);
+				else show(g);
+			}
+		);
+	}
+
 	const dash = $derived(!styles || styles.dash === 'none' ? 'solid' : styles.dash.split(/[\s,]+/).map(parseFloat)[0]! <= (styles.width || 1) * 1.5 ? 'dotted' : 'dashed');
 	const setDash = (kind: string) => {
 		const w = styles?.width || 1;
@@ -1017,7 +1167,9 @@
 	let naming = $state.raw<Element>();
 
 	let panelChoice = $state<boolean>();
-	const panel = $derived(panelChoice ?? width > 520);
+	/** With the panel: what is left beside it would change with it. */
+	let room = $state(0);
+	const panel = $derived(panelChoice ?? room > 600);
 
 	async function savePng() {
 		if (!source) return;
@@ -1045,12 +1197,20 @@
 	{@const value = selection.length ? (styles?.[which] ?? 'none') : look[which]}
 	<div class="row">
 		<span class="name">{label}</span>
-		<label class="swatch" class:none={value === 'none'} class:special={value.startsWith('url')} style:--c={hex(value)} title={value.startsWith('url') ? 'A gradient or pattern' : value}>
+		<label class="swatch" class:none={value === 'none'} class:special={value.startsWith('url') && !gradients[which]} style:--c={gradients[which] && selection.length ? css(gradients[which]!.stops) : hex(value)} title={value.startsWith('url') ? 'A gradient or pattern' : value}>
 			<input type="color" list="cc-palette" value={hex(value) ?? '#4c8dff'} disabled={locked} onchange={(e) => paint(which, e.currentTarget.value)} aria-label={label} />
 		</label>
-		<span class="grow value">{value === 'none' ? 'None' : value.startsWith('url') ? 'Gradient' : hex(value)}</span>
-		<Button size="sm" variant="ghost" disabled={locked || value === 'none'} onclick={() => paint(which, 'none')}>None</Button>
+		<span class="grow value">{value === 'none' ? 'None' : value.startsWith('url') ? '' : hex(value)}</span>
+		{#if selection.length}
+			<Select small label={`${label} kind`} value={kindOf(which)} placeholder="Pattern" disabled={locked} options={[{ value: 'none', label: 'None' }, { value: 'color', label: 'Colour' }, { value: 'linear', label: 'Gradient' }, { value: 'radial', label: 'Round Gradient' }]} onchange={(k) => setKind(which, k)} />
+		{:else}
+			<Button size="sm" variant="ghost" disabled={locked || value === 'none'} onclick={() => paint(which, 'none')}>None</Button>
+		{/if}
 	</div>
+	{#if selection.length && gradients[which]}
+		{@const g = gradients[which]!}
+		<GradientBar stops={g.stops} disabled={locked} onchange={(stops) => paintGradient(which, { ...g, stops })} />
+	{/if}
 {/snippet}
 
 <SplitEditor {editor} id="vector" label="Drawing Toolbar" viewIcon={PenTool} viewLabel="Drawing" edits>
@@ -1080,7 +1240,7 @@
 		<IconButton icon={PanelRight} size={15} label="Objects and Properties" active={panel} onclick={() => (panelChoice = !panel)} />
 	{/snippet}
 	{#snippet view()}
-		<div class="vector" class:narrow={width > 0 && width < 420}>
+		<div class="vector" class:narrow={room > 0 && room < 460} bind:clientWidth={room}>
 			{#if !locked}
 				<div class="strip" role="toolbar" aria-label="Drawing tools" aria-orientation="vertical">
 					{#each TOOLS as t (t.id)}
@@ -1164,6 +1324,14 @@
 									<rect class="handle" x={p.x - 4.5} y={p.y - 4.5} width="9" height="9" style:cursor={{ n: 'ns', s: 'ns', e: 'ew', w: 'ew', nw: 'nwse', se: 'nwse', ne: 'nesw', sw: 'nesw' }[h] + '-resize'} onpointerdown={(e) => sizeDown(e, h)} />
 								{/if}
 							{/each}
+							{#if ends}
+								<line class="stem ends" x1={ends.from.x} y1={ends.from.y} x2={ends.to.x} y2={ends.to.y} />
+								{#each ['from', 'to'] as const as end (end)}
+									{@const stop = ends.g.stops.at(end === 'from' ? 0 : -1)}
+									<!-- svelte-ignore a11y_no_static_element_interactions -->
+									<circle class="end" cx={ends[end].x} cy={ends[end].y} r="7" fill={stop?.color ?? '#000'} onpointerdown={(e) => endDown(e, end)}><title>{end === 'from' ? (ends.g.kind === 'radial' ? 'Middle of the gradient' : 'Start of the gradient') : ends.g.kind === 'radial' ? 'Edge of the gradient' : 'End of the gradient'}</title></circle>
+								{/each}
+							{/if}
 							{#if turned !== undefined}<text class="angle" x={knob.x + 12} y={knob.y}>{turned}°</text>{/if}
 						{/if}
 					{/if}
@@ -1231,8 +1399,20 @@
 							<IconButton icon={AlignCenterH} size={15} label="Centre Vertically" onclick={() => align('middle')} />
 							<IconButton icon={AlignEndH} size={15} label="Align Bottom" onclick={() => align('bottom')} />
 						</div>
+						{#if combinable}
+							<div class="row wrap">
+								<IconButton icon={Unite} size={15} label="Unite: One Shape of All" onclick={() => combineAll('union')} />
+								<IconButton icon={Subtract} size={15} label="Subtract the Upper from the Lowest" onclick={() => combineAll('subtract')} />
+								<IconButton icon={Intersect} size={15} label="Intersect: Only Where All Overlap" onclick={() => combineAll('intersect')} />
+								<IconButton icon={Exclude} size={15} label="Exclude: Only Where They Do Not Overlap" onclick={() => combineAll('exclude')} />
+							</div>
+						{/if}
 						<div class="row wrap">
 							<Button size="sm" onclick={() => arrange('front')}>To Front</Button><Button size="sm" onclick={() => arrange('back')}>To Back</Button>
+							{#if selection.length > 2}
+								<IconButton icon={SpreadH} size={15} label="Same Room Between, Left to Right" onclick={() => distribute('x')} />
+								<IconButton icon={SpreadV} size={15} label="Same Room Between, Top to Bottom" onclick={() => distribute('y')} />
+							{/if}
 						</div>
 					{/if}
 					<h3>Objects</h3>
@@ -1375,6 +1555,17 @@
 	}
 	.stem {
 		stroke: var(--cc-accent);
+	}
+	.ends {
+		stroke-dasharray: 4 3;
+		pointer-events: none;
+	}
+	.end {
+		stroke: #fff;
+		stroke-width: 2;
+		filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.8));
+		pointer-events: auto;
+		cursor: move;
 	}
 	.draft {
 		fill: color-mix(in srgb, var(--cc-accent) 15%, transparent);

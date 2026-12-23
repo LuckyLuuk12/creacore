@@ -1,0 +1,43 @@
+=== creacore-template.json
+{
+	"name": "Datapack",
+	"description": "Functions that run when the pack loads and every tick, for Java Edition.",
+	"category": "Minecraft",
+	"icon": "package",
+	"fields": [
+		{ "id": "name", "label": "Name", "default": "My Datapack" },
+		{ "id": "format", "label": "Minecraft version", "type": "version", "source": "datapack", "options": [{ "value": "129", "label": "26.4" }] },
+		{ "id": "space", "label": "Namespace", "default": "{{name.snake}}", "pattern": "[a-z0-9_.-]+", "message": "Lowercase letters, digits, _, - and dots.", "help": "What stands before the colon: {{space}}:load" },
+		{ "id": "description", "label": "Description", "default": "{{name}}" }
+	],
+	"values": {
+		"functions": [{ "when": "format >= 45", "value": "function" }, { "value": "functions" }]
+	},
+	"icons": [{ "path": "pack.png", "size": 128 }],
+	"open": "data/{{space}}/{{functions}}/load.mcfunction"
+}
+=== pack.mcmeta
+{
+	"pack": {
+		"description": "{{description.json}}",
+{{#if format >= 82}}
+		"min_format": {{format}},
+		"max_format": {{format}}
+{{else}}
+		"pack_format": {{format}}
+{{/if}}
+	}
+}
+=== data/{{space}}/{{functions}}/load.mcfunction
+# Runs once when the pack is loaded, and after /reload
+tellraw @a "{{name.json}} is loaded"
+=== data/{{space}}/{{functions}}/tick.mcfunction
+# Runs 20 times a second
+=== data/minecraft/tags/{{functions}}/load.json
+{
+	"values": ["{{space}}:load"]
+}
+=== data/minecraft/tags/{{functions}}/tick.json
+{
+	"values": ["{{space}}:tick"]
+}

@@ -275,7 +275,7 @@ export class Application {
 			for (const module of this.options.modules) this.modules.add(module);
 			const installed = await this.options.installed?.(this.storage).catch((error: unknown) => void this.log.error('Installed plugins could not be read', error));
 			for (const module of installed ?? []) this.modules.add(module);
-			this.modules.initializeAll();
+			await this.modules.initializeAll();
 			performance.mark('cc:modules');
 			await Promise.all([this.workbench.load(), this.session.load()]);
 
@@ -564,7 +564,11 @@ export class Application {
 	}
 
 	#installErrorHandlers(): void {
-		const onError = (event: ErrorEvent) => this.reportError(event.error ?? event.message);
+		const onError = (event: ErrorEvent) => {
+			// Browsers say this when a size changes again while they are telling about sizes: they go on with it the next frame.
+			if (!event.error && event.message?.startsWith('ResizeObserver loop')) return;
+			this.reportError(event.error ?? event.message);
+		};
 		const onRejection = (event: PromiseRejectionEvent) => this.reportError(event.reason);
 		window.addEventListener('error', onError);
 		window.addEventListener('unhandledrejection', onRejection);

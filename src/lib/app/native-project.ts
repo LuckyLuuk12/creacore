@@ -475,6 +475,10 @@ export const git = {
 	remote: (root: string, action: GitRemoteAction, branch?: string) =>
 		isTauri() ? invoke<string>('git_remote', { root, action, branch }) : viaWeb((g) => g.remote(root, action, branch)),
 	remotes: (root: string) => (isTauri() ? invoke<{ name: string; url: string }[]>('git_remotes', { root }) : viaWeb((g) => g.remotes(root))),
+	/** Desktop only: into a new folder. */
+	clone: (url: string, folder: string) => invoke<void>('git_clone', { url, folder }),
+	/** Desktop only: the files without the history, in a temporary folder that the caller deletes. */
+	download: (url: string, branch?: string) => invoke<string>('git_download', { url, branch }),
 	/** Creates the remote repository (GitHub), adds it as origin and pushes. Returns the web URL. */
 	publish: (root: string, options: PublishOptions) => invoke<string>('git_publish', { root, options }),
 	/** Web version only: the name and email commits are made with (git asks for them on the command line). */

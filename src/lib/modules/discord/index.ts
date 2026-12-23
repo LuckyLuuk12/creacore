@@ -1,5 +1,5 @@
 import Cast from '@lucide/svelte/icons/cast';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { DiscordService, type DiscordStatus } from './service.svelte';
 
 declare module '#lib/core/settings/settings-service.ts' {
@@ -28,16 +28,7 @@ const STATUS_TEXT: Record<DiscordStatus, string> = {
  * CreaCore (file, project, time spent), through the Discord app running on
  * this computer. See docs/decisions/0025-discord-rich-presence.md.
  */
-export const discordModule: ModuleDefinition = {
-	id: 'discord',
-	name: 'Discord Rich Presence',
-	desktopOnly: true,
-	category: 'Integrations',
-	description: 'Shows what you are working on in your Discord status.',
-	// Shares what you work on with others: only after you turn it on in Plugins.
-	enabledByDefault: false,
-	activation: 'startup',
-
+export const discordParts: ModuleParts = {
 	register(ctx) {
 		const { app, subscriptions: subs, id } = ctx;
 		const category = 'Discord';

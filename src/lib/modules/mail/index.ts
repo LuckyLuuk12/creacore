@@ -1,5 +1,5 @@
 import Mail from '@lucide/svelte/icons/mail';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { basename } from '#lib/core/paths/paths.ts';
 import type { DocumentInit } from '#lib/workspace/documents/document-service.svelte.ts';
 
@@ -15,14 +15,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 const mailDocument = (path: string): DocumentInit => ({ typeId: MAIL_VIEWER, title: basename(path), resource: path, singletonKey: `${MAIL_VIEWER}:${path}` });
 
 /** Shows saved messages (.eml) with the files in them. */
-export const mailModule: ModuleDefinition = {
-	id: 'mail',
-	name: 'Mail Messages',
-	category: 'Editors',
-	description: 'Shows saved messages (.eml) with the files in them. Pictures from the internet stay out until you ask for them, as they tell the sender that you read it.',
-	enabledByDefault: false,
-	suggestFor: { files: ['eml'] },
-
+export const mailParts: ModuleParts = {
 	register({ app, subscriptions: subs, id }) {
 		const category = 'Mail';
 		subs.add(

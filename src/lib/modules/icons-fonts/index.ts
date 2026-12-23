@@ -1,6 +1,6 @@
 import AppWindow from '@lucide/svelte/icons/app-window';
 import Type from '@lucide/svelte/icons/type';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { pickOpenPath } from '#lib/app/native.ts';
 import { basename, extname } from '#lib/core/paths/paths.ts';
 
@@ -9,14 +9,7 @@ export const FONT_VIEWER = 'fonts.viewer';
 const PICTURES = ['png', 'svg', 'webp', 'jpg', 'jpeg'];
 
 /** Icon files for apps and websites from one picture, and looking at fonts. */
-export const iconsFontsModule: ModuleDefinition = {
-	id: 'icons-fonts',
-	name: 'Icons and Fonts',
-	category: 'Graphics',
-	description: 'Make the icons for Windows, websites, Android and macOS from one picture, and view and compare fonts.',
-	enabledByDefault: false,
-	suggestFor: { files: ['ttf', 'otf', 'woff', 'woff2'] },
-
+export const iconsFontsParts: ModuleParts = {
 	register({ app, subscriptions: subs, id }) {
 		const icon = (path: string) => ({ typeId: ICON_EDITOR, title: `Icons: ${basename(path)}`, singletonKey: `${ICON_EDITOR}:${path}`, model: { path } });
 		const font = (path: string) => ({ typeId: FONT_VIEWER, title: basename(path), resource: path });

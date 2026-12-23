@@ -1,7 +1,7 @@
 import Blocks from '@lucide/svelte/icons/blocks';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { isLockedInArchive } from '#lib/app/archives.ts';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { readPart } from '#lib/app/native-project.ts';
 import { basename, dirname, samePath } from '#lib/core/paths/paths.ts';
 import type { DocumentInit } from '#lib/workspace/documents/document-service.svelte.ts';
@@ -35,14 +35,7 @@ function nbtDocument(app: Application, path: string): DocumentInit {
 }
 
 /** Minecraft's data files as a tree, and saved buildings in 3D. */
-export const nbtModule: ModuleDefinition = {
-	id: 'nbt',
-	name: 'Minecraft Data (NBT)',
-	category: 'Game Development',
-	description: 'Opens the data files of Minecraft Java and Bedrock (.nbt, .dat, .schem, .litematic, .mcstructure and more) as a tree whose values can be changed, and shows saved structures in 3D.',
-	enabledByDefault: false,
-	suggestFor: { files: ['nbt', 'schem', 'schematic', 'litematic', 'mcstructure'], folder: (names) => names.includes('level.dat') },
-
+export const nbtParts: ModuleParts = {
 	register({ app, subscriptions: subs, id }) {
 		const category = 'Minecraft Data';
 		subs.add(

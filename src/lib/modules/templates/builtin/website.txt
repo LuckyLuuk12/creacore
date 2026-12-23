@@ -1,0 +1,55 @@
+=== creacore-template.json
+{
+	"name": "Simple Website",
+	"description": "HTML, CSS and JavaScript. Nothing to install.",
+	"category": "Websites",
+	"icon": "file-code",
+	"fields": [
+		{ "id": "name", "label": "Name", "default": "My Page" },
+		{ "id": "language", "label": "Language", "default": "en", "pattern": "[A-Za-z]{2,3}(-[A-Za-z0-9]+)*", "message": "A code such as en, nl or de." },
+		{ "id": "description", "label": "Description", "required": false, "help": "Search engines show it." }
+	],
+	"icons": [{ "path": "favicon.png", "size": 64 }],
+	"open": "index.html"
+}
+=== index.html
+<!doctype html>
+<html lang="{{language}}">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>{{name.xml}}</title>
+{{#if description}}
+		<meta name="description" content="{{description.xml}}" />
+{{/if}}
+		<link rel="icon" href="favicon.png" />
+		<link rel="stylesheet" href="style.css" />
+		<script type="module" src="script.js"></script>
+	</head>
+	<body>
+		<header>
+			<h1>{{name.xml}}</h1>
+		</header>
+		<main>
+			<p>Change <code>index.html</code> to begin.</p>
+			<button type="button" id="hello">Say hello</button>
+		</main>
+	</body>
+</html>
+=== style.css
+:root {
+	color-scheme: light dark;
+	font-family: system-ui, sans-serif;
+	line-height: 1.6;
+}
+
+body {
+	max-width: 42rem;
+	margin: 0 auto;
+	padding: 2rem 1rem;
+}
+=== script.js
+const button = document.querySelector('#hello');
+button?.addEventListener('click', () => {
+	button.textContent = 'Hello!';
+});

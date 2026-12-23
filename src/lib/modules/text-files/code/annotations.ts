@@ -6,7 +6,7 @@
  */
 import { RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import { askAll, onProvidersChanged, positionOf, providersFor, rangeOffsets, type CodeHint, type CodeLens, type CodeLink, type CodeRange, type CodeTokens } from './intelligence.svelte';
+import { askAll, onProvidersChanged, positionOf, providersFor, rangeOffsets, type CodeHint, type CodeLens, type CodeLink, type CodeRange, type CodeTokens } from './features.svelte';
 
 type Layer = 'lenses' | 'hints' | 'links' | 'tokens' | 'highlights';
 

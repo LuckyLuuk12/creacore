@@ -277,6 +277,7 @@ impl Programs {
                 if still {
                     args.extend(["-loop".into(), "1".into()]);
                 }
+                crate::video::refuse_playlist(input)?;
                 args.extend(crate::video::LOCAL_ONLY.map(String::from));
                 args.extend(["-i".into(), path_arg(input)]);
                 let to_audio = VIDEO.contains(&from) && AUDIO.contains(&to);
@@ -307,7 +308,9 @@ impl Programs {
             HandlerId::Magick => {
                 let program = self.magick.as_ref().ok_or_else(|| missing("ImageMagick"))?;
                 // Only the first page of a PDF or layered file.
-                let source = if matches!(from, "pdf" | "eps" | "psd" | "xcf") { format!("{}[0]", path_arg(input)) } else { path_arg(input) };
+                let page = if matches!(from, "pdf" | "eps" | "psd" | "xcf") { "[0]" } else { "" };
+                // The format is named, so a "png" is not taken for one of the formats that are scripts (MVG, MSL).
+                let source = format!("{}:{}{page}", magick_name(input, from), path_arg(&std::path::absolute(input)?));
                 let mut args = Vec::new();
                 if matches!(from, "pdf" | "eps") {
                     // Render pages at 150 dpi instead of 72.
@@ -343,7 +346,11 @@ impl Programs {
             HandlerId::Office => {
                 let program = self.office.as_ref().ok_or_else(|| missing("LibreOffice"))?;
                 let outdir = tempfile::tempdir()?;
+                // LibreOffice takes one task at a time per profile.
+                static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
                 let args = vec![
+                    format!("-env:UserInstallation={}", office_profile()?),
                     "--headless".into(),
                     "--convert-to".into(),
                     to.into(),
@@ -360,6 +367,82 @@ impl Programs {
                 std::fs::copy(&produced, output)?;
                 Ok(())
             }
+        }
+    }
+}
+
+/// How ImageMagick calls the format of a file.
+fn magick_name(input: &Path, from: &str) -> String {
+    match input.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).as_deref() {
+        Some("hif" | "heif") => "heic".into(),
+        Some("jfif" | "jpe") => "jpeg".into(),
+        Some(ext) if ext.len() < 6 && ext.chars().all(|c| c.is_ascii_alphanumeric()) && !matches!(ext, "msl" | "mvg" | "txt") => ext.into(),
+        _ => from.into(),
+    }
+}
+
+static OFFICE_PROFILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Where LibreOffice keeps its settings when CreaCore runs it.
+pub fn set_office_profile(folder: PathBuf) {
+    let _ = OFFICE_PROFILE.set(folder);
+}
+
+/// A profile of our own with macros off and nothing loaded from other places,
+/// whatever the person's own LibreOffice allows. As an address.
+fn office_profile() -> AppResult<String> {
+    let folder = OFFICE_PROFILE.get_or_init(|| tempfile::Builder::new().prefix("creacore-office").tempdir().map(|d| d.keep()).unwrap_or_else(|_| std::env::temp_dir().join("creacore-office")));
+    let user = folder.join("user");
+    std::fs::create_dir_all(&user)?;
+    let set = |name: &str, value: &str| format!("<item oor:path=\"/org.openoffice.Office.Common/Security/Scripting\"><prop oor:name=\"{name}\" oor:op=\"fuse\"><value>{value}</value></prop></item>\n");
+    let settings = [("MacroSecurityLevel", "3"), ("DisableMacrosExecution", "true"), ("DisableActiveContent", "true"), ("BlockUntrustedRefererLinks", "true"), ("DisablePythonRuntime", "true")];
+    let text = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<oor:items xmlns:oor=\"http://openoffice.org/2001/registry\" xmlns:xs=\"http://www.w3.org/2001/XMLSchema\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n{}</oor:items>\n",
+        settings.map(|(name, value)| set(name, value)).concat()
+    );
+    // Written every time: nothing else is kept in it.
+    std::fs::write(user.join("registrymodifications.xcu"), text)?;
+    let address = tauri::Url::from_directory_path(folder).map_err(|_| AppError::Internal("no folder for LibreOffice".into()))?;
+    Ok(address.as_str().trim_end_matches('/').to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_the_format_of_a_picture() {
+        assert_eq!(magick_name(Path::new("C:\\a\\msl:x.PNG"), "png"), "png");
+        assert_eq!(magick_name(Path::new("a.heif"), "heic"), "heic");
+        assert_eq!(magick_name(Path::new("a.msl"), "png"), "png");
+        assert_eq!(magick_name(Path::new("a"), "psd"), "psd");
+    }
+
+    #[test]
+    fn office_runs_without_macros() {
+        let address = office_profile().unwrap();
+        assert!(address.starts_with("file:///") && !address.contains(' '));
+        let settings = std::fs::read_to_string(OFFICE_PROFILE.get().unwrap().join("user/registrymodifications.xcu")).unwrap();
+        assert!(settings.contains("\"DisableMacrosExecution\" oor:op=\"fuse\"><value>true"));
+    }
+
+    /// `CC_HOSTILE` is a folder of files that try to run or read something.
+    #[test]
+    #[ignore = "needs LibreOffice, ImageMagick and FFmpeg"]
+    fn hostile_files_do_nothing() {
+        let folder = PathBuf::from(std::env::var("CC_HOSTILE").unwrap());
+        let programs = Programs::detect();
+        let out = tempfile::tempdir().unwrap();
+        for (handler, name, from, to) in [
+            (HandlerId::Office, "macro.fodt", "odt", "pdf"),
+            (HandlerId::Magick, "script.png", "png", "jpeg"),
+            (HandlerId::Magick, "real.png", "png", "jpeg"),
+            (HandlerId::Ffmpeg, "list.mp4", "mp4", "mp3"),
+            (HandlerId::Ffmpeg, "list2.mp4", "mp4", "mp3"),
+        ] {
+            let result = programs.run(handler, &folder.join(name), from, &out.path().join(format!("{name}.{to}")), to);
+            println!("{name}: {result:?}");
+            assert_eq!(result.is_ok(), matches!(name, "macro.fodt" | "real.png"), "{name}");
         }
     }
 }

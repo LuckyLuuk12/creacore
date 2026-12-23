@@ -14,10 +14,10 @@ import type { AnySettingDefinition } from '#lib/core/settings/settings-service.t
 import { dirname, join, samePath } from '#lib/core/paths/paths.ts';
 import type { Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { DisposableStore } from '#lib/core/lifecycle/disposable.ts';
-import { documentSymbols, importPathAt, revealLine, reveal, wordAt, type SymbolKind } from './navigation';
+import type { SymbolKind } from './navigation';
 import { TextFileModel } from '../model.svelte';
 import { activeCodeView, codeView } from './views';
-import { askAll, diagnostics, offsetOf, quickFix, positionOf, providersFor, rangeOffsets, type CodeEdit, type CodeLocation, type CodeSymbol } from './intelligence.svelte';
+import { askAll, diagnostics, offsetOf, quickFix, positionOf, providersFor, rangeOffsets, type CodeEdit, type CodeLocation, type CodeSymbol } from './features.svelte';
 import type { EditorView } from '@codemirror/view';
 
 declare module '#lib/core/settings/settings-service.ts' {
@@ -36,6 +36,9 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'editor.highlightSelectionMatches': boolean;
 	}
 }
+
+/** Loaded with the first use: the commands are there from the start, CodeMirror is not. */
+const navigation = () => import('./navigation');
 
 const C = 'Code Editor';
 export const editorSettings: AnySettingDefinition[] = [
@@ -124,6 +127,7 @@ export async function openLocation(app: Application, location: CodeLocation): Pr
 		view = await waitForView(app, location.path);
 	}
 	if (!view) return;
+	const { reveal } = await navigation();
 	const { from, to } = rangeOffsets(view.state.doc, location.range);
 	reveal(view, from, to);
 }
@@ -324,6 +328,7 @@ export function registerEditorCommands(ctx: ModuleContext, typeIds: string[]): D
 				});
 				if (!picked) return;
 				const [line, column] = picked.id.split(':').map(Number);
+				const { revealLine } = await navigation();
 				revealLine(view, line!, column);
 			}
 		},
@@ -335,6 +340,7 @@ export function registerEditorCommands(ctx: ModuleContext, typeIds: string[]): D
 			handler: async () => {
 				const view = activeCodeView(app);
 				if (!view) return;
+				const { documentSymbols, reveal } = await navigation();
 				const path = app.editorArea.activeDocument?.resource;
 				const provided = path ? (await askAll(path, (p) => p.symbols?.(path))).find((list) => list.length) : undefined;
 				if (provided) {
@@ -388,6 +394,7 @@ export function registerEditorCommands(ctx: ModuleContext, typeIds: string[]): D
 				const t = targetOf(app, viewId, position);
 				if (!t) return;
 				const { view, pos } = t;
+				const { documentSymbols, importPathAt, reveal, wordAt } = await navigation();
 				const document = app.editorArea.documentOfView(typeof viewId === 'string' ? viewId : (app.editorArea.activeViewId ?? ''));
 				// Language extensions know best; the heuristics below are the fallback.
 				if (t.path && providersFor(t.path).some((p) => p.definition)) {
@@ -512,7 +519,7 @@ export function registerEditorCommands(ctx: ModuleContext, typeIds: string[]): D
 					app.notifications.info(prepared.error);
 					return;
 				}
-				const word = wordAt(t.view.state, t.pos);
+				const word = (await navigation()).wordAt(t.view.state, t.pos);
 				const current = prepared?.placeholder ?? (prepared?.range ? t.view.state.sliceDoc(rangeOffsets(t.view.state.doc, prepared.range).from, rangeOffsets(t.view.state.doc, prepared.range).to) : word?.text);
 				const name = await app.dialogs.prompt({ title: 'Rename Symbol', message: current ? `New name for "${current}"` : undefined, value: current ?? '' });
 				if (!name || name === current) return;

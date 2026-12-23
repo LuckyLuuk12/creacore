@@ -129,8 +129,8 @@ const csp = [
 	"img-src 'self' https: blob: data:",
 	"media-src 'self' blob: data:",
 	"font-src 'self' data:",
-	// Models for Remove Background; Spotify's sign-in and Web API.
-	"connect-src 'self' blob: data: https://huggingface.co https://*.huggingface.co https://*.hf.co https://accounts.spotify.com https://api.spotify.com",
+	// Models for Remove Background; Spotify's sign-in and Web API; versions and repositories for project templates.
+	"connect-src 'self' blob: data: https://huggingface.co https://*.huggingface.co https://*.hf.co https://accounts.spotify.com https://api.spotify.com https://api.github.com https://raw.githubusercontent.com https://registry.npmjs.org https://fill.papermc.io https://meta.fabricmc.net https://maven.fabricmc.net https://maven.neoforged.net",
 	// Previews run in sandboxed frames without the site's origin (HtmlPreview.svelte).
 	"frame-src 'self' blob: data:",
 	"object-src 'none'",

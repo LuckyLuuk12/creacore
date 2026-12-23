@@ -7,9 +7,36 @@ import type { ModuleContext } from '#lib/app/module.ts';
 import { openFile, openFileWith } from '#lib/app/editor-resolver.ts';
 import { openNewWindow, pickFileOrFolder } from '#lib/app/native.ts';
 import { openInDefaultApp, pickFolder, statPath } from '#lib/app/native-project.ts';
-import { basename, dirname } from '#lib/core/paths/paths.ts';
+import { basename, dirname, extname } from '#lib/core/paths/paths.ts';
 import { DisposableStore, type Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { isTauri } from '#lib/core/platform/platform.ts';
+
+/** Files that run when they are opened, by a double click in the file manager too. */
+const PROGRAMS = new Set(
+	'exe com scr pif bat cmd ps1 psm1 vbs vbe js jse ws wsf wsh hta msi msp msix appx appinstaller application appref-ms lnk url scf reg inf cpl msc chm hlp jar gadget settingcontent-ms library-ms search-ms iso img vhd vhdx diagcab xll py pyw pyz sh command tool workflow app pkg dmg desktop appimage run deb rpm apk'.split(' ')
+);
+
+export function runsWhenOpened(path: string): boolean {
+	// Windows leaves out dots and spaces at the end of a name.
+	return PROGRAMS.has(extname(path.replace(/[. ]+$/, '')));
+}
+
+/** Opens a file with the program of the system for it, after a question when the file itself would run. */
+async function openOutside(app: Application, path: string): Promise<void> {
+	if (runsWhenOpened(path)) {
+		const answer = await app.dialogs.confirm({
+			title: `Run "${basename(path)}"?`,
+			message: 'This file is a program, or can start one. Run it only when you know where it comes from.',
+			buttons: [
+				{ id: 'cancel', label: 'Cancel', kind: 'secondary' },
+				{ id: 'run', label: 'Run', kind: 'danger' }
+			],
+			cancelId: 'cancel'
+		});
+		if (answer !== 'run') return;
+	}
+	await openInDefaultApp(path);
+}
 
 /**
  * Opening a folder as the workspace: Open (a file or a folder), Open Folder,
@@ -70,7 +97,7 @@ export function registerProjectCommands(ctx: ModuleContext): Disposable {
 			when: 'isTauri',
 			handler: (arg?: unknown) => {
 				const path = typeof arg === 'string' ? (app.editorArea.documentOfView(arg)?.resource ?? arg) : app.editorArea.activeDocument?.resource;
-				if (path) return openInDefaultApp(path);
+				if (path) return openOutside(app, path);
 			}
 		},
 		{

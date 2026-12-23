@@ -1,5 +1,5 @@
 import Workflow from '@lucide/svelte/icons/workflow';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { freePath, listFiles, writeText } from '#lib/app/native-project.ts';
 import { basename, join } from '#lib/core/paths/paths.ts';
 import { explorerState } from '#lib/modules/explorer/state.svelte.ts';
@@ -11,15 +11,7 @@ import { inputsOf } from './inputs.svelte';
 export const AUTOMATION_EDITOR = 'automations.editor';
 
 /** Automations: the same steps (resize, convert, rename, move) for many files. */
-export const automationsModule: ModuleDefinition = {
-	id: 'automations',
-	name: 'Automations',
-	category: 'Tools',
-	description: 'Resize, convert, rename and move many files with steps you save once and use again. Every result is shown before it is made.',
-	enabledByDefault: false,
-	suggestFor: { files: ['automation'] },
-	dependencies: ['text-files'],
-
+export const automationsParts: ModuleParts = {
 	register({ app, subscriptions: subs, id }) {
 		subs.add(
 			app.editors.register({

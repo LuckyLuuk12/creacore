@@ -1,5 +1,5 @@
 import SquarePlay from '@lucide/svelte/icons/square-play';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
 import { SCRIPT_FILES } from './scripts';
 import { ProjectScripts, scriptsState } from './scripts.svelte';
@@ -8,16 +8,7 @@ import { isMobile } from '#lib/core/platform/platform.ts';
 export const SCRIPTS_PANEL = 'scripts.panel';
 
 /** Buttons for the scripts of a project. They run in the terminal, and only when pressed. */
-export const scriptsModule: ModuleDefinition = {
-	id: 'scripts',
-	name: 'Project Scripts',
-	desktopOnly: true,
-	category: 'Tools',
-	description: 'Lists the scripts of package.json, Cargo, Make and others, and runs them in the terminal.',
-	enabledByDefault: false,
-	suggestFor: { folder: (names) => ['package.json', 'cargo.toml', 'makefile', 'justfile', 'composer.json', 'deno.json'].some((n) => names.includes(n)) },
-	dependencies: ['terminal'],
-
+export const scriptsParts: ModuleParts = {
 	register({ app, subscriptions: subs, id }) {
 		/** Made when first asked for, so projects are not searched for nothing. */
 		const model = () => (scriptsState.model ??= new ProjectScripts(app));

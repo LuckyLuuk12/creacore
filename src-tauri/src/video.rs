@@ -71,7 +71,25 @@ pub fn parse_probe(report: &str) -> MediaInfo {
 /// Before every input: a "video" can be a playlist that names addresses on the internet.
 pub(crate) const LOCAL_ONLY: [&str; 2] = ["-protocol_whitelist", "file,pipe,data,crypto"];
 
+/// FFmpeg looks at what a file holds, not at its name. A "video" that is a
+/// list of other files could make it read any of them, also on another
+/// computer, where Windows signs in by itself.
+pub(crate) fn refuse_playlist(path: &Path) -> AppResult<()> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    std::fs::File::open(path)?.take(256 * 1024).read_to_end(&mut head)?;
+    let head = String::from_utf8_lossy(&head);
+    let start = head.trim_start_matches(|c: char| c == '\u{feff}' || c.is_whitespace());
+    let list = ["#EXTM3U", "ffconcat", "v=0"].iter().any(|s| start.starts_with(s))
+        || (start.starts_with('<') && ["<MPD", "<SmoothStreamingMedia", "CompositionPlaylist", "AssetMap", "<smil"].iter().any(|s| start.contains(s)));
+    if list {
+        return Err(AppError::Command("This is a list of other files, not a video or sound".into()));
+    }
+    Ok(())
+}
+
 pub fn probe(ffmpeg: &Path, path: &Path) -> AppResult<MediaInfo> {
+    refuse_playlist(path)?;
     let mut command = Command::new(ffmpeg);
     command.arg("-hide_banner").args(LOCAL_ONLY).arg("-i").arg(path).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     hide_window(&mut command);
@@ -649,6 +667,7 @@ fn write_captions(captions: &Captions, total: f64, id: &str, written: &mut Vec<P
 
 /// A stretch of a file's sound as 16 kHz mono, 16-bit samples: what speech recognition reads.
 pub fn speech_samples(ffmpeg: &Path, path: &Path, start: f64, seconds: f64) -> AppResult<Vec<u8>> {
+    refuse_playlist(path)?;
     let mut command = Command::new(ffmpeg);
     command
         .args(["-hide_banner", "-loglevel", "error", "-ss", &num(start.max(0.0)), "-t", &num(seconds.clamp(0.0, 6.0 * 3600.0))])
@@ -683,6 +702,9 @@ impl Exports {
     /// place, so exporting over a source of the edit works and a failed
     /// export leaves nothing behind. `progress` gets 0 to 1.
     pub fn run(&self, ffmpeg: &Path, project: &ExportProject, output: &Path, id: &str, progress: impl Fn(f64) + Send + 'static) -> AppResult<()> {
+        for clip in &project.clips {
+            refuse_playlist(Path::new(&clip.source))?;
+        }
         if project.clips.is_empty() {
             return Err(AppError::InvalidArgument("the timeline is empty".into()));
         }
@@ -728,6 +750,7 @@ impl Exports {
     /// A small copy of a video that plays smoothly, and in the webview
     /// whatever its format. `folder` keeps them by path, size and change time.
     pub fn preview_copy(&self, ffmpeg: &Path, path: &Path, folder: &Path, make: bool, id: &str, progress: impl Fn(f64) + Send + 'static) -> AppResult<Option<PathBuf>> {
+        refuse_playlist(path)?;
         let output = folder.join(crate::video_analysis::cache_name(path, "mp4")?);
         if output.exists() {
             return Ok(Some(output));

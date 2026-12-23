@@ -1,5 +1,5 @@
 import Images from '@lucide/svelte/icons/images';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { statPath } from '#lib/app/native-project.ts';
 import { basename, dirname } from '#lib/core/paths/paths.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
@@ -10,14 +10,7 @@ export const LIBRARY_EDITOR = 'mediaLibrary';
 const libraryDocument = (root: string) => ({ typeId: LIBRARY_EDITOR, title: `Media: ${basename(root) || root}`, singletonKey: `${LIBRARY_EDITOR}:${root}`, model: { root } });
 
 /** The pictures, videos and sounds of a folder as a wall, with ratings, tags and colours. */
-export const mediaLibraryModule: ModuleDefinition = {
-	id: 'media-library',
-	name: 'Media Library',
-	category: 'Tools',
-	description: 'See all pictures, videos and sounds of a folder at once, rate and tag them, and find them by colour.',
-	enabledByDefault: false,
-	suggestFor: { folder: (names) => names.filter((n) => /\.(jpe?g|png|webp|gif|heic|avif|mp4|mov|mkv|webm|mp3|wav|flac|m4a)$/.test(n)).length >= 40 },
-
+export const mediaLibraryParts: ModuleParts = {
 	register({ app, subscriptions: subs, id }) {
 		subs.add(
 			app.editors.register({

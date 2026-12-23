@@ -1,0 +1,65 @@
+=== creacore-template.json
+{
+	"name": "Rust Program",
+	"description": "A program or a library with Cargo.",
+	"category": "Programs",
+	"icon": "cog",
+	"fields": [
+		{ "id": "name", "label": "Name", "default": "My Tool", "pattern": "[A-Za-z].*", "message": "Start with a letter." },
+		{ "id": "kind", "label": "Kind", "type": "choice", "options": [{ "value": "program", "label": "Program" }, { "value": "library", "label": "Library" }] },
+		{ "id": "description", "label": "Description", "required": false }
+	],
+	"only": { "src/main.rs": "kind == program" },
+	"commands": [
+		{ "run": "cargo run", "label": "Build and run it", "when": "kind == program", "optional": true },
+		{ "run": "cargo test", "label": "Run the tests", "optional": true }
+	],
+	"folder": "{{name.kebab}}",
+	"open": "src/{{#if kind == program}}main{{else}}lib{{/if}}.rs"
+}
+=== Cargo.toml
+[package]
+name = "{{name.kebab}}"
+version = "0.1.0"
+edition = "2024"
+{{#if description}}
+description = "{{description.json}}"
+{{/if}}
+
+[dependencies]
+=== src/lib.rs
+/// Greets somebody by name.
+pub fn greet(name: &str) -> String {
+    format!("Hello, {name}!")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn greets_by_name() {
+        assert_eq!(greet("you"), "Hello, you!");
+    }
+}
+=== src/main.rs
+use {{name.snake}}::greet;
+
+fn main() {
+    let name = std::env::args().nth(1).unwrap_or_else(|| "world".into());
+    println!("{}", greet(&name));
+}
+=== .gitignore
+/target
+=== README.md
+# {{name}}
+{{#if description}}
+
+{{description}}
+{{/if}}
+{{#if kind == program}}
+
+- `cargo run` runs it. `cargo run -- Ada` gives it a name.
+{{/if}}
+
+- `cargo test` tests it.

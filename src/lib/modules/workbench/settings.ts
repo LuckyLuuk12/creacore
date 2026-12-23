@@ -1,5 +1,6 @@
 import type { Application } from '#lib/app/application.svelte.ts';
 import type { AnySettingDefinition } from '#lib/core/settings/settings-service.ts';
+import { ICON_COLLECTIONS, type ChosenIcons, type IconCollection } from '#lib/core/icons/collections.ts';
 import type { UserKeybinding } from '#lib/core/keybindings/keybinding-service.ts';
 
 declare module '#lib/core/settings/settings-service.ts' {
@@ -13,8 +14,10 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'workbench.toolbar.visible': boolean;
 		'workbench.toolbar.position': 'left' | 'right' | 'top';
 		'workbench.toolbar.hideUnused': boolean;
+		'workbench.settings.expanded': boolean;
 		'window.titleBar': 'custom' | 'native';
-		'workbench.iconTheme': 'material' | 'minimal' | 'none';
+		'workbench.iconTheme': IconCollection | 'none';
+		'workbench.fileIcons': ChosenIcons;
 		'workbench.keybindings': UserKeybinding[];
 		'workbench.phoneEditing': boolean;
 		'workbench.phoneTabs': 'pages' | 'tabs';
@@ -49,6 +52,7 @@ export const workbenchSettings = (app: Application): AnySettingDefinition[] => [
 		key: 'workbench.colorTheme',
 		title: 'Color Theme',
 		description: 'The color theme of the application. "System" follows the operating-system preference.',
+		keywords: 'dark mode light mode night colours',
 		category: 'Appearance',
 		type: 'enum',
 		default: 'system',
@@ -112,16 +116,29 @@ export const workbenchSettings = (app: Application): AnySettingDefinition[] => [
 	},
 	{
 		key: 'workbench.iconTheme',
-		title: 'File Icon Theme',
-		description: 'Icons for files and folders in the explorer, tabs and lists. Material shows an icon per file type.',
-		category: 'Appearance',
+		title: 'Icon Collection',
+		description: 'Icons for files and folders in the explorer, tabs and lists.',
+		category: 'File Icons',
 		type: 'enum',
 		default: 'material',
-		options: [
-			{ value: 'material', label: 'Material (an icon per file type)' },
-			{ value: 'minimal', label: 'Minimal (outline icons by kind)' },
-			{ value: 'none', label: 'None' }
-		]
+		options: [...ICON_COLLECTIONS.map(({ value, label, description }) => ({ value, label: `${label} (${description[0]!.toLowerCase()}${description.slice(1)})` })), { value: 'none', label: 'None' }]
+	},
+	{
+		key: 'workbench.fileIcons',
+		title: 'Icons per File Type',
+		description: 'Another icon for the file types you choose, from any collection or a picture of your own.',
+		category: 'File Icons',
+		type: 'json',
+		default: {},
+		edit: { label: 'Choose Icons…', command: 'preferences.openFileIcons' }
+	},
+	{
+		key: 'workbench.settings.expanded',
+		title: 'Show Settings of All Categories',
+		description: 'Open this page with every category unfolded. A search always shows what it finds.',
+		category: 'Appearance',
+		type: 'boolean',
+		default: false
 	},
 	{
 		key: 'workbench.editorAssociations',

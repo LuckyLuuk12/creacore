@@ -117,12 +117,15 @@ export const externalFilesModule: ModuleDefinition = {
 		void enableDropBridge();
 		const overlay = new DropOverlay();
 
+		/** A dialog takes files itself, or not at all: nothing opens behind it. */
+		const inDialog = (event: DragEvent) => event.target instanceof Element && !!event.target.closest('.cc-dialog, .cc-dialog-overlay');
 		const onDragOver = (event: DragEvent) => {
 			// The explorer takes drops onto its folders itself (and stops them here); dockview marks every drag over an editor as handled, so `defaultPrevented` says nothing.
 			if (!draggingFiles(event.dataTransfer)) return;
 			// Without this the webview would open the file itself, replacing the app.
 			event.preventDefault();
 			event.dataTransfer!.dropEffect = 'copy';
+			if (inDialog(event)) return overlay.hide();
 			const group = groupAt(app, event.target as Element);
 			const kinds = draggedKinds(event.dataTransfer);
 			const image = compareTarget(app, group ? documentOf(app, group) : undefined);
@@ -139,6 +142,7 @@ export const externalFilesModule: ModuleDefinition = {
 			overlay.hide();
 			if (!draggingFiles(event.dataTransfer)) return;
 			event.preventDefault();
+			if (inDialog(event)) return;
 			const group = groupAt(app, event.target as Element);
 			void droppedItems(event).then((items) => receive(app, items, group));
 		};

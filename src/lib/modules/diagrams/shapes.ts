@@ -12,6 +12,17 @@ export const colour = (value: unknown, otherwise = 'none'): string => {
 	return /^(#[\da-f]{3,8}|[a-z]+|(rgb|hsl)a?\([\d\s.,%/]+\))$/i.test(text) ? text : otherwise;
 };
 
+export interface Box {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
+export function boxOf(points: readonly Point[]): Box {
+	const [xs, ys] = [points.map((p) => p.x), points.map((p) => p.y)];
+	const [x, y] = [Math.min(...xs), Math.min(...ys)];
+	return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+}
 export class Bounds {
 	x1 = Infinity;
 	y1 = Infinity;
@@ -30,6 +41,16 @@ export class Bounds {
 		const [x, y, w, h] = this.x1 <= this.x2 ? [this.x1 - margin, this.y1 - margin, this.x2 - this.x1 + 2 * margin, this.y2 - this.y1 + 2 * margin] : [0, 0, 100, 100];
 		return `<svg xmlns="http://www.w3.org/2000/svg" width="${num(w)}" height="${num(h)}" viewBox="${num(x)} ${num(y)} ${num(w)} ${num(h)}">\n${body}</svg>\n`;
 	}
+}
+
+/** Where the line from the middle of a shape to a point leaves it. */
+export function borderPoint(box: Box, shape: string | undefined, towards: Point, gap = 0): Point {
+	const m = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+	const [dx, dy] = [towards.x - m.x, towards.y - m.y];
+	if (!dx && !dy) return m;
+	const [w, h] = [box.width / 2 || 0.01, box.height / 2 || 0.01];
+	const k = (shape === 'ellipse' || shape === 'cloud' ? 1 / Math.hypot(dx / w, dy / h) : shape === 'rhombus' || shape === 'diamond' ? 1 / (Math.abs(dx) / w + Math.abs(dy) / h) : Math.min(w / (Math.abs(dx) || 1e-9), h / (Math.abs(dy) || 1e-9))) + gap / Math.hypot(dx, dy);
+	return { x: m.x + dx * k, y: m.y + dy * k };
 }
 
 let measure: CanvasRenderingContext2D | null | undefined;

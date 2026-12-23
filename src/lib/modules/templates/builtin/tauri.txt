@@ -1,0 +1,418 @@
+=== creacore-template.json
+{
+	"name": "Tauri Desktop App",
+	"description": "A small app for Windows, macOS and Linux: a website in front, Rust behind it.",
+	"category": "Apps",
+	"icon": "app-window",
+	"fields": [
+		{ "id": "name", "label": "Name", "default": "My Desktop App", "pattern": "[A-Za-z][^<>:\"/\\\\|?*]*", "message": "Start with a letter, and leave out < > : \" / \\ | ? and *." },
+		{ "id": "front", "label": "Front", "type": "choice", "options": [{ "value": "svelte", "label": "SvelteKit" }, { "value": "react", "label": "React" }, { "value": "plain", "label": "HTML, CSS and JavaScript" }] },
+		{ "id": "pm", "label": "Package manager", "type": "choice", "options": [{ "value": "bun", "label": "Bun" }, { "value": "npm", "label": "npm" }, { "value": "pnpm", "label": "pnpm" }] },
+		{ "id": "app", "label": "App id", "default": "com.example.{{name.kebab}}", "pattern": "(?!.*\\.app$)[A-Za-z][A-Za-z0-9-]*(\\.[A-Za-z][A-Za-z0-9-]*)+", "message": "Names with dots between them, such as com.example.my-app, that do not end in .app.", "help": "Systems know the app by it. Keep it the same after the first release." },
+		{ "id": "author", "label": "Author", "required": false }
+	],
+	"values": {
+		"crate": "{{name.kebab}}",
+		"lib": "{{name.snake}}_lib"
+	},
+	"only": {
+		"vite.config.ts": "front != plain",
+		"tsconfig.json": "front != plain",
+		"index.html": "front == react",
+		"src/main.tsx": "front == react",
+		"src/App.tsx": "front == react",
+		"src/app.html": "front == svelte",
+		"src/app.d.ts": "front == svelte",
+		"src/routes/": "front == svelte",
+		"src/index.html": "front == plain",
+		"src/main.js": "front == plain"
+	},
+	"icons": [
+		"src-tauri/icons/32x32.png",
+		"src-tauri/icons/128x128.png",
+		"src-tauri/icons/128x128@2x.png",
+		"src-tauri/icons/icon.png",
+		"src-tauri/icons/icon.icns",
+		"src-tauri/icons/icon.ico"
+	],
+	"commands": [
+		{ "run": "{{pm}} install", "label": "Install the packages" },
+		{ "run": "{{pm}} run tauri dev", "label": "Start it (needs Rust; the first time takes some minutes)", "optional": true }
+	],
+	"folder": "{{name.kebab}}",
+	"open": "{{#if front == svelte}}src/routes/+page.svelte{{/if}}{{#if front == react}}src/App.tsx{{/if}}{{#if front == plain}}src/index.html{{/if}}"
+}
+=== package.json
+{
+	"name": "{{name.kebab}}",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+{{#if front == svelte}}
+		"dev": "vite dev",
+		"build": "vite build",
+		"prepare": "svelte-kit sync || echo ''",
+		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+{{/if}}
+{{#if front == react}}
+		"dev": "vite",
+		"build": "tsc && vite build",
+{{/if}}
+		"tauri": "tauri"
+	},
+{{#if front == svelte}}
+	"dependencies": {
+		"@tauri-apps/api": "^2.13.0"
+	},
+{{/if}}
+{{#if front == react}}
+	"dependencies": {
+		"@tauri-apps/api": "^2.13.0",
+		"react": "^19.3.1",
+		"react-dom": "^19.3.1"
+	},
+{{/if}}
+	"devDependencies": {
+{{#if front == svelte}}
+		"@sveltejs/adapter-static": "^4.0.2",
+		"@sveltejs/kit": "^3.7.0",
+		"@sveltejs/vite-plugin-svelte": "^7.4.0",
+		"svelte": "^5.63.0",
+		"svelte-check": "^4.8.2",
+		"typescript": "^6.0.3",
+		"vite": "^8.4.5",
+{{/if}}
+{{#if front == react}}
+		"@types/react": "^19.3.4",
+		"@types/react-dom": "^19.3.0",
+		"@vitejs/plugin-react": "^6.4.0",
+		"typescript": "~7.1.2",
+		"vite": "^8.4.5",
+{{/if}}
+		"@tauri-apps/cli": "^2.13.1"
+	}
+}
+=== vite.config.ts
+{{#if front == svelte}}
+import adapter from '@sveltejs/adapter-static';
+import { sveltekit } from '@sveltejs/kit/vite';
+{{else}}
+import react from '@vitejs/plugin-react';
+{{/if}}
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+{{#if front == svelte}}
+	// There is no server in the app: every page is drawn in the window.
+	plugins: [sveltekit({ adapter: adapter({ fallback: 'index.html' }) })],
+{{else}}
+	plugins: [react()],
+{{/if}}
+	// Keeps errors of Rust on the screen.
+	clearScreen: false,
+	server: {
+		// The same as devUrl in src-tauri/tauri.conf.json.
+		host: '127.0.0.1',
+		port: 1420,
+		strictPort: true,
+		watch: { ignored: ['**/src-tauri/**'] }
+	}
+});
+=== tsconfig.json
+{{#if front == svelte}}
+{
+	"extends": "$app/tsconfig",
+	"compilerOptions": {
+		"strict": true
+	},
+	"include": ["src", "vite.config.ts"]
+}
+{{else}}
+{
+	"compilerOptions": {
+		"target": "es2023",
+		"lib": ["ES2023", "DOM", "DOM.Iterable"],
+		"module": "esnext",
+		"moduleResolution": "bundler",
+		"types": ["vite/client"],
+		"jsx": "react-jsx",
+		"strict": true,
+		"noEmit": true,
+		"skipLibCheck": true,
+		"allowImportingTsExtensions": true,
+		"verbatimModuleSyntax": true
+	},
+	"include": ["src", "vite.config.ts"]
+}
+{{/if}}
+=== index.html
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>{{name.xml}}</title>
+	</head>
+	<body>
+		<div id="root"></div>
+		<script type="module" src="/src/main.tsx"></script>
+	</body>
+</html>
+=== src/main.tsx
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import App from './App.tsx';
+import './style.css';
+
+createRoot(document.getElementById('root')!).render(
+	<StrictMode>
+		<App />
+	</StrictMode>
+);
+=== src/App.tsx
+import { useState } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+
+export default function App() {
+	const [name, setName] = useState('');
+	const [answer, setAnswer] = useState('');
+	return (
+		<main>
+			<h1>{"{{name.json}}"}</h1>
+			<form
+				onSubmit={async (event) => {
+					event.preventDefault();
+					// Calls greet in src-tauri/src/lib.rs.
+					setAnswer(await invoke<string>('greet', { name }));
+				}}
+			>
+				<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Your name" aria-label="Your name" />
+				<button type="submit">Greet</button>
+			</form>
+			<p>{answer}</p>
+		</main>
+	);
+}
+=== src/app.html
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>{{name.xml}}</title>
+		%sveltekit.head%
+	</head>
+	<body>
+		<div style="display: contents">%sveltekit.body%</div>
+	</body>
+</html>
+=== src/app.d.ts
+// See https://svelte.dev/docs/kit/types#app.d.ts
+declare global {
+	namespace App {}
+}
+
+export {};
+=== src/routes/+layout.ts
+// There is no server in the app: every page is drawn in the window.
+export const ssr = false;
+=== src/routes/+layout.svelte
+<script lang="ts">
+	import '../style.css';
+	import type { LayoutProps } from './$types';
+
+	let { children }: LayoutProps = $props();
+</script>
+
+{@render children()}
+=== src/routes/+page.svelte
+<script lang="ts">
+	import { invoke } from '@tauri-apps/api/core';
+
+	const title = "{{name.json}}";
+	let name = $state('');
+	let answer = $state('');
+
+	async function greet(event: SubmitEvent) {
+		event.preventDefault();
+		// Calls greet in src-tauri/src/lib.rs.
+		answer = await invoke<string>('greet', { name });
+	}
+</script>
+
+<main>
+	<h1>{title}</h1>
+	<form onsubmit={greet}>
+		<input bind:value={name} placeholder="Your name" aria-label="Your name" />
+		<button type="submit">Greet</button>
+	</form>
+	<p>{answer}</p>
+</main>
+=== src/index.html
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>{{name.xml}}</title>
+		<link rel="stylesheet" href="style.css" />
+		<script type="module" src="main.js"></script>
+	</head>
+	<body>
+		<main>
+			<h1>{{name.xml}}</h1>
+			<form>
+				<input placeholder="Your name" aria-label="Your name" />
+				<button type="submit">Greet</button>
+			</form>
+			<p></p>
+		</main>
+	</body>
+</html>
+=== src/main.js
+const { invoke } = window.__TAURI__.core;
+
+document.querySelector('form').addEventListener('submit', async (event) => {
+	event.preventDefault();
+	const name = document.querySelector('input').value;
+	// Calls greet in src-tauri/src/lib.rs.
+	document.querySelector('p').textContent = await invoke('greet', { name });
+});
+=== src/style.css
+:root {
+	color-scheme: light dark;
+	font-family: system-ui, sans-serif;
+}
+
+main {
+	max-width: 40rem;
+	margin: 0 auto;
+	padding: 2rem;
+}
+
+form {
+	display: flex;
+	gap: 0.5rem;
+}
+=== src-tauri/Cargo.toml
+[package]
+name = "{{crate}}"
+version = "0.1.0"
+description = "{{name.json}}"
+{{#if author}}
+authors = ["{{author.json}}"]
+{{/if}}
+edition = "2024"
+
+[lib]
+# Another name than the program: Windows cannot have both with the same one.
+name = "{{lib}}"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "abort"
+strip = true
+=== src-tauri/build.rs
+fn main() {
+    tauri_build::build()
+}
+=== src-tauri/tauri.conf.json
+{
+	"$schema": "https://schema.tauri.app/config/2",
+	"productName": "{{name.json}}",
+	"version": "0.1.0",
+	"identifier": "{{app}}",
+	"build": {
+{{#if front == plain}}
+		"frontendDist": "../src"
+{{else}}
+		"beforeDevCommand": "{{pm}} run dev",
+		"devUrl": "http://127.0.0.1:1420",
+		"beforeBuildCommand": "{{pm}} run build",
+		"frontendDist": "../{{#if front == svelte}}build{{else}}dist{{/if}}"
+{{/if}}
+	},
+	"app": {
+{{#if front == plain}}
+		"withGlobalTauri": true,
+{{/if}}
+		"windows": [
+			{
+				"title": "{{name.json}}",
+				"width": 900,
+				"height": 640
+			}
+		],
+		"security": {
+			"csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'",
+			"devCsp": null
+		}
+	},
+	"bundle": {
+		"active": true,
+		"targets": "all",
+		"icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+	}
+}
+=== src-tauri/capabilities/default.json
+{
+	"$schema": "../gen/schemas/desktop-schema.json",
+	"identifier": "default",
+	"description": "What the main window may do",
+	"windows": ["main"],
+	"permissions": ["core:default"]
+}
+=== src-tauri/src/main.rs
+// Without this, a console opens next to the app on Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+fn main() {
+    {{lib}}::run()
+}
+=== src-tauri/src/lib.rs
+/// The window calls this with `invoke('greet', { name })`.
+#[tauri::command]
+fn greet(name: &str) -> String {
+    format!("Hello, {name}! This comes from Rust.")
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![greet])
+        .run(tauri::generate_context!())
+        .expect("error while running the app");
+}
+=== .gitignore
+node_modules
+/.svelte-kit
+/build
+/dist
+
+/src-tauri/target
+/src-tauri/gen/schemas
+
+.DS_Store
+Thumbs.db
+.env
+vite.config.ts.timestamp-*
+=== README.md
+# {{name}}
+
+This needs [Rust and what Tauri asks for](https://tauri.app/start/prerequisites/).
+
+- `{{pm}} install` once, and after changes in `package.json`.
+- `{{pm}} run tauri dev` starts the app while you work on it.
+- `{{pm}} run tauri build` makes the installer.
+- Put your own picture in the icons with `{{pm}} run tauri icon picture.png`.

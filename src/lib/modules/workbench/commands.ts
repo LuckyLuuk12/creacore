@@ -2,6 +2,7 @@ import Layers from '@lucide/svelte/icons/layers';
 import Command from '@lucide/svelte/icons/command';
 import Search from '@lucide/svelte/icons/search';
 import SunMoon from '@lucide/svelte/icons/sun-moon';
+import Shapes from '@lucide/svelte/icons/shapes';
 import Settings from '@lucide/svelte/icons/settings';
 import Puzzle from '@lucide/svelte/icons/puzzle';
 import PanelBottom from '@lucide/svelte/icons/panel-bottom';
@@ -237,6 +238,14 @@ export function workbenchCommands(app: Application): CommandDescriptor[] {
 			title: 'Open Keyboard Shortcuts',
 			category: 'Preferences',
 			handler: () => openSingletonEditor(app, EditorTypes.keybindings, 'Keyboard Shortcuts')
+		},
+		{
+			id: 'preferences.openFileIcons',
+			title: 'Choose File Icons',
+			category: 'Preferences',
+			icon: Shapes,
+			handler: (query?: unknown) =>
+				openSingletonEditor(app, EditorTypes.fileIcons, 'File Icons', typeof query === 'string' ? { query } : undefined)
 		},
 
 		// ---- panels --------------------------------------------------------------------

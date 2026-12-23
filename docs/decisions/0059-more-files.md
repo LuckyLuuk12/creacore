@@ -15,7 +15,7 @@ for special files are off until one is opened (ADR 0055).
 - **Pages from others** (books, messages) show in `CleanPage.svelte`: no
   scripts, own styles only, nothing from the internet unless asked.
 - **draw.io and Excalidraw** files are shown, not edited. A copy can go to the
-  vector editor.
+  vector editor. (Changed by ADR 0062: they are edited in place.)
 - **Archives** other than zip (`tar`, `7z`, `rar` and packed ones) are read
   only. They are unpacked once into one plain tar in the cache folder. Gzip is
   unpacked by CreaCore, the others by the system's `bsdtar`.

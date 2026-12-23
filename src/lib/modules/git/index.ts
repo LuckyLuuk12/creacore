@@ -170,6 +170,7 @@ export const gitModule: ModuleDefinition = {
 			{ id: 'git.createBranch', title: 'Create Branch…', enablement: repo },
 			{ id: 'git.stash', title: 'Stash', enablement: repo },
 			{ id: 'git.stashPop', title: 'Pop Latest Stash', enablement: repo },
+			{ id: 'git.clone', when: 'isTauri', title: 'Clone Repository…' },
 			{ id: 'git.init', title: 'Initialize Repository', enablement: 'projectOpen && !gitFolderRepository' },
 			{ id: 'git.openDiff', title: 'Open Changes', hideFromPalette: true },
 			{ id: 'git.resolve', title: 'Solve Merge Conflicts in This File', enablement: repo },
@@ -232,6 +233,7 @@ export const gitModule: ModuleDefinition = {
 		set('git.stash', () => m.remote('stash'));
 		set('git.stashPop', () => m.remote('stashPop'));
 		set('git.init', () => m.init());
+		set('git.clone', async () => (await import('./clone')).cloneRepository(app));
 		set('git.selectRepository', async () => {
 			const picked = await app.quickInput.show({
 				placeholder: 'Repository to work in',

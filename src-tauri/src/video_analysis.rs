@@ -49,6 +49,7 @@ pub fn cache_dir(base: PathBuf) -> PathBuf {
 }
 
 fn ffmpeg_output(ffmpeg: &Path, args: &[&str], path: &Path, tail: &[&str]) -> AppResult<std::process::Child> {
+    crate::video::refuse_playlist(path)?;
     let mut command = Command::new(ffmpeg);
     command
         .args(["-hide_banner", "-loglevel", "error"])

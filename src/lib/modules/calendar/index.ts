@@ -1,5 +1,5 @@
 import CalendarDays from '@lucide/svelte/icons/calendar-days';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { basename } from '#lib/core/paths/paths.ts';
 import type { DocumentInit } from '#lib/workspace/documents/document-service.svelte.ts';
 
@@ -15,14 +15,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 const calendarDocument = (path: string): DocumentInit => ({ typeId: CALENDAR_VIEWER, title: basename(path), resource: path, singletonKey: `${CALENDAR_VIEWER}:${path}` });
 
 /** Shows calendars (.ics) by month or as a list. */
-export const calendarModule: ModuleDefinition = {
-	id: 'calendar',
-	name: 'Calendar Files',
-	category: 'Editors',
-	description: 'Shows calendars and invitations (.ics) by month or as a list, with repeats and time zones worked out. An event can become a task.',
-	enabledByDefault: false,
-	suggestFor: { files: ['ics'] },
-
+export const calendarParts: ModuleParts = {
 	register({ app, subscriptions: subs, id }) {
 		const category = 'Calendar';
 		subs.add(

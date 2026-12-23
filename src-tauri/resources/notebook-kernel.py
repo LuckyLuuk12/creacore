@@ -429,6 +429,171 @@ def run(code, count):
         return False
 
 
+# ---- suggestions ---------------------------------------------------------------------
+
+NOTHING = object()
+
+
+def member(value, name):
+    """A part of a value, without running code that the notebook itself wrote for it."""
+    import inspect
+
+    try:
+        found = inspect.getattr_static(value, name)
+    except AttributeError:
+        return NOTHING if type(value).__module__ == "__main__" else getattr(value, name, NOTHING)
+    if isinstance(found, property) and type(value).__module__ == "__main__":
+        return NOTHING
+    return getattr(value, name, NOTHING)
+
+
+def lookup(path):
+    first, *rest = path.split(".")
+    value = space.get(first, getattr(builtins, first, NOTHING))
+    for name in rest:
+        if value is NOTHING:
+            break
+        value = member(value, name)
+    return value
+
+
+def kind_of(value):
+    if isinstance(value, types.ModuleType):
+        return "namespace"
+    if isinstance(value, type):
+        return "class"
+    return "function" if callable(value) else "variable"
+
+
+def about(value):
+    if isinstance(value, types.ModuleType):
+        return "module"
+    if isinstance(value, type):
+        return "class"
+    name = type(value).__name__
+    if value is None or type(value) in (bool, int, float, complex):
+        text = repr(value) if not isinstance(value, int) or abs(value) < 10 ** 30 else name
+        return text[:40]
+    if type(value) is str:
+        return repr(value if len(value) < 30 else value[:30] + "...")
+    if type(value) in (list, tuple, dict, set):
+        return "%s, %d" % (name, len(value))
+    if type(value).__module__.partition(".")[0] in ("numpy", "pandas", "polars", "torch", "tensorflow"):
+        shape = getattr(value, "shape", None)
+        if shape is not None and len(shape):
+            return "%s, %s" % (name, " x ".join(str(n) for n in shape))
+    return "" if callable(value) else name
+
+
+def item(name, value=NOTHING, kind=None):
+    if value is NOTHING:
+        return {"name": name, "kind": kind or "variable", "about": ""}
+    return {"name": name, "kind": kind or kind_of(value), "about": about(value)}
+
+
+def keys_of(value):
+    if isinstance(value, dict):
+        return [k for k in list(value)[:2000] if isinstance(k, str)]
+    columns = getattr(value, "columns", None)
+    if columns is None:
+        columns = getattr(getattr(value, "dtype", None), "names", None)
+    return [k for k in list(columns)[:2000] if isinstance(k, str)] if columns is not None else []
+
+
+def open_call(code):
+    """The name of the function whose arguments are being written."""
+    import re
+
+    depth = 0
+    for i in range(len(code) - 1, -1, -1):
+        c = code[i]
+        if c in ")]}":
+            depth += 1
+        elif c in "([{":
+            if depth:
+                depth -= 1
+            elif c == "(":
+                found = re.search(r"([A-Za-z_][\w.]*)$", code[:i])
+                return found and found.group(1)
+            else:
+                return None
+    return None
+
+
+def complete(code):
+    """What can follow `code`: how many of its last characters are replaced, and by what."""
+    import re
+
+    line = code.rpartition("\n")[2]
+    found = re.search(r"([A-Za-z_][\w.]*)\[\s*(['\"])([^'\"]*)$", line)
+    if found:
+        value = lookup(found.group(1))
+        start = found.group(3)
+        return len(start), [item(k, kind="property") for k in (keys_of(value) if value is not NOTHING else []) if k.startswith(start)]
+    found = re.match(r"\s*from\s+([\w.]+)\s+import\s+(?:.*,\s*)?(\w*)$", line)
+    if found:
+        source, start = sys.modules.get(found.group(1)), found.group(2)
+        return len(start), [item(n, member(source, n)) for n in dir(source) if n.startswith(start) and (start or not n.startswith("_"))] if source else []
+    found = re.match(r"\s*(?:import\s+(?:.*,\s*)?|from\s+)(\w*)$", line)
+    if found:
+        import pkgutil
+
+        start = found.group(1)
+        names = {m.name for m in pkgutil.iter_modules()} | set(sys.builtin_module_names)
+        return len(start), [item(n, kind="namespace") for n in sorted(names) if n.startswith(start) and (start or not n.startswith("_"))]
+    found = re.search(r"(?:([A-Za-z_][\w.]*)\.)?([A-Za-z_]\w*)?$", line)
+    path, start = found.group(1), found.group(2) or ""
+    if path:
+        value = lookup(path)
+        if value is NOTHING:
+            return len(start), []
+        names = [n for n in dir(value) if n.startswith(start) and (start.startswith("_") or not n.startswith("_"))]
+        return len(start), [item(n, member(value, n)) for n in names[:600]]
+    if not start or re.search(r"[.\w]$", line[: len(line) - len(start)]):
+        return 0, []
+    items = [item(n, v) for n, v in list(space.items()) if n.startswith(start) and (start.startswith("_") or not n.startswith("_"))]
+    call = open_call(code[: len(code) - len(start)])
+    if call:
+        import inspect
+
+        try:
+            for name, p in inspect.signature(lookup(call)).parameters.items():
+                if name.startswith(start) and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY):
+                    items.append({"name": name + "=", "kind": "property", "about": "" if p.default is p.empty else about(p.default)})
+        except (TypeError, ValueError):
+            pass
+    return len(start), items
+
+
+def describe(path):
+    """How a function is called, and what its help says first."""
+    import inspect
+
+    value = lookup(path)
+    if value is NOTHING:
+        return ""
+    head = ""
+    if callable(value):
+        try:
+            head = path.rpartition(".")[2] + str(inspect.signature(value))
+        except (TypeError, ValueError):
+            pass
+    text = inspect.getdoc(value) or "" if callable(value) or isinstance(value, types.ModuleType) else about(value)
+    return "\n\n".join(p for p in (head[:600], text[:1500]) if p)
+
+
+def suggest(message):
+    answer = {"kind": "suggestions", "ask": message.get("ask"), "length": 0, "items": [], "text": ""}
+    try:
+        if "describe" in message:
+            answer["text"] = describe(message["describe"])
+        else:
+            answer["length"], answer["items"] = complete(message["code"])
+    except Exception:
+        pass
+    send(answer)
+
+
 jobs = []
 answers = []
 ready = threading.Condition()
@@ -451,6 +616,9 @@ def listen():
         if kind == "interrupt":
             if current is not None:
                 interrupt()
+            continue
+        if kind == "suggest":
+            suggest(message)
             continue
         with ready:
             (answers if kind == "input" else jobs).append(message)

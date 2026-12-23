@@ -1,9 +1,9 @@
 import Braces from '@lucide/svelte/icons/braces';
 import type { Application } from '#lib/app/application.svelte.ts';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { listDir, readText } from '#lib/app/native-project.ts';
 import { join } from '#lib/core/paths/paths.ts';
-import { insertSnippet, registerLanguageFeatures } from '#lib/modules/text-files/code/intelligence.svelte.ts';
+import { registerLanguageFeatures } from '#lib/modules/text-files/code/features.svelte.ts';
 import { activeCodeView } from '#lib/modules/text-files/code/views.ts';
 import { bodyFrom, cleanJson, fits, parseSnippets, toStored, withOwnNames, type Snippet } from './snippets';
 import { projectSnippets } from './state.svelte';
@@ -25,15 +25,7 @@ async function loadProject(app: Application): Promise<void> {
 }
 
 /** Pieces of code that appear while typing. */
-export const snippetsModule: ModuleDefinition = {
-	id: 'snippets',
-	name: 'Snippets',
-	category: 'Editors',
-	description: 'Your own pieces of code: type a short text in the code editor and pick the snippet. Also reads the snippets in .vscode of a project.',
-	enabledByDefault: false,
-	suggestFor: { files: ['code-snippets'] },
-	dependencies: ['text-files'],
-
+export const snippetsParts: ModuleParts = {
 	register({ app, subscriptions: subs, id }) {
 		subs.add(
 			app.settings.register([
@@ -85,7 +77,9 @@ export const snippetsModule: ModuleDefinition = {
 					const list = all(path);
 					if (!list.length) return app.run('snippets.edit');
 					const picked = await app.quickInput.show({ placeholder: 'Snippet to insert', items: list.map((s, i) => ({ id: String(i), label: s.name, description: s.prefix, detail: s.description })) });
-					if (picked) insertSnippet(view, list[Number(picked.id)]!.body, path);
+					if (!picked) return;
+					const { insertSnippet } = await import('#lib/modules/text-files/code/intelligence.svelte.ts');
+					insertSnippet(view, list[Number(picked.id)]!.body, path);
 				}
 			})
 		);

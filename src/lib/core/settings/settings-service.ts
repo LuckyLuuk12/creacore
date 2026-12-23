@@ -38,6 +38,10 @@ interface BaseDefinition<K extends SettingKey> {
 	default: SettingValues[K];
 	/** Not shown in the settings editor (edited elsewhere, e.g. keybindings). */
 	hidden?: boolean;
+	/** More words the search finds it by. */
+	keywords?: string;
+	/** Opens a page where the value is easier to change, as a button in the settings editor. */
+	edit?: { label: string; command: string };
 }
 
 export type SettingDefinition<K extends SettingKey = SettingKey> = BaseDefinition<K> &

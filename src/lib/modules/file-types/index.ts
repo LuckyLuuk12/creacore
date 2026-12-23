@@ -2,48 +2,18 @@ import FileCheck from '@lucide/svelte/icons/file-check';
 import type { Application } from '#lib/app/application.svelte.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import { nativeErrorMessage, statPath } from '#lib/app/native-project.ts';
-import { materialIconFile, materialIconId } from '#lib/core/icons/material-icons.ts';
 import { os, isTauri } from '#lib/core/platform/platform.ts';
-import { codeExtensions } from '#lib/modules/text-files/code/languages.ts';
+import { applyToOthers, EXPLORER_ICONS, invoke, register, type ExplorerIcons } from './explorer.ts';
 
 declare module '#lib/core/settings/settings-service.ts' {
 	interface SettingValues {
 		'system.registerFileTypes': boolean;
+		'system.explorerIcons': ExplorerIcons;
+		'system.explorerIconsForOthers': boolean;
 	}
 }
 
 const OPEN_PATHS_EVENT = 'creacore://open-paths';
-const PLAIN_TEXT = ['txt', 'log', 'ini', 'cfg', 'conf', 'env', 'csv', 'tsv'];
-
-async function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-	const { invoke } = await import('@tauri-apps/api/core');
-	return invoke<T>(command, args);
-}
-
-/** Every extension an editor opens, plus the languages of the code editor. */
-export function supportedExtensions(app: Application): string[] {
-	const exts = new Set<string>();
-	for (const editor of app.editors.all()) {
-		for (const ext of editor.files?.extensions ?? []) if (ext !== '*') exts.add(ext.toLowerCase());
-	}
-	for (const ext of [...codeExtensions(), ...PLAIN_TEXT]) exts.add(ext.toLowerCase());
-	return [...exts].sort();
-}
-
-async function register(app: Application, force: boolean): Promise<boolean> {
-	const types = supportedExtensions(app).map((ext) => ({ ext, description: `${ext.toUpperCase()} File`, icon: materialIconId({ name: `file.${ext}` }) }));
-	if (await invoke<boolean>('file_types_current', { types, force })) return false;
-	// Windows shows the icons of the explorer for files that have no thumbnail.
-	const icons: Record<string, string> = {};
-	await Promise.all(
-		[...new Set(types.map((t) => t.icon))].map(async (id) => {
-			const url = materialIconFile(id);
-			const svg = url && (await fetch(url).then((r) => (r.ok ? r.text() : undefined), () => undefined));
-			if (svg) icons[id] = svg;
-		})
-	);
-	return invoke<boolean>('file_types_register', { types, icons, force });
-}
 
 /** Opens files the app was started with or that a second launch passed on. */
 async function openPaths(app: Application, paths: string[]): Promise<void> {
@@ -85,6 +55,25 @@ export const fileTypesModule: ModuleDefinition = {
 					category: 'System',
 					type: 'boolean',
 					default: true
+				},
+				{
+					key: 'system.explorerIcons',
+					title: 'Icons in Windows File Explorer',
+					description: 'The collection Explorer shows for files that CreaCore opens. Pictures and videos show a preview instead.',
+					category: 'File Icons',
+					type: 'enum',
+					default: 'same',
+					options: EXPLORER_ICONS,
+					hidden: !windows
+				},
+				{
+					key: 'system.explorerIconsForOthers',
+					title: 'Chosen Icons for Files of Other Apps',
+					description: 'Explorer also shows the icons you chose per file type when another app opens those files. Turning this off brings the icons of those apps back.',
+					category: 'File Icons',
+					type: 'boolean',
+					default: false,
+					hidden: !windows
 				}
 			])
 		);
@@ -115,6 +104,19 @@ export const fileTypesModule: ModuleDefinition = {
 				}
 			},
 			{
+				id: 'system.applyExplorerIcons',
+				title: 'Update Icons in Windows File Explorer',
+				handler: async () => {
+					try {
+						if (app.settings.get('system.registerFileTypes')) await register(app, true);
+						await applyToOthers(app, true);
+						app.notifications.success('The icons are up to date', 'Explorer can take a moment to show them.');
+					} catch (error) {
+						app.notifications.error('Could not update the icons', nativeErrorMessage(error));
+					}
+				}
+			},
+			{
 				id: 'system.chooseDefaultApps',
 				title: 'Choose Which Files CreaCore Opens…',
 				handler: async () => {
@@ -140,14 +142,22 @@ export const fileTypesModule: ModuleDefinition = {
 			subs.add({ dispose: unlisten });
 		});
 		if (os !== 'windows') return;
-		const sync = () => {
-			const on = app.settings.get('system.registerFileTypes') !== false;
-			const job = on ? register(app, false) : invoke('file_types_unregister');
-			void job.catch((error) => ctx.log.warn(`File type registration failed: ${nativeErrorMessage(error)}`));
+		const failed = (error: unknown) => ctx.log.warn(`File type registration failed: ${nativeErrorMessage(error)}`);
+		const sync = async () => {
+			await (app.settings.get('system.registerFileTypes') ? register(app, false) : invoke('file_types_unregister')).catch(failed);
+			await applyToOthers(app).catch(failed);
+		};
+		// One after the other: both write the same places in the registry.
+		let last = Promise.resolve();
+		let timer: ReturnType<typeof setTimeout>;
+		const schedule = (ms: number) => {
+			clearTimeout(timer);
+			timer = setTimeout(() => (last = last.then(sync)), ms);
 		};
 		// After startup, so editors of every module are known.
-		const timer = setTimeout(sync, 5000);
+		schedule(5000);
 		subs.add({ dispose: () => clearTimeout(timer) });
-		subs.add(app.settings.onDidChange((e) => e.keys.includes('system.registerFileTypes') && sync()));
+		const keys = ['system.registerFileTypes', 'system.explorerIcons', 'system.explorerIconsForOthers', 'workbench.iconTheme', 'workbench.fileIcons'];
+		subs.add(app.settings.onDidChange((e) => e.keys.some((key) => keys.includes(key)) && schedule(1000)));
 	}
 };

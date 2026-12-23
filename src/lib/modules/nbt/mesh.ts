@@ -41,7 +41,7 @@ class Builder {
 }
 
 /** The visible faces of the layers from `low` up to and with `high`. */
-export function buildMesh(s: Structure, shapes: (BlockShape | undefined)[], places: Map<string, Place>, plain: Place, low = 0, high = s.size[1] - 1): Meshes {
+export function buildMesh(s: Structure, shapes: (BlockShape | undefined)[], places: Map<string, Place>, plain: Place, low = 0, high = s.size[1] - 1, shade = true): Meshes {
 	const [w, h, l] = s.size;
 	const area = w * l;
 	const solid = new Builder();
@@ -55,7 +55,7 @@ export function buildMesh(s: Structure, shapes: (BlockShape | undefined)[], plac
 					const axis = [0, 1, 2].reduce((m, n) => (Math.abs(normal[n]!) > Math.abs(normal[m]!) + 1e-6 ? n : m), 0);
 					const side = SIDES.find((d) => STEP[d][axis] === Math.sign(normal[axis]!)) ?? 'up';
 					const place = (f.texture && places.get(f.texture)) || plain;
-					const light = LIGHT[side];
+					const light = shade ? LIGHT[side] : 1;
 					return {
 						at: f.corners.flat(),
 						uv: f.uv.flatMap(([u, v]) => [place[0] + Math.min(1, Math.max(0, u)) * place[2], place[1] + Math.min(1, Math.max(0, v)) * place[3]]),

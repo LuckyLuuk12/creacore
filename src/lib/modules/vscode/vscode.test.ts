@@ -6,10 +6,21 @@ import { matchGlob } from './glob';
 import { languageIdOf } from './languages';
 import { plainSnippet } from './host/api';
 import { textChange } from './host/text-change';
+import { isTrusted } from './host/trust';
 import { Range, Uri } from './host/types';
 import { toCodeMirrorSnippet } from '#lib/modules/text-files/code/intelligence.svelte.ts';
 
 describe('VS Code extensions', () => {
+	it('trusts a folder and what is in it, and nothing beside it', () => {
+		const folders = ['C:\\work\\app', '/home/a/app'];
+		expect(isTrusted('C:\\work\\app', folders)).toBe(true);
+		expect(isTrusted('c:/work/app/src/a.ts', folders)).toBe(true);
+		expect(isTrusted('/home/a/app/x', folders)).toBe(true);
+		for (const other of ['C:\\work\\app2\\a.ts', 'C:\\work', 'C:\\work\\app\\..\\evil', '/home/a']) expect(isTrusted(other, folders)).toBe(false);
+		expect(isTrusted('C:\\a', 'C:\\')).toBe(false);
+		expect(isTrusted('C:\\a', [''])).toBe(false);
+	});
+
 	it('adds a page without showing an extension twice', () => {
 		const ext = (name: string) => ({ namespace: 'Pub', name, version: '1', files: {} });
 		const list = withPage([ext('a'), ext('b')], [ext('B'), ext('c'), ext('c')]);

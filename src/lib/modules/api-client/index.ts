@@ -1,5 +1,5 @@
 import Send from '@lucide/svelte/icons/send';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { freePath, writeText } from '#lib/app/native-project.ts';
 import { fileDocument, textDocument, textSession } from '#lib/modules/text-files/index.ts';
 import { TextFileModel } from '#lib/modules/text-files/model.svelte.ts';
@@ -9,16 +9,7 @@ export const HTTP_EDITOR = 'apiClient.http';
 const EXAMPLE = '@host = https://example.com\n\n### First request\nGET {{host}}\nAccept: text/html\n';
 
 /** Sends the requests written in `.http` files. A browser blocks most of them, so this is for the desktop app. */
-export const apiClientModule: ModuleDefinition = {
-	id: 'api-client',
-	name: 'API Client',
-	desktopOnly: true,
-	category: 'Tools',
-	description: 'Write HTTP requests in .http files, send them and read the answers.',
-	enabledByDefault: false,
-	suggestFor: { files: ['http', 'rest'] },
-	dependencies: ['text-files'],
-
+export const apiClientParts: ModuleParts = {
 	register({ app, subscriptions: subs, id }) {
 		subs.add(
 			app.editors.register({

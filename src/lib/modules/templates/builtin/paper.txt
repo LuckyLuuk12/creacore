@@ -1,0 +1,188 @@
+=== creacore-template.json
+{
+	"name": "Paper Plugin",
+	"description": "A server plugin for Paper and servers based on it, with a command and an event.",
+	"category": "Minecraft",
+	"icon": "server",
+	"fields": [
+		{ "id": "name", "label": "Name", "default": "My Plugin" },
+		{ "id": "minecraft", "label": "Minecraft version", "type": "version", "source": "paper", "min": "1.20.5", "options": ["26.4.1", "26.3", "26.2", "26.1.2", "1.21.11", "1.21.8", "1.21.4", "1.21.1", "1.20.6"] },
+		{ "id": "language", "label": "Language", "type": "choice", "options": [{ "value": "java", "label": "Java" }, { "value": "kotlin", "label": "Kotlin" }] },
+		{ "id": "package", "label": "Package", "default": "com.example.{{name.flat}}", "pattern": "[a-z_][a-z0-9_]*(\\.[a-z_][a-z0-9_]*)+", "message": "Lowercase names with dots between them, such as com.example.myplugin.", "help": "Your domain name backwards, or io.github and your name there." },
+		{ "id": "main", "label": "Main class", "default": "{{name.pascal}}", "pattern": "[A-Z][A-Za-z0-9_]*", "message": "A name that starts with a capital letter, without spaces." },
+		{ "id": "author", "label": "Author", "required": false },
+		{ "id": "description", "label": "Description", "required": false }
+	],
+	"values": {
+		"java": [{ "when": "minecraft >= 26.1", "value": "25" }, { "value": "21" }],
+		"paper": [{ "when": "minecraft >= 26.1", "value": "{{minecraft}}.build.+" }, { "value": "{{minecraft}}-R0.1-SNAPSHOT" }],
+		"runPaper": { "latest": "gradle-plugin:xyz.jpenilla.run-paper", "otherwise": "3.2.0" },
+		"kotlinVersion": { "latest": "gradle-plugin:org.jetbrains.kotlin.jvm", "otherwise": "2.5.0" }
+	},
+	"only": { "src/main/java/": "language == java", "src/main/kotlin/": "language == kotlin" },
+	"include": ["gradle-wrapper"],
+	"commands": [
+		{ "run": "sh gradlew build", "windows": ".\\gradlew.bat build", "label": "Build the plugin (needs Java; downloads Gradle and Paper the first time)", "optional": true }
+	],
+	"open": "src/main/{{language}}/{{package.path}}/{{main}}.{{#if language == java}}java{{else}}kt{{/if}}"
+}
+=== settings.gradle.kts
+plugins {
+	// Downloads the right Java when this computer does not have it.
+	id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
+}
+
+rootProject.name = "{{name.kebab}}"
+=== build.gradle.kts
+plugins {
+{{#if language == kotlin}}
+	kotlin("jvm") version "{{kotlinVersion}}"
+{{else}}
+	java
+{{/if}}
+	id("xyz.jpenilla.run-paper") version "{{runPaper}}"
+}
+
+group = "{{package}}"
+version = "1.0.0"
+
+repositories {
+	mavenCentral()
+	maven("https://repo.papermc.io/repository/maven-public/") {
+		name = "papermc"
+	}
+}
+
+dependencies {
+	compileOnly("io.papermc.paper:paper-api:{{paper}}")
+}
+
+{{#if language == kotlin}}
+kotlin {
+	jvmToolchain({{java}})
+}
+{{else}}
+java {
+	toolchain.languageVersion = JavaLanguageVersion.of({{java}})
+}
+
+tasks.withType<JavaCompile>().configureEach {
+	options.encoding = "UTF-8"
+}
+{{/if}}
+
+tasks.processResources {
+	val pluginVersion = project.version.toString()
+	inputs.property("version", pluginVersion)
+	filteringCharset = "UTF-8"
+	filesMatching("plugin.yml") {
+		filter { line -> line.replace("@version@", pluginVersion) }
+	}
+}
+
+tasks.runServer {
+	minecraftVersion("{{minecraft}}")
+}
+=== src/main/resources/plugin.yml
+name: {{name.pascal}}
+version: "@version@"
+main: {{package}}.{{main}}
+api-version: "{{minecraft}}"
+{{#if description}}
+description: "{{description.json}}"
+{{/if}}
+{{#if author}}
+author: "{{author.json}}"
+{{/if}}
+{{#if language == kotlin}}
+# The server downloads these from Maven Central, so they do not have to be in the jar.
+libraries:
+  - org.jetbrains.kotlin:kotlin-stdlib:{{kotlinVersion}}
+{{/if}}
+
+commands:
+  hello:
+    description: Says hello
+    usage: /hello
+=== src/main/java/{{package.path}}/{{main}}.java
+package {{package}};
+
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.plugin.java.JavaPlugin;
+
+public final class {{main}} extends JavaPlugin implements Listener {
+	@Override
+	public void onEnable() {
+		getServer().getPluginManager().registerEvents(this, this);
+		getLogger().info("Ready");
+	}
+
+	// Commands are listed in plugin.yml.
+	@Override
+	public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+		sender.sendMessage(Component.text("Hello, " + sender.getName() + "!", NamedTextColor.GREEN));
+		return true;
+	}
+
+	@EventHandler
+	public void onJoin(PlayerJoinEvent event) {
+		event.joinMessage(Component.text(event.getPlayer().getName() + " is here", NamedTextColor.YELLOW));
+	}
+}
+=== src/main/kotlin/{{package.path}}/{{main}}.kt
+package {{package}}
+
+import net.kyori.adventure.text.Component
+import net.kyori.adventure.text.format.NamedTextColor
+import org.bukkit.command.Command
+import org.bukkit.command.CommandSender
+import org.bukkit.event.EventHandler
+import org.bukkit.event.Listener
+import org.bukkit.event.player.PlayerJoinEvent
+import org.bukkit.plugin.java.JavaPlugin
+
+class {{main}} : JavaPlugin(), Listener {
+	override fun onEnable() {
+		server.pluginManager.registerEvents(this, this)
+		logger.info("Ready")
+	}
+
+	// Commands are listed in plugin.yml.
+	override fun onCommand(sender: CommandSender, command: Command, label: String, args: Array<out String>): Boolean {
+		sender.sendMessage(Component.text("Hello, ${sender.name}!", NamedTextColor.GREEN))
+		return true
+	}
+
+	@EventHandler
+	fun onJoin(event: PlayerJoinEvent) {
+		event.joinMessage(Component.text("${event.player.name} is here", NamedTextColor.YELLOW))
+	}
+}
+=== .gitignore
+.gradle/
+build/
+run/
+.idea/
+*.iml
+.vscode/
+.kotlin/
+.DS_Store
+=== README.md
+# {{name}}
+{{#if description}}
+
+{{description}}
+{{/if}}
+
+A plugin for Paper {{minecraft}}.
+
+- `./gradlew build` makes the plugin in `build/libs`. Put that file in the `plugins` folder of a server.
+- `./gradlew runServer` starts a server with the plugin in the `run` folder. The first time it stops until you accept the EULA of Minecraft in `run/eula.txt`.
+
+On Windows, type `.\gradlew.bat` in place of `./gradlew`. On Linux and macOS, run `chmod +x gradlew` once.

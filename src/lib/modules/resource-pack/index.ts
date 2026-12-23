@@ -1,6 +1,6 @@
 import Languages from '@lucide/svelte/icons/languages';
 import PackageOpen from '@lucide/svelte/icons/package-open';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
 import { VERSIONS } from './formats';
 import { packState, ResourcePacks } from './pack.svelte';
@@ -10,14 +10,7 @@ export const PACK_PANEL = 'resourcePack.panel';
 export const TEXTS_EDITOR = 'resourcePack.texts';
 
 /** Resource Pack: checks and edits Minecraft (Java Edition) resource packs in the open folder. */
-export const resourcePackModule: ModuleDefinition = {
-	id: 'resource-pack',
-	name: 'Resource Pack',
-	category: 'Game Development',
-	description: 'Checks Minecraft resource packs for missing models, textures and sounds, edits versions, languages and sound events, and exports a zip.',
-	enabledByDefault: false,
-	suggestFor: { folder: (names) => names.includes('pack.mcmeta') },
-
+export const resourcePackParts: ModuleParts = {
 	register(ctx) {
 		const { app, subscriptions: subs, id } = ctx;
 		const packs = new ResourcePacks(app);

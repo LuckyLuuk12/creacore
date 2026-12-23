@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
+	import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap, type CompletionSource } from '@codemirror/autocomplete';
 	import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 	import { bracketMatching, indentOnInput, indentUnit } from '@codemirror/language';
 	import { Annotation, Compartment, EditorState, Prec, Transaction } from '@codemirror/state';
@@ -17,18 +17,20 @@
 		readOnly: boolean;
 		focused: boolean;
 		label: string;
+		/** Suggestions in place of those of the language. */
+		suggest?: CompletionSource;
 		onchange: (text: string) => void;
 		onfocus: () => void;
 		/** Keys for the notebook. Returns whether it took the key. */
 		onkey: (event: KeyboardEvent, edge: { top: boolean; bottom: boolean }) => boolean;
 	}
-	let { text, extension, readOnly, focused, label, onchange, onfocus, onkey }: Props = $props();
+	let { text, extension, readOnly, focused, label, suggest, onchange, onfocus, onkey }: Props = $props();
 	const app = getApp();
 	let host = $state<HTMLDivElement>();
 	let view: EditorView | undefined;
 	const [language, locked, options] = [new Compartment(), new Compartment(), new Compartment()];
 	const outside = Annotation.define<boolean>();
-	const own = $derived([app.settings.get('editor.wordWrap') ? EditorView.lineWrapping : [], app.settings.get('notebooks.lineNumbers') ? lineNumbers() : [], app.settings.get('editor.autocomplete') ? autocompletion() : [], app.settings.get('editor.autoClosingBrackets') ? closeBrackets() : []]);
+	const own = $derived([app.settings.get('editor.wordWrap') ? EditorView.lineWrapping : [], app.settings.get('notebooks.lineNumbers') ? lineNumbers() : [], app.settings.get('editor.autocomplete') ? autocompletion(suggest ? { override: [suggest] } : {}) : [], app.settings.get('editor.autoClosingBrackets') ? closeBrackets() : []]);
 
 	onMount(() => {
 		view = new EditorView({
@@ -98,5 +100,13 @@
 	}
 	.code :global(.cm-editor.cm-focused) {
 		outline: none;
+	}
+	.code :global(.cc-notebook-help) {
+		max-width: 420px;
+		max-height: 260px;
+		overflow: auto;
+		font-family: var(--cc-font-mono);
+		font-size: var(--cc-font-size-xs);
+		white-space: pre-wrap;
 	}
 </style>

@@ -102,7 +102,9 @@ impl Filter {
 pub fn to_entry(path: &Path) -> std::io::Result<Entry> {
     let link = std::fs::symlink_metadata(path)?;
     let is_symlink = link.file_type().is_symlink();
-    let meta = if is_symlink { std::fs::metadata(path).unwrap_or(link) } else { link };
+    // A link to another computer is not followed only to list it: Windows would sign in there.
+    let near = || std::fs::read_link(path).is_ok_and(|to| crate::guard::server_of(&to.to_string_lossy()).is_none());
+    let meta = if is_symlink && near() { std::fs::metadata(path).unwrap_or(link) } else { link };
     Ok(Entry {
         name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string()),
         path: path.display().to_string(),

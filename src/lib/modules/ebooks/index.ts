@@ -1,5 +1,5 @@
 import BookOpen from '@lucide/svelte/icons/book-open';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { basename } from '#lib/core/paths/paths.ts';
 import type { DocumentInit } from '#lib/workspace/documents/document-service.svelte.ts';
 
@@ -18,14 +18,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 const bookDocument = (path: string): DocumentInit => ({ typeId: BOOK_READER, title: basename(path), resource: path, singletonKey: `${BOOK_READER}:${path}` });
 
 /** Reads EPUB books, and remembers where one was. */
-export const ebooksModule: ModuleDefinition = {
-	id: 'ebooks',
-	name: 'E-books',
-	category: 'Editors',
-	description: 'Reads e-books (.epub): contents, search, letter size and colours to your liking, and it opens where you stopped.',
-	enabledByDefault: false,
-	suggestFor: { files: ['epub'] },
-
+export const ebooksParts: ModuleParts = {
 	register({ app, subscriptions: subs, id }) {
 		const category = 'E-books';
 		subs.add(

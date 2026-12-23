@@ -10,6 +10,7 @@
 
 mod commands;
 mod error;
+mod guard;
 pub mod storage;
 pub mod terminal;
 pub mod project;
@@ -62,6 +63,7 @@ pub fn run() {
     // The uninstaller runs `creacore.exe --unregister-file-types`.
     if std::env::args().any(|a| a == "--unregister-file-types") {
         let _ = file_types::unregister();
+        let _ = file_types::apply_icons(&[], std::path::Path::new(""), &Default::default());
         return;
     }
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -152,9 +154,16 @@ pub fn run() {
         .setup(|app| {
             let store = storage::StateStore::new(commands::app::state_dir(app.handle()));
             log::info!("application state directory: {}", store.root().display());
+            // Opened with a file, CreaCore starts in the folder of that file, and so would the programs
+            // it runs. Some look for others in that folder first, where a download could have put its own.
+            // Only here: a second start reads its folder before this.
+            if let Some(own) = std::env::current_exe().ok().as_deref().and_then(std::path::Path::parent) {
+                let _ = std::env::set_current_dir(own);
+            }
             app.manage(AppState { store });
             if let Ok(cache) = app.path().app_cache_dir() {
                 project::unpack::set_cache(cache.join("archives"));
+                convert::handlers::set_office_profile(cache.join("office"));
             }
             app.manage(terminal::TerminalManager::default());
             app.manage(project::ProjectWatcher::default());
@@ -186,7 +195,8 @@ pub fn run() {
                 window.state::<node::NodeHosts>().stop_window(window.label());
             }
         })
-        .invoke_handler(tauri::generate_handler![
+        .invoke_system(guard::ipc_script())
+        .invoke_handler(guard::checked(tauri::generate_handler![
             commands::app::app_info,
             commands::mobile_update::mobile_update_available,
             commands::net::net_status,
@@ -277,6 +287,8 @@ pub fn run() {
             commands::git::git_file_log,
             commands::git::git_commit_diff,
             commands::git::git_blame,
+            commands::git::git_clone,
+            commands::git::git_download,
             commands::git::git_remote,
             commands::convert::convert_catalog,
             commands::convert::convert_targets,
@@ -326,6 +338,8 @@ pub fn run() {
             commands::file_types::file_types_register,
             commands::file_types::file_types_unregister,
             commands::file_types::file_types_open_settings,
+            commands::file_types::file_icons_openers,
+            commands::file_types::file_icons_apply,
             commands::discord::discord_update,
             commands::discord::discord_disconnect,
             commands::discord::discord_built_in_id,
@@ -333,7 +347,7 @@ pub fn run() {
             commands::external_files::clipboard_file_paths,
             commands::external_files::clipboard_set_file_paths,
             commands::external_files::fs_import_bytes,
-        ])
+        ]))
         .build(tauri::generate_context!());
 
     match result {

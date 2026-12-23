@@ -12,6 +12,7 @@
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import { withoutSpace, wordsOf } from './ids';
 	import ItemPicture from './ItemPicture.svelte';
+	import NameWarnings from './NameWarnings.svelte';
 	import { chancesOf, childrenOf, countOf, entriesOf, entryName, entryType, extrasOf, isNew, poolsOf, readRange, renameEntry, roll, round, weightOf, withCount, writeRange, type Range } from './loot';
 	import { formatOf, locate } from './pack';
 	import { pickItem } from './pick';
@@ -88,6 +89,7 @@
 	{#snippet view()}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div class="loot" onkeydown={(e) => !(e.target as Element).closest('input') && undoKey(editor, e)}>
+			<NameWarnings path={editor.document.resource} />
 			{#if error}<EmptyState title="The loot table cannot be shown">There is a mistake in the source: {error}</EmptyState>
 			{:else if json}
 				{#if rolled}

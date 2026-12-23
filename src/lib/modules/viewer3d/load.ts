@@ -190,7 +190,12 @@ export async function loadModel(path: string, onTexture: () => void): Promise<Lo
 			const root = loader.parse(source);
 			if (!library)
 				root.traverse((o) => {
-					if (o instanceof THREE.Mesh) o.material = surface();
+					if (!(o instanceof THREE.Mesh)) return;
+					o.material = surface();
+					if ((o.geometry as THREE.BufferGeometry).hasAttribute('color')) {
+						o.material.vertexColors = true;
+						o.material.color.set(0xffffff);
+					}
 				});
 			return done(root);
 		}

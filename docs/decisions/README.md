@@ -65,3 +65,8 @@ old one.
 | [0058](0058-notebooks.md) | Notebooks run on the Python of the computer, with a small program of ours, and never by themselves | Accepted |
 | [0059](0059-more-files.md) | Viewers and editors for more kinds of files: the text stays the source, large files in parts, pages closed off | Accepted |
 | [0060](0060-minecraft-data.md) | Minecraft data files as a tree and in 3D, and datapacks with suggestions and visual editors | Accepted |
+| [0061](0061-fast-start.md) | Only what the window needs loads at the start: opt-in modules, code editor and icons later, in two files | Accepted |
+| [0062](0062-editing-in-place.md) | draw.io, Excalidraw and structure files are changed in place; what we do not know in them stays | Accepted |
+| [0063](0063-file-icon-collections.md) | Icon collections, icons per file type (also in Windows Explorer), and a settings page with folded categories | Accepted |
+| [0064](0064-project-templates.md) | Project templates: a form, own files, repositories, versions from their makers, and no command without a yes | Accepted |
+| [0065](0065-opened-files-stay-harmless.md) | Opened files stay harmless: the backend key for the main page only, questions before network computers and untrusted folders, stricter converters | Accepted |

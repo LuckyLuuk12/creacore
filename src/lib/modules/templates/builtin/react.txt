@@ -1,0 +1,162 @@
+=== creacore-template.json
+{
+	"name": "React Website",
+	"description": "React with TypeScript and Vite.",
+	"category": "Websites",
+	"icon": "atom",
+	"fields": [
+		{ "id": "name", "label": "Name", "default": "My React App" },
+		{ "id": "pm", "label": "Package manager", "type": "choice", "options": [{ "value": "bun", "label": "Bun" }, { "value": "npm", "label": "npm" }, { "value": "pnpm", "label": "pnpm" }] },
+		{ "id": "tailwind", "label": "Tailwind CSS", "type": "boolean" }
+	],
+	"icons": [{ "path": "public/favicon.png", "size": 64 }],
+	"commands": [
+		{ "run": "{{pm}} install", "label": "Install the packages" },
+		{ "run": "{{pm}} run dev", "label": "Start it", "optional": true }
+	],
+	"folder": "{{name.kebab}}",
+	"open": "src/App.tsx"
+}
+=== package.json
+{
+	"name": "{{name.kebab}}",
+	"version": "0.0.1",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "vite",
+		"build": "tsc && vite build",
+		"preview": "vite preview"
+	},
+	"dependencies": {
+		"react": "^19.3.1",
+		"react-dom": "^19.3.1"
+	},
+	"devDependencies": {
+{{#if tailwind}}
+		"@tailwindcss/vite": "^4.3.5",
+{{/if}}
+		"@types/react": "^19.3.4",
+		"@types/react-dom": "^19.3.0",
+		"@vitejs/plugin-react": "^6.4.0",
+{{#if tailwind}}
+		"tailwindcss": "^4.3.5",
+{{/if}}
+		"typescript": "~7.1.2",
+		"vite": "^8.4.5"
+	}
+}
+=== vite.config.ts
+import react from '@vitejs/plugin-react';
+{{#if tailwind}}
+import tailwindcss from '@tailwindcss/vite';
+{{/if}}
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+	plugins: [react(){{#if tailwind}}, tailwindcss(){{/if}}]
+});
+=== tsconfig.json
+{
+	"compilerOptions": {
+		"target": "es2023",
+		"lib": ["ES2023", "DOM", "DOM.Iterable"],
+		"module": "esnext",
+		"moduleResolution": "bundler",
+		"types": ["vite/client"],
+		"jsx": "react-jsx",
+		"strict": true,
+		"noEmit": true,
+		"skipLibCheck": true,
+		"allowImportingTsExtensions": true,
+		"verbatimModuleSyntax": true,
+		"noUnusedLocals": true,
+		"noUnusedParameters": true
+	},
+	"include": ["src", "vite.config.ts"]
+}
+=== index.html
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<link rel="icon" href="/favicon.png" />
+		<title>{{name.xml}}</title>
+	</head>
+	<body>
+		<div id="root"></div>
+		<script type="module" src="/src/main.tsx"></script>
+	</body>
+</html>
+=== src/main.tsx
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import App from './App.tsx';
+import './index.css';
+
+createRoot(document.getElementById('root')!).render(
+	<StrictMode>
+		<App />
+	</StrictMode>
+);
+=== src/App.tsx
+import { useState } from 'react';
+
+export default function App() {
+	const [count, setCount] = useState(0);
+	return (
+{{#if tailwind}}
+		<main className="mx-auto grid max-w-2xl gap-4 p-8">
+			<h1 className="text-4xl font-bold">{"{{name.json}}"}</h1>
+			<p>
+				Change <code>src/App.tsx</code> to begin.
+			</p>
+			<button className="justify-self-start rounded-lg bg-blue-600 px-4 py-2 text-white" onClick={() => setCount(count + 1)}>
+				Clicked {count} times
+			</button>
+		</main>
+{{else}}
+		<main>
+			<h1>{"{{name.json}}"}</h1>
+			<p>
+				Change <code>src/App.tsx</code> to begin.
+			</p>
+			<button onClick={() => setCount(count + 1)}>Clicked {count} times</button>
+		</main>
+{{/if}}
+	);
+}
+=== src/index.css
+{{#if tailwind}}
+@import 'tailwindcss';
+
+:root {
+	color-scheme: light dark;
+	font-family: system-ui, sans-serif;
+}
+{{else}}
+:root {
+	color-scheme: light dark;
+	font-family: system-ui, sans-serif;
+}
+
+main {
+	max-width: 40rem;
+	margin: 0 auto;
+	padding: 2rem;
+}
+{{/if}}
+=== .gitignore
+node_modules
+dist
+*.local
+.env
+.DS_Store
+Thumbs.db
+=== README.md
+# {{name}}
+
+- `{{pm}} install` once, and after changes in `package.json`.
+- `{{pm}} run dev` starts the website while you work on it.
+- `{{pm}} run build` makes the finished website in `dist`, `{{pm}} run preview` shows it.

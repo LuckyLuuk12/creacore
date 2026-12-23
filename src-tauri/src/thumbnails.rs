@@ -198,6 +198,7 @@ mod shell {
 
 /// A frame a second in (the first frame of shorter videos), scaled down.
 fn video(path: &Path, ffmpeg: &Path) -> AppResult<Vec<u8>> {
+    crate::video::refuse_playlist(path)?;
     let frame = |at: &str| -> AppResult<Vec<u8>> {
         let mut command = Command::new(ffmpeg);
         command

@@ -12,6 +12,7 @@ interface ModuleRecord {
 	contributions: DisposableStore;
 	activation: DisposableStore | undefined;
 	activating: Promise<void> | undefined;
+	loading?: Promise<void>;
 	error?: string;
 }
 
@@ -120,6 +121,7 @@ export class ModuleHost {
 	async enable(moduleId: string): Promise<void> {
 		const record = this.#modules.get(moduleId);
 		if (!record) throw new Error(`Unknown module "${moduleId}"`);
+		const loaded = await this.#load(record);
 		for (const dependency of record.definition.dependencies ?? []) await this.enable(dependency);
 		this.#store?.update((d) => {
 			d.disabled = d.disabled.filter((id) => id !== moduleId);
@@ -127,11 +129,12 @@ export class ModuleHost {
 		});
 		if (record.state !== 'disabled' && record.state !== 'disposed' && record.state !== 'failed') return;
 		record.state = 'registered';
-		record.error = undefined;
+		if (loaded) record.error = undefined;
 		// One that failed while starting still has what it registered.
 		record.contributions.dispose();
 		record.contributions = new DisposableStore();
-		this.#initialize(record);
+		if (loaded) this.#initialize(record);
+		else record.state = 'failed';
 		this.#tracker.notify();
 		// #initialize() changes the state; re-read it without the narrowing above.
 		if ((record.state as ModuleState) === 'initialized') {
@@ -177,20 +180,37 @@ export class ModuleHost {
 	 * Initialization: runs every module's `register()` in dependency order.
 	 * A failing module is marked failed; the others continue.
 	 */
-	initializeAll(): void {
+	async initializeAll(): Promise<void> {
 		const disabled = new Set(this.#store?.value.disabled ?? []);
 		const enabled = new Set(this.#store?.value.enabled ?? []);
 		const off = (id: string) => disabled.has(id) || (this.#modules.get(id)?.definition.enabledByDefault === false && !enabled.has(id));
+		const on: ModuleRecord[] = [];
 		for (const record of this.#ordered()) {
 			if (record.state !== 'registered') continue;
 			const blocked = !record.definition.required && (off(record.definition.id) || record.definition.dependencies?.some(off));
-			if (blocked) {
-				record.state = 'disabled';
-				continue;
-			}
-			this.#initialize(record);
+			if (blocked) record.state = 'disabled';
+			else on.push(record);
 		}
+		await Promise.all(on.map((record) => this.#load(record)));
+		for (const record of on) if (record.state === 'registered') this.#initialize(record);
 		this.#tracker.notify();
+	}
+
+	/** Gets the code of a module that comes apart from the app (`load`). Returns whether it is there. */
+	async #load(record: ModuleRecord): Promise<boolean> {
+		const { load } = record.definition;
+		if (!load) return true;
+		record.loading ??= load().then((parts) => {
+			record.definition = { ...record.definition, ...parts, load: undefined };
+		});
+		try {
+			await record.loading;
+			return true;
+		} catch (error) {
+			record.loading = undefined;
+			this.#fail(record, 'loading', error);
+			return false;
+		}
 	}
 
 	#initialize(record: ModuleRecord): void {

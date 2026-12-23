@@ -151,7 +151,8 @@
 			[document, 'wheel', close],
 			[document, 'dragstart', close],
 			[document.documentElement, 'pointerleave', away],
-			[window, 'blur', away]
+			// Captured, the blur of every element comes by here as well.
+			[window, 'blur', (event: FocusEvent) => event.target === window && away()]
 		];
 		for (const [target, type, listener] of listeners) target.addEventListener(type, listener as EventListener, type === 'pointerleave' ? { passive: true } : options);
 		return () => {

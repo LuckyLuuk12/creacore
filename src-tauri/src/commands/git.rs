@@ -108,6 +108,26 @@ pub async fn git_remote(root: String, action: String, branch: Option<String>) ->
     .await
 }
 
+/// Clones a repository into a new folder.
+#[tauri::command]
+pub async fn git_clone(url: String, folder: String) -> AppResult<()> {
+    blocking(move || git::clone(&url, None, &PathBuf::from(folder), false)).await
+}
+
+/// Gets the files of a repository, without its history, in a temporary folder. The caller deletes it.
+#[tauri::command]
+pub async fn git_download(url: String, branch: Option<String>) -> AppResult<String> {
+    blocking(move || {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+        let time = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis());
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let folder = std::env::temp_dir().join(format!("creacore-template-{}-{time}-{n}", std::process::id()));
+        git::clone(&url, branch.as_deref(), &folder, true)?;
+        Ok(folder.display().to_string())
+    })
+    .await
+}
+
 #[derive(serde::Serialize)]
 pub struct Remote {
     name: String,

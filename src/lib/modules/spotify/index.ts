@@ -1,6 +1,6 @@
 import Disc3 from '@lucide/svelte/icons/disc-3';
 import ListMusic from '@lucide/svelte/icons/list-music';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
 import { registerAccountProvider } from '#lib/modules/accounts/state.svelte.ts';
 import { playlistDocument, spotifyState, SPOTIFY_PANEL, SPOTIFY_PLAYLIST, type PlaylistModel } from './state.svelte';
@@ -17,14 +17,7 @@ declare module '#lib/core/settings/settings-service.ts' {
  * and a history of orders to go back to. Reorders only move songs, so a
  * playlist never loses one (docs/decisions/0034).
  */
-export const spotifyModule: ModuleDefinition = {
-	id: 'spotify',
-	name: 'Spotify',
-	category: 'Tools',
-	description: 'Shuffle, sort and group your Spotify playlists, with a history of orders to go back to. Sign in with one or more Spotify accounts.',
-	enabledByDefault: false,
-	activation: 'startup',
-
+export const spotifyParts: ModuleParts = {
 	register(ctx) {
 		const { app, subscriptions: subs, id } = ctx;
 		subs.add(

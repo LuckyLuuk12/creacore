@@ -1,5 +1,6 @@
 import FileText from '@lucide/svelte/icons/file-text';
 import Keyboard from '@lucide/svelte/icons/keyboard';
+import Shapes from '@lucide/svelte/icons/shapes';
 import Settings from '@lucide/svelte/icons/settings';
 import Puzzle from '@lucide/svelte/icons/puzzle';
 import LayoutDashboard from '@lucide/svelte/icons/layout-dashboard';
@@ -12,6 +13,8 @@ import type { Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { setCustomTitleBar, setNativeTheme, setWindowTitle } from '#lib/app/native.ts';
 import { workbenchCommands, panelToggleCommand, workspaceSwitchCommand } from './commands';
 import { WorkbenchMenus, workbenchMenuDefinitions, workbenchMenuItems, workbenchToolbarItems } from './menus';
+import { drawnIcons } from '#lib/core/icons/drawn.svelte.ts';
+import { materialIcons } from '#lib/core/icons/material.svelte.ts';
 import { workbenchSettings } from './settings';
 import { EditorTypes, PanelIds } from './ids';
 import { createSingletonModel } from './editors/open.svelte';
@@ -37,6 +40,10 @@ export const workbenchModule: ModuleDefinition = {
 	register(ctx: ModuleContext) {
 		const { app, subscriptions: subs } = ctx;
 		subs.add(app.settings.register(workbenchSettings(app)));
+		// Asked for early, so that they are there with the first files.
+		const icons = app.settings.get('workbench.iconTheme');
+		if (icons === 'material' || icons === 'material-gray') materialIcons();
+		else if (icons !== 'none' && icons !== 'minimal') drawnIcons();
 		for (const command of workbenchCommands(app)) subs.add(app.commands.register({ ...command, owner: ctx.id }));
 		for (const menu of workbenchMenuDefinitions) subs.add(app.menus.registerMenu(menu));
 		subs.add(app.menus.registerItems(workbenchMenuItems));
@@ -105,6 +112,17 @@ export const workbenchModule: ModuleDefinition = {
 				owner: ctx.id,
 				component: () => import('./editors/KeybindingsEditor.svelte'),
 				session: singletonSession(EditorTypes.keybindings, 'Keyboard Shortcuts')
+			})
+		);
+
+		subs.add(
+			app.editors.register({
+				typeId: EditorTypes.fileIcons,
+				label: 'File Icons',
+				icon: Shapes,
+				owner: ctx.id,
+				component: () => import('./editors/FileIconsEditor.svelte'),
+				session: singletonSession(EditorTypes.fileIcons, 'File Icons')
 			})
 		);
 

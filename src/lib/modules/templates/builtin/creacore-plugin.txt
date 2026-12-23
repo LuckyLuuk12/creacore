@@ -1,0 +1,12 @@
+=== creacore-template.json
+{
+	"name": "CreaCore Plugin",
+	"description": "An extension for CreaCore itself: commands, panels, viewers.",
+	"category": "Programs",
+	"icon": "puzzle",
+	"fields": [
+		{ "id": "name", "label": "Id", "default": "my-plugin", "pattern": "[a-z][a-z0-9-]{1,58}", "message": "2 to 59 lowercase letters, digits and dashes, starting with a letter." }
+	],
+	"include": ["creacore-plugin"],
+	"open": "main.js"
+}

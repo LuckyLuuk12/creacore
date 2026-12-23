@@ -4,12 +4,13 @@ import type { Application } from '#lib/app/application.svelte.ts';
 import { openExternalUrl, pickOpenPath, pickSavePath } from '#lib/app/native.ts';
 import { createPath, deletePaths, listDir, listFiles, nativeErrorMessage, pickFolder, readBytes, readText, renamePath, statPath, writeBytes } from '#lib/app/native-project.ts';
 import { DisposableStore, toDisposable, type Disposable } from '#lib/core/lifecycle/disposable.ts';
-import { samePath } from '#lib/core/paths/paths.ts';
+import { basename, dirname, samePath } from '#lib/core/paths/paths.ts';
 import { PersistedDocument } from '#lib/core/persistence/persisted-document.ts';
 import { isTauri } from '#lib/core/platform/platform.ts';
 import { renderMarkdown } from '#lib/modules/markdown/render.ts';
 import { applyCodeEdits, openLocation, showLocations } from '#lib/modules/text-files/code/commands.ts';
-import { decorations, diagnostics, insertSnippet, onEditorActivity, registerLanguageFeatures, type CodeCompletion, type CodeLocation, type CodeRange, type DecoratedRange, type LanguageFeatureProvider } from '#lib/modules/text-files/code/intelligence.svelte.ts';
+import { decorations, diagnostics, registerLanguageFeatures, type CodeCompletion, type CodeLocation, type CodeRange, type DecoratedRange, type LanguageFeatureProvider } from '#lib/modules/text-files/code/features.svelte.ts';
+import { insertSnippet, onEditorActivity } from '#lib/modules/text-files/code/intelligence.svelte.ts';
 import { reveal } from '#lib/modules/text-files/code/navigation.ts';
 import { codeView } from '#lib/modules/text-files/code/views.ts';
 import { fits, parseSnippets, type Snippet } from '#lib/modules/snippets/snippets.ts';
@@ -25,6 +26,7 @@ import { resolveTheme, schemeOf, themeTokens, type VsTheme } from '../themes';
 import { startNodeHost, startWebHost, type HostConnection, type HostKind } from './connection';
 import { nodeAvailable, pickNode, resolveNode } from './node.svelte';
 import { textChange } from './text-change';
+import { isTrusted } from './trust';
 import type { CodeActionData, CodeLensData, CompletionData, DocumentData, DocumentLinkData, EditData, EditorData, Feature, FromHost, HostState, HoverData, InlayHintData, LocationData, RangeData, SemanticTokensData, SignatureData, SymbolData, ToHost } from './protocol';
 import { ExtensionViews, type HostLink } from './views.svelte';
 import { WhenBridge, type Subject } from './when-bridge';
@@ -163,6 +165,11 @@ export class ExtensionService {
 		d.add(
 			app.events.on('project:changed', ({ root }) => {
 				this.#fileList = undefined;
+				if (root && this.#hosts.node && !this.#trusts(root)) {
+					// They would look around in it by themselves.
+					this.#dropHost('node');
+					this.#activateAtStart();
+				}
 				this.#broadcast({ type: 'state', state: { workspaceFolder: root } });
 				void this.#activateForWorkspace();
 			})
@@ -177,6 +184,7 @@ export class ExtensionService {
 			app.settings.onDidChange((e) => {
 				if (e.keys.includes('vscode.settings')) this.#broadcast({ type: 'state', state: { settings: this.#settings() } });
 				if (e.keys.includes('vscode.disabledExtensions')) void (this.disabled.some((id) => this.#hostOf(id)) ? this.restart() : this.refresh());
+				if (e.keys.includes('vscode.trustedFolders') || e.keys.includes('vscode.askTrust')) this.#trustChanged();
 				if (e.keys.includes('vscode.nodePath')) {
 					this.#nodeLookup = undefined;
 					this.node = undefined;
@@ -216,10 +224,7 @@ export class ExtensionService {
 	async start(): Promise<void> {
 		await this.#mementos.load().catch(() => undefined);
 		await this.refresh();
-		for (const ext of this.#enabled()) {
-			const events = ext.manifest.activationEvents ?? [];
-			if (events.some((e) => e === '*' || e === 'onStartupFinished')) void this.activate(ext.id).catch(() => undefined);
-		}
+		this.#activateAtStart();
 		void this.#activateForWorkspace();
 		this.#onActiveEditor();
 	}
@@ -479,15 +484,76 @@ export class ExtensionService {
 		return languageIdOf(path, contributedLanguages(this.#enabled().map((e) => e.manifest)));
 	}
 
+	// ---- trust ----------------------------------------------------------------------
+
+	/** Folders that were asked about since the start. */
+	#askedTrust = new Set<string>();
+
+	/** Whether extensions with Node.js may see a file or folder: they can load code from beside it. */
+	#trusts(path: string | undefined): boolean {
+		return !path || this.app.settings.get('vscode.askTrust') === false || isTrusted(path, this.app.settings.get('vscode.trustedFolders'));
+	}
+
+	/** The folder that decides for a file: the open one it is in, or its own. */
+	#trustFolder(path: string): string {
+		const root = this.app.project.root;
+		return root && isTrusted(path, [root]) ? root : dirname(path);
+	}
+
+	/** Asks once per folder, without holding anything up. */
+	#askTrust(folder: string, extension: string): void {
+		const key = keyOf(folder);
+		if (this.#askedTrust.has(key)) return;
+		this.#askedTrust.add(key);
+		this.app.notifications.notify({
+			severity: 'warning',
+			title: `Do you trust "${basename(folder) || folder}"?`,
+			message: `${extension} can run code that is in this folder. Until you trust it, extensions that need Node.js do not work here. Do not trust a folder from someone you do not know.`,
+			timeout: 0,
+			actions: [{ label: 'Trust This Folder', run: () => this.trust(folder) }]
+		});
+	}
+
+	/** Lets extensions work with a folder, and starts those that waited for it. */
+	trust(folder: string): void {
+		const list = this.app.settings.get('vscode.trustedFolders');
+		this.app.settings.set('vscode.trustedFolders', [...(Array.isArray(list) ? list : []), folder]);
+	}
+
+	#trustChanged() {
+		// Those that were running saw another folder; a new host starts in this one.
+		if (this.#hosts.node && !this.#trusts(this.app.project.root)) this.#dropHost('node');
+		for (const document of this.app.documents.all()) for (const host of Object.values(this.#hosts)) if (host) this.#syncDocument(host, document);
+		this.#activateAtStart();
+		void this.#activateForWorkspace();
+		this.#onActiveEditor();
+	}
+
+	/** Whether the extension would run in Node.js, where it can do anything. */
+	#inNode(manifest: ExtensionManifest): boolean {
+		return !!manifest.main && nodeAvailable();
+	}
+
 	// ---- activation -----------------------------------------------------------------
 
-	/** Extensions waiting for a language: their `onLanguage` events and the languages they add. */
-	#activateForLanguage(languageId: string) {
+	#activateAtStart() {
 		for (const ext of this.#enabled()) {
-			if (this.#activations.has(ext.id)) continue;
+			const events = ext.manifest.activationEvents ?? [];
+			if (!this.#activations.has(ext.id) && events.some((e) => e === '*' || e === 'onStartupFinished')) void this.activate(ext.id).catch(() => undefined);
+		}
+	}
+
+	/** Extensions waiting for a language: their `onLanguage` events and the languages they add. */
+	#activateForLanguage(languageId: string, path: string) {
+		const trusted = this.#trusts(path);
+		for (const ext of this.#enabled()) {
+			if (this.#activations.has(ext.id) && (trusted || !this.#inNode(ext.manifest))) continue;
 			const events = ext.manifest.activationEvents ?? [];
 			const languages = ((ext.manifest.contributes as { languages?: { id?: string }[] } | undefined)?.languages ?? []).map((l) => l?.id);
-			if (events.includes(`onLanguage:${languageId}`) || events.includes('onLanguage') || languages.includes(languageId)) void this.activate(ext.id).catch(() => undefined);
+			if (events.includes(`onLanguage:${languageId}`) || events.includes('onLanguage') || languages.includes(languageId)) {
+				if (!trusted && this.#inNode(ext.manifest)) this.#askTrust(this.#trustFolder(path), `"${ext.manifest.displayName ?? ext.manifest.name}"`);
+				else void this.activate(ext.id).catch(() => undefined);
+			}
 		}
 	}
 
@@ -573,6 +639,11 @@ export class ExtensionService {
 		}
 		try {
 			let kind: HostKind | undefined = ext.manifest.main && nodeAvailable() ? 'node' : ext.manifest.browser ? 'web' : undefined;
+			const root = this.app.project.root;
+			if (kind === 'node' && root && !this.#trusts(root)) {
+				this.#askTrust(root, `"${name}"`);
+				throw new Error('This folder is not trusted, and the extension can run code from it');
+			}
 			if (kind === 'node' && !(await this.#node(`"${name}" needs Node.js.`))) kind = ext.manifest.browser ? 'web' : undefined;
 			if (!kind) throw new Error(ext.manifest.main ? 'It needs Node.js: choose one with "Extensions: Choose Node.js"' : 'It has no code that CreaCore can run');
 			const host = await this.#host(kind);
@@ -758,6 +829,7 @@ export class ExtensionService {
 	#syncDocument(host: Host, document: EditorDocument): boolean {
 		const text = this.#textDocument(document);
 		if (!text) return false;
+		if (host.link.kind === 'node' && !this.#trusts(text.path)) return false;
 		const key = keyOf(text.path);
 		if (host.documents.has(key)) return true;
 		const lf = text.model.text.replace(/\r\n/g, '\n');
@@ -776,7 +848,7 @@ export class ExtensionService {
 			return;
 		}
 		for (const host of Object.values(this.#hosts)) if (host) this.#syncDocument(host, document);
-		this.#activateForLanguage(this.#languageId(document.resource!));
+		this.#activateForLanguage(this.#languageId(document.resource!), document.resource!);
 		// Its tab became active before the text was there: the hosts learn of the editor now.
 		if (this.app.editorArea.activeDocument === document) this.#onActiveEditor();
 	}
@@ -840,7 +912,7 @@ export class ExtensionService {
 		const text = this.#textDocument(document);
 		if (text) {
 			for (const host of Object.values(this.#hosts)) if (host) this.#syncDocument(host, document!);
-			this.#activateForLanguage(this.#languageId(text.path));
+			this.#activateForLanguage(this.#languageId(text.path), text.path);
 		}
 		this.#sendEditor(text?.path);
 	}

@@ -1,0 +1,80 @@
+=== creacore-template.json
+{
+	"name": "Python Program",
+	"description": "A program with its own environment for packages and a test.",
+	"category": "Programs",
+	"icon": "file-code",
+	"fields": [
+		{ "id": "name", "label": "Name", "default": "My Tool", "pattern": "\\p{L}.*", "message": "Start with a letter." },
+		{ "id": "author", "label": "Author", "required": false },
+		{ "id": "description", "label": "Description", "required": false }
+	],
+	"commands": [
+		{ "run": "python3 -m venv .venv", "windows": "python -m venv .venv", "label": "Make the environment" },
+		{ "run": ".venv/bin/python -m pip install -e .", "windows": ".\\.venv\\Scripts\\python -m pip install -e .", "label": "Install it there, so it can be tried" }
+	],
+	"folder": "{{name.kebab}}",
+	"open": "src/{{name.snake}}/__main__.py"
+}
+=== pyproject.toml
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "{{name.kebab}}"
+version = "0.1.0"
+description = "{{description.json}}"
+{{#if author}}
+authors = [{ name = "{{author.json}}" }]
+{{/if}}
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+{{name.kebab}} = "{{name.snake}}.__main__:main"
+=== src/{{name.snake}}/__init__.py
+def greet(name: str) -> str:
+    return f"Hello, {name}!"
+=== src/{{name.snake}}/__main__.py
+import argparse
+
+from {{name.snake}} import greet
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(prog="{{name.kebab}}")
+    parser.add_argument("name", nargs="?", default="world")
+    print(greet(parser.parse_args().name))
+
+
+if __name__ == "__main__":
+    main()
+=== tests/test_greet.py
+import unittest
+
+from {{name.snake}} import greet
+
+
+class GreetTest(unittest.TestCase):
+    def test_greets_by_name(self) -> None:
+        self.assertEqual(greet("you"), "Hello, you!")
+=== .gitignore
+.venv/
+__pycache__/
+*.egg-info/
+build/
+dist/
+.env
+.DS_Store
+=== README.md
+# {{name}}
+{{#if description}}
+
+{{description}}
+{{/if}}
+
+- `python -m venv .venv` makes the environment. `.venv\Scripts\activate` (Windows) or `source .venv/bin/activate` steps into it.
+- `pip install -e .` installs the program there. Then `{{name.kebab}}` runs it.
+- `python -m unittest discover tests` tests it.

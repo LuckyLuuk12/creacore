@@ -46,7 +46,14 @@ export interface ModuleContext {
 	readonly log: Logger;
 }
 
-export interface ModuleDefinition {
+/** What a module does, apart from what it is called and when it is on. */
+export interface ModuleParts {
+	register?(context: ModuleContext): void;
+	activate?(context: ModuleContext): void | Promise<void>;
+	deactivate?(): void | Promise<void>;
+}
+
+export interface ModuleDefinition extends ModuleParts {
 	id: string;
 	name: string;
 	description?: string;
@@ -69,9 +76,11 @@ export interface ModuleDefinition {
 	dependencies?: string[];
 	/** `startup` activates immediately after initialization; default is lazy. */
 	activation?: 'startup' | 'lazy';
+	/**
+	 * Brings the parts, for modules that are off by default: `about.ts` says
+	 * what they are, and their code loads only when they are on.
+	 */
+	load?(): Promise<ModuleParts>;
 	/** Additional activation events, e.g. `onWorkspace:graphics`. */
 	activationEvents?: string[];
-	register?(context: ModuleContext): void;
-	activate?(context: ModuleContext): void | Promise<void>;
-	deactivate?(): void | Promise<void>;
 }

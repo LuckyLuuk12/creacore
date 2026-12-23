@@ -3,11 +3,17 @@ import { nativeErrorMessage } from '#lib/app/native-project.ts';
 import { basename, dirname } from '#lib/core/paths/paths.ts';
 import type { TextFileModel } from '#lib/modules/text-files/model.svelte.ts';
 import type { EditorDocument } from '#lib/workspace/documents/document-service.svelte.ts';
-import { findPythons, startKernel, type Kernel, type KernelMessage, type Python } from './kernel';
+import { findPythons, startKernel, type Kernel, type KernelMessage, type Python, type Suggestion } from './kernel';
 import { extensionOf, joined, languageName, lined, newCell, readNotebook, writeNotebook, type CellType, type Layout, type Notebook, type Output, type RawCell } from './notebook';
 
 /** More text than this in one output is cut, so that a loop cannot fill the file. */
 const MAX_STREAM = 1_000_000;
+
+interface Answer {
+	length: number;
+	items: Suggestion[];
+	text: string;
+}
 
 let nextKey = 1;
 export class Cell {
@@ -60,6 +66,8 @@ export class NotebookSession {
 	#running: Cell | undefined;
 	#started = 0;
 	#allowed = false;
+	#asked = 0;
+	#asks = new Map<number, (answer: Answer | undefined) => void>();
 	/** Outputs that `update_display` changes, by their name. */
 	#shown = new Map<string, { cell: Cell; output: Output }>();
 
@@ -252,6 +260,7 @@ export class NotebookSession {
 	stop(keepQueue = false): void {
 		this.#kernel?.stop();
 		this.#kernel = undefined;
+		for (const answer of [...this.#asks.values()]) answer(undefined);
 		if (this.#running) this.#running.state = 'idle';
 		this.#running = undefined;
 		this.asking = undefined;
@@ -269,6 +278,23 @@ export class NotebookSession {
 			this.changed();
 		}
 		this.stop();
+	}
+
+	/** Asks the running Python what can follow this code, or what a name is. Nothing starts for it. */
+	suggest(question: { code: string } | { describe: string }): Promise<Answer | undefined> {
+		const kernel = this.#kernel;
+		if (!kernel) return Promise.resolve(undefined);
+		const ask = ++this.#asked;
+		return new Promise((done) => {
+			const timer = setTimeout(() => answer(undefined), 1500);
+			const answer = (a: Answer | undefined) => {
+				clearTimeout(timer);
+				this.#asks.delete(ask);
+				done(a);
+			};
+			this.#asks.set(ask, answer);
+			kernel.send({ kind: 'suggest', ask, ...question });
+		});
 	}
 
 	interrupt(): void {
@@ -310,6 +336,7 @@ export class NotebookSession {
 	}
 
 	#message(m: KernelMessage): void {
+		if (m.kind === 'suggestions') return this.#asks.get(m.ask)?.(m);
 		const cell = this.#running;
 		if (!cell || m.kind === 'ready' || m.run !== cell.key) return;
 		switch (m.kind) {

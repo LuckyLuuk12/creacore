@@ -1,6 +1,7 @@
 import { decodeEntities, findAll, findFirst, parseXml, type XmlElement } from '#lib/core/xml/xml.ts';
 import type { Point } from '#lib/modules/vector/path.ts';
-import { arrowHead, Bounds, colour, curveThrough, esc, num, roundedLine, textSvg, widthOf, wrap } from './shapes';
+import type { Dash, Head, Item } from './edit';
+import { arrowHead, borderPoint, boxOf, Bounds, colour, curveThrough, esc, num, roundedLine, textSvg, widthOf, wrap } from './shapes';
 
 /** Reads diagrams.net (draw.io) files and draws their pages as SVG. */
 
@@ -9,7 +10,7 @@ export interface Page {
 	model: XmlElement;
 }
 
-async function inflate(text: string): Promise<string> {
+export async function inflate(text: string): Promise<string> {
 	const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 	const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
 	return decodeURIComponent(await new Response(stream).text());
@@ -28,7 +29,12 @@ export async function readPages(text: string): Promise<Page[]> {
 	);
 }
 
-interface Cell {
+export interface Cell {
+	/** The element with its id and label, and the one with the rest; mostly the same. */
+	holder: XmlElement;
+	cell: XmlElement;
+	/** Where the space in which it lies begins. */
+	origin: Point;
 	id: string;
 	parent?: string;
 	value: string;
@@ -50,7 +56,7 @@ interface Cell {
 	hidden: boolean;
 }
 
-function styleOf(text = ''): Record<string, string> {
+export function styleOf(text = ''): Record<string, string> {
 	const out: Record<string, string> = {};
 	for (const part of text.split(';')) {
 		if (!part) continue;
@@ -77,7 +83,7 @@ export function labelLines(value: string, html: boolean): string {
 		.trim();
 }
 
-function cellsOf(model: XmlElement): Cell[] {
+export function cellsOf(model: XmlElement): Cell[] {
 	const root = findFirst(model, 'root') ?? model;
 	const cells: Cell[] = [];
 	for (const el of root.children) {
@@ -90,6 +96,9 @@ function cellsOf(model: XmlElement): Cell[] {
 		const point = (p: XmlElement | undefined): Point | undefined => p && { x: Number(p.attributes.x ?? 0) || 0, y: Number(p.attributes.y ?? 0) || 0 };
 		const as = (name: string) => g?.children.find((c) => c.attributes.as === name);
 		cells.push({
+			holder: el,
+			cell,
+			origin: { x: 0, y: 0 },
 			id: el.attributes.id ?? a.id ?? '',
 			parent: a.parent,
 			value: el === cell ? (a.value ?? '') : (el.attributes.label ?? ''),
@@ -120,6 +129,7 @@ function cellsOf(model: XmlElement): Cell[] {
 		place(parent, depth + 1);
 		if (parent.hidden || (parent.vertex && parent.style.collapsed === '1')) c.hidden = true;
 		if (!parent.vertex) return;
+		c.origin = { x: parent.x, y: parent.y };
 		const move = (p: Point) => ((p.x += parent.x), (p.y += parent.y));
 		if (c.edge) {
 			c.points.forEach(move);
@@ -137,16 +147,7 @@ function cellsOf(model: XmlElement): Cell[] {
 
 const center = (c: Cell): Point => ({ x: c.x + c.width / 2, y: c.y + c.height / 2 });
 
-/** Where the line from the middle of a shape to a point leaves it. */
-function border(c: Cell, towards: Point): Point {
-	const m = center(c);
-	const [dx, dy] = [towards.x - m.x, towards.y - m.y];
-	if (!dx && !dy) return m;
-	const [w, h] = [c.width / 2 || 0.01, c.height / 2 || 0.01];
-	const shape = c.style.shape;
-	const k = shape === 'ellipse' || shape === 'cloud' ? 1 / Math.hypot(dx / w, dy / h) : shape === 'rhombus' ? 1 / (Math.abs(dx) / w + Math.abs(dy) / h) : Math.min(w / (Math.abs(dx) || 1e-9), h / (Math.abs(dy) || 1e-9));
-	return { x: m.x + dx * k, y: m.y + dy * k };
-}
+const border = (c: Cell, towards: Point): Point => borderPoint(c, c.style.shape, towards);
 
 /** The way of a line between two shapes, along the axes when the diagram asks for that. */
 function route(edge: Cell, source: Cell | undefined, target: Cell | undefined): Point[] {
@@ -204,6 +205,8 @@ function along(points: readonly Point[], part: number): Point {
 }
 
 const HEADS: Record<string, string> = { classic: 'classic', classicThin: 'classic', block: 'triangle', blockThin: 'triangle', open: 'open', openThin: 'open', oval: 'circle', diamond: 'diamond', diamondThin: 'diamond', ERone: 'bar', ERmandOne: 'bar', ERmany: 'open', ERoneToMany: 'open', ERzeroToMany: 'open', ERzeroToOne: 'circle', dash: 'bar', cross: 'bar' };
+
+export const labelOf = (c: Cell): string => labelLines(c.value, c.style.html === '1' || /^\s*</.test(c.value));
 
 function outline(c: Cell, look: string, stroke: string): string {
 	const { x, y, width: w, height: h, style: s } = c;
@@ -270,17 +273,23 @@ function outline(c: Cell, look: string, stroke: string): string {
 	return `<rect x="${num(x)}" y="${num(y)}" width="${num(w)}" height="${num(h)}"${radius ? ` rx="${num(radius)}"` : ''} ${look}/>`;
 }
 
-export function pageSvg(page: Page): string {
-	const cells = cellsOf(page.model);
+const HEAD_KINDS: Record<string, Head> = { classic: 'arrow', open: 'arrow', triangle: 'triangle', circle: 'circle', diamond: 'diamond', bar: 'bar' };
+export const pageSvg = (page: Page): string => drawPage(page.model).svg;
+
+/** The drawing, and what is where in it. */
+export function drawPage(model: XmlElement): { svg: string; items: Item[] } {
+	const cells = cellsOf(model);
 	const byId = new Map(cells.map((c) => [c.id, c]));
 	const bounds = new Bounds();
 	const ways = new Map<Cell, Point[]>();
-	const background = colour(page.model.attributes.background);
+	const background = colour(model.attributes.background);
 	let body = '';
+	const items: Item[] = [];
+	let words: Item['label'];
 
 	const label = (c: Cell, box: { x: number; y: number; width: number; height: number }, onLine = false) => {
 		const s = c.style;
-		const text = labelLines(c.value, s.html === '1' || /^\s*</.test(c.value));
+		const text = labelOf(c);
 		if (!text || s.noLabel === '1') return '';
 		const size = Number(s.fontSize) || (onLine ? 11 : 12);
 		const flags = Number(s.fontStyle) || 0;
@@ -302,9 +311,14 @@ export function pageSvg(page: Page): string {
 		const wide = Math.max(...lines.map((l) => widthOf(l, size, family)));
 		const from = anchor === 'middle' ? x - wide / 2 : anchor === 'end' ? x - wide : x;
 		bounds.add({ x: from, y }, { x: from + wide, y: y + high });
+		words = { x: from, y, width: wide, height: high };
 		return textSvg(lines, x, y, { size, family, fill: colour(s.fontColor, '#000000'), anchor, bold: !!(flags & 1), italic: !!(flags & 2), underline: !!(flags & 4), halo: onLine ? (background === 'none' ? '#ffffff' : background) : undefined });
 	};
 
+	const layerLocked = (c: Cell) => {
+		for (let p = byId.get(c.parent ?? ''); p; p = byId.get(p.parent ?? '')) if (p.style.locked === '1') return true;
+		return false;
+	};
 	for (const c of cells) {
 		const s = c.style;
 		const stroke = colour(s.strokeColor, s.shape === 'text' ? 'none' : '#000000');
@@ -312,10 +326,13 @@ export function pageSvg(page: Page): string {
 		const pattern = (s.dashPattern ?? '3 3').split(/\s+/).map((n) => (Number(n) || 1) * width).join(' ');
 		const line = `stroke="${stroke}" stroke-width="${num(width)}"${s.dashed === '1' ? ` stroke-dasharray="${pattern}"` : ''} stroke-linejoin="round"`;
 		let shape = '';
+		let way: Point[] | undefined;
+		let onLine = false;
+		words = undefined;
 		if (c.edge) {
 			const [source, target] = [byId.get(c.source ?? ''), byId.get(c.target ?? '')];
 			if ((!source && !c.from) || (!target && !c.to)) continue;
-			const way = route(c, source, target);
+			way = route(c, source, target);
 			ways.set(c, way);
 			bounds.add(...way);
 			shape = `<path d="${s.curved === '1' ? curveThrough(way) : roundedLine(way, s.rounded === '1' ? 10 : 0)}" fill="none" ${line}/>`;
@@ -330,6 +347,7 @@ export function pageSvg(page: Page): string {
 		} else if (c.vertex) {
 			const owner = c.relative ? ways.get(byId.get(c.parent ?? '')!) : undefined;
 			if (owner) {
+				onLine = true;
 				const p = along(owner, 0.5 + c.x / 2);
 				shape = label(c, { x: p.x + c.offset.x, y: p.y + c.offset.y, width: 0, height: 0 }, true);
 			} else {
@@ -340,11 +358,40 @@ export function pageSvg(page: Page): string {
 				shape += label(c, s.shape === 'swimlane' ? { x: c.x, y: c.y, width: s.horizontal === '0' ? head : c.width, height: s.horizontal === '0' ? c.height : head } : c);
 			}
 		}
+		if (c.edge || c.vertex) {
+			const kind = c.edge ? 'line' : onLine || s.shape === 'text' || s.shape === 'edgeLabel' ? 'text' : 'shape';
+			const head = (name: string): Head => (name === 'none' ? 'none' : (HEAD_KINDS[HEADS[name] ?? ''] ?? 'other'));
+			const box = onLine && words ? words : way ? boxOf(way) : { x: c.x, y: c.y, width: c.width, height: c.height };
+			const dash: Dash = s.dashed !== '1' ? 'solid' : /^1 /.test(s.dashPattern ?? '') ? 'dotted' : 'dashed';
+			items.push({
+				id: c.id,
+				kind,
+				...box,
+				angle: c.edge ? 0 : Number(s.rotation) || 0,
+				way,
+				bends: c.edge ? c.points : undefined,
+				text: labelOf(c),
+				label: words,
+				solid: s.fillColor !== 'none' && s.shape !== 'group' && kind === 'shape',
+				resizable: c.vertex && !onLine && !c.relative,
+				locked: s.locked === '1' || layerLocked(c),
+				look: {
+					fill: c.edge ? undefined : colour(s.fillColor, kind === 'text' ? 'none' : '#ffffff'),
+					stroke: onLine ? undefined : stroke,
+					ink: colour(s.fontColor, '#000000'),
+					width: onLine ? undefined : width,
+					dash: onLine ? undefined : dash,
+					size: Number(s.fontSize) || (c.edge || onLine ? 11 : 12),
+					start: c.edge ? head(s.startArrow ?? 'none') : undefined,
+					end: c.edge ? head(s.endArrow ?? 'classic') : undefined
+				}
+			});
+		}
 		if (!shape) continue;
 		const turn = Number(s.rotation) || 0;
 		const m = center(c);
 		const extra = `${turn && !c.edge ? ` transform="rotate(${num(turn)} ${num(m.x)} ${num(m.y)})"` : ''}${s.opacity && Number(s.opacity) < 100 ? ` opacity="${num(Number(s.opacity) / 100)}"` : ''}`;
 		body += extra ? `<g${extra}>${shape}</g>\n` : `${shape}\n`;
 	}
-	return bounds.svg(body);
+	return { svg: bounds.svg(body), items };
 }

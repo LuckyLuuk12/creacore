@@ -11,6 +11,7 @@
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import { withoutSpace, wordsOf } from './ids';
 	import ItemPicture from './ItemPicture.svelte';
+	import NameWarnings from './NameWarnings.svelte';
 	import { formatOf, locate } from './pack';
 	import { pickItem } from './pick';
 	import { canShow, changeType, isCooking, layout, problemsOf, readRecipe, RECIPE_TYPES, styleOf, typeOf, writeRecipe, type Json, type Recipe, type RecipeType } from './recipe';
@@ -114,6 +115,7 @@
 	{#snippet view()}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div class="recipe" onkeydown={(e) => !(e.target as Element).closest('input') && undoKey(editor, e)}>
+			<NameWarnings path={editor.document.resource} />
 			{#if error}<EmptyState title="The recipe cannot be shown">There is a mistake in the source: {error}</EmptyState>
 			{:else if json && !recipe && typeOf(json)}<EmptyState title="This kind of recipe has no view">"{typeOf(json)}" can be changed in the source, or in the tree (Open With).</EmptyState>
 			{:else if json && !recipe}

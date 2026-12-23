@@ -1,6 +1,6 @@
 import Box from '@lucide/svelte/icons/box';
 import type { Application } from '#lib/app/application.svelte.ts';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { freePath, writeText } from '#lib/app/native-project.ts';
 import { basename, extname, samePath } from '#lib/core/paths/paths.ts';
 import type { DocumentInit } from '#lib/workspace/documents/document-service.svelte.ts';
@@ -63,14 +63,7 @@ async function newModel(app: Application): Promise<void> {
  * block and item models and Bedrock geometry (JSON) open in it through
  * "Open as Blockbench Model". Opt in: turned off until the user enables it.
  */
-export const blockbenchModule: ModuleDefinition = {
-	id: 'blockbench',
-	name: 'Blockbench Models',
-	category: 'Editors',
-	description: 'Edit Blockbench (.bbmodel), Minecraft Java block and item models, Bedrock geometry and OptiFine entity models (.jem, .jpm) in 3D: cubes, groups, textures, UV, animations, and export as an image or glTF.',
-	enabledByDefault: false,
-	suggestFor: { files: ['bbmodel'] },
-
+export const blockbenchParts: ModuleParts = {
 	register(ctx) {
 		const { app, subscriptions: subs } = ctx;
 		subs.add(

@@ -1,29 +1,9 @@
-import { readBytes } from '#lib/app/native-project.ts';
-import { isTauri } from '#lib/core/platform/platform.ts';
-import { pickOpenPath } from '#lib/app/native.ts';
-import { basename } from '#lib/core/paths/paths.ts';
+import { pickFile } from '#lib/app/pick-file.ts';
 import type { DocumentModel } from '../document-model.svelte';
 import { base64Of, newId, type ImageObject } from './objects';
 import { pdfTools } from './tools.svelte';
 
-/** Lets the user pick a file; its bytes and name, or undefined when cancelled. */
-export async function pickFile(title: string, filter: { name: string; extensions: string[] }): Promise<{ bytes: Uint8Array; name: string } | undefined> {
-	if (isTauri()) {
-		const path = await pickOpenPath({ title, filters: [filter] });
-		return path ? { bytes: new Uint8Array(await readBytes(path)), name: basename(path) } : undefined;
-	}
-	return new Promise((resolve) => {
-		const input = document.createElement('input');
-		input.type = 'file';
-		input.accept = filter.extensions.map((e) => `.${e}`).join(',');
-		input.onchange = async () => {
-			const file = input.files?.[0];
-			resolve(file ? { bytes: new Uint8Array(await file.arrayBuffer()), name: file.name } : undefined);
-		};
-		input.oncancel = () => resolve(undefined);
-		input.click();
-	});
-}
+export { pickFile };
 
 export const IMAGE_FILTER = { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif', 'svg'] };
 

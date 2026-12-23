@@ -1,3 +1,4 @@
+import { kindOf, type FileKind } from './kinds.ts';
 import manifest from './material-manifest.json';
 
 /**
@@ -22,6 +23,7 @@ const dark = manifest as unknown as Tables & { file: string; folder: string; fol
 
 /** Files that the theme has no icon for, but whose kind it knows. */
 const EXTRA: Table = { nbt: 'minecraft', schem: 'minecraft', schematic: 'minecraft', litematic: 'minecraft', mcstructure: 'minecraft' };
+const BY_KIND: Partial<Record<FileKind, string>> = { video: 'video', image: 'image', audio: 'audio', archive: 'zip', book: 'epub', model: '3d', database: 'database', table: 'table', font: 'font' };
 
 function urlOf(icon: string): string | undefined {
 	const file = dark.files[icon] ?? icon;
@@ -69,8 +71,11 @@ export function materialIconId({ name, folder, expanded, light }: IconQuery): st
 		}
 		if (EXTRA[ext]) return EXTRA[ext];
 	}
-	return dark.file;
+	return BY_KIND[kindOf(lower)] ?? dark.file;
 }
+
+/** Every icon for files, by name. */
+export const materialFileIcons = () => [...new Set([dark.file, ...Object.values(dark.extensions), ...Object.values(dark.names), ...Object.values(EXTRA)])].filter((id) => urlOf(id)).sort();
 
 /** The SVG of an icon by its id. */
 export const materialIconFile = (id: string) => urlOf(id);

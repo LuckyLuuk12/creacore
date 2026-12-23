@@ -2,23 +2,31 @@ import ChefHat from '@lucide/svelte/icons/chef-hat';
 import Gift from '@lucide/svelte/icons/gift';
 import Package from '@lucide/svelte/icons/package';
 import ScrollText from '@lucide/svelte/icons/scroll-text';
+import ShieldCheck from '@lucide/svelte/icons/shield-check';
+import Tags from '@lucide/svelte/icons/tags';
+import Trophy from '@lucide/svelte/icons/trophy';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { openFile } from '#lib/app/editor-resolver.ts';
-import type { ModuleDefinition } from '#lib/app/module.ts';
+import type { ModuleParts } from '#lib/app/module.ts';
 import { ensureFolder, freePath, listFiles, statPath, writeText } from '#lib/app/native-project.ts';
 import { basename, dirname, join, stem } from '#lib/core/paths/paths.ts';
-import { registerLanguageFeatures } from '#lib/modules/text-files/code/intelligence.svelte.ts';
+import { registerLanguageFeatures } from '#lib/modules/text-files/code/features.svelte.ts';
 import { showAs, textDocument, textSession } from '#lib/modules/text-files/index.ts';
+import { newAdvancement } from './advancement';
+import { checkPack, watchNames } from './checks.svelte';
 import { DATA_VERSIONS, folderOf, forget, formatOf, indexOf, locate, packMeta, type Kind } from './pack';
 import { commandFeatures } from './provider';
 
 export const RECIPE_EDITOR = 'datapacks.recipe';
 export const LOOT_EDITOR = 'datapacks.loot';
+export const ADVANCEMENT_EDITOR = 'datapacks.advancement';
+export const TAG_EDITOR = 'datapacks.tag';
 
 declare module '#lib/core/settings/settings-service.ts' {
 	interface SettingValues {
 		'datapacks.suggest': boolean;
 		'datapacks.visual': boolean;
+		'datapacks.check': boolean;
 	}
 }
 
@@ -42,13 +50,37 @@ async function currentPack(app: Application): Promise<string | undefined> {
 const START: Record<string, (format: number) => string> = {
 	function: () => '# Runs when it is called: /function\n',
 	recipe: () => '{}\n',
-	loot_table: () => json({ type: 'minecraft:chest', pools: [{ rolls: 1, entries: [] }] })
+	loot_table: () => json({ type: 'minecraft:chest', pools: [{ rolls: 1, entries: [] }] }),
+	advancement: (format) => json(newAdvancement(format))
 };
-const NAMES: Record<string, string> = { function: 'Function', recipe: 'Recipe', loot_table: 'Loot Table' };
+const NAMES: Record<string, string> = { function: 'Function', recipe: 'Recipe', loot_table: 'Loot Table', tag: 'Tag', advancement: 'Advancement' };
+const TAGS_OF: [folder: string, label: string][] = [
+	['item', 'Items'],
+	['block', 'Blocks'],
+	['entity_type', 'Mobs and other entities'],
+	['function', 'Functions'],
+	['enchantment', 'Enchantments'],
+	['worldgen/biome', 'Biomes'],
+	['damage_type', 'Kinds of damage']
+];
 
-async function newResource(app: Application, kind: Exclude<Kind, 'tag'>): Promise<void> {
+async function checkAll(app: Application): Promise<void> {
+	const root = await currentPack(app);
+	if (!root) return void app.notifications.info('No datapack here', 'Open a folder with a datapack first.');
+	try {
+		const { files, warnings } = await checkPack(root);
+		if (!warnings) return void app.notifications.success('No missing names found', `Looked at ${files} files of ${basename(root)}.`);
+		await app.commands.execute('editor.showProblems');
+	} catch (error) {
+		app.reportError(error, 'Could not check the datapack');
+	}
+}
+
+async function newResource(app: Application, kind: Kind): Promise<void> {
 	const root = await currentPack(app);
 	if (!root) return void app.notifications.info('No datapack here', 'Make one with File, New, Datapack.');
+	const of = kind === 'tag' ? (await app.quickInput.show({ placeholder: 'A tag of what?', keepOrder: true, items: TAGS_OF.map(([id, label]) => ({ id, label })) }))?.id : undefined;
+	if (kind === 'tag' && !of) return;
 	const spaces = [...new Set([...(await indexOf(root)).files.values()].map((r) => r.id.split(':')[0]!))].filter((s) => s !== 'minecraft');
 	const typed = (await app.dialogs.prompt({ title: `New ${NAMES[kind]}`, message: 'Small letters, numbers and _ - . only. With / it goes in a folder.', placeholder: spaces[0] ? `Name, such as ${spaces[0]}:my_${kind}` : 'namespace:name', okLabel: 'Create' }))?.trim().toLowerCase().replace(/ /g, '_');
 	if (!typed) return;
@@ -57,10 +89,11 @@ async function newResource(app: Application, kind: Exclude<Kind, 'tag'>): Promis
 	try {
 		const format = await formatOf(root);
 		const [space, name] = id.split(':') as [string, string];
-		const path = join(root, 'data', space, folderOf(kind, format), ...`${name}.${kind === 'function' ? 'mcfunction' : 'json'}`.split('/'));
+		const folder = of ? ['tags', ...(format >= 45 || of.includes('/') || of === 'damage_type' ? of : `${of}s`).split('/')] : [folderOf(kind as Exclude<Kind, 'tag'>, format)];
+		const path = join(root, 'data', space, ...folder, ...`${name}.${kind === 'function' ? 'mcfunction' : 'json'}`.split('/'));
 		if (!(await statPath(path))) {
 			await ensureFolder(dirname(path));
-			await writeText(path, START[kind]!(format));
+			await writeText(path, kind === 'tag' ? json({ values: [] }) : START[kind]!(format));
 			forget();
 			app.project.notifyChanged([dirname(path)]);
 		}
@@ -103,28 +136,21 @@ async function newPack(app: Application): Promise<void> {
 	}
 }
 
-/** Minecraft datapacks: functions with suggestions, and recipes and loot tables to click together. */
-export const datapacksModule: ModuleDefinition = {
-	id: 'datapacks',
-	name: 'Datapacks',
-	category: 'Game Development',
-	description: 'For Minecraft Java Edition datapacks: suggestions while typing commands in functions, recipes as they look in the game, loot tables with chances, and new packs for any version.',
-	enabledByDefault: false,
-	suggestFor: { files: ['mcfunction'], folder: (names) => names.includes('pack.mcmeta') && names.includes('data') },
-	// Pictures of items come from the files that structures use.
-	dependencies: ['text-files', 'nbt'],
-
+/** Minecraft datapacks: functions with suggestions, recipes, loot tables, advancements and tags to click together, and warnings for names that do not exist. */
+export const datapacksParts: ModuleParts = {
 	register({ app, subscriptions: subs, id }) {
 		const category = 'Datapacks';
 		subs.add(
 			app.settings.register([
 				{ key: 'datapacks.suggest', type: 'boolean', default: true, title: 'Suggest Commands', description: 'Suggests commands, items, selectors and names from the pack while typing in functions.', category },
-				{ key: 'datapacks.visual', type: 'boolean', default: true, title: 'Open Recipes and Loot Tables as a Picture', description: 'Show recipes and loot tables as they are in the game instead of as text. Either way the other is one click away. Items get their own pictures when "Textures" of Minecraft Data is set.', category }
+				{ key: 'datapacks.visual', type: 'boolean', default: true, title: 'Open Recipes and Other Files as a Picture', description: 'Show recipes, loot tables, advancements and tags as they are in the game instead of as text. Either way the other is one click away. Items get their own pictures when "Textures" of Minecraft Data is set.', category },
+				{ key: 'datapacks.check', type: 'boolean', default: true, title: 'Warn About Missing Names', description: 'Underlines items, blocks, functions, objectives and other names in open files of datapacks that do not exist in the game or the pack. Names of mods and other packs are left alone.', category }
 			])
 		);
 		subs.add(app.contents.register('datapack', (path) => /(^|\/)data\/[^/]+\/((function|recipe|loot_table|advancement|predicate|item_modifier|structure)s?|tags|worldgen)\//.test(path)));
 		subs.add(registerLanguageFeatures(commandFeatures(app)));
 		subs.add(app.project.onDidChangeFiles(forget));
+		subs.add(watchNames(app));
 		subs.add({ dispose: forget });
 		const look = () => {
 			const path = app.editorArea.activeDocument?.resource;
@@ -135,7 +161,9 @@ export const datapacksModule: ModuleDefinition = {
 
 		for (const [typeId, kind, label, icon, component] of [
 			[RECIPE_EDITOR, 'recipe', 'Recipe', ChefHat, () => import('./RecipeEditor.svelte')],
-			[LOOT_EDITOR, 'loot_table', 'Loot Table', Gift, () => import('./LootEditor.svelte')]
+			[LOOT_EDITOR, 'loot_table', 'Loot Table', Gift, () => import('./LootEditor.svelte')],
+			[ADVANCEMENT_EDITOR, 'advancement', 'Advancement', Trophy, () => import('./AdvancementEditor.svelte')],
+			[TAG_EDITOR, 'tag', 'Tag', Tags, () => import('./TagEditor.svelte')]
 		] as const) {
 			subs.add(
 				app.editors.register({
@@ -160,9 +188,12 @@ export const datapacksModule: ModuleDefinition = {
 		const commands = [
 			['datapacks.newFunction', 'New Function', ScrollText, 'function', 'Function (Datapack)', 8.2],
 			['datapacks.newRecipe', 'New Recipe', ChefHat, 'recipe', 'Recipe (Datapack)', 8.3],
-			['datapacks.newLootTable', 'New Loot Table', Gift, 'loot_table', 'Loot Table (Datapack)', 8.4]
+			['datapacks.newLootTable', 'New Loot Table', Gift, 'loot_table', 'Loot Table (Datapack)', 8.4],
+			['datapacks.newAdvancement', 'New Advancement', Trophy, 'advancement', 'Advancement (Datapack)', 8.5],
+			['datapacks.newTag', 'New Tag', Tags, 'tag', 'Tag (Datapack)', 8.6]
 		] as const;
 		subs.add(app.commands.register({ id: 'datapacks.new', title: 'New Datapack', category, icon: Package, owner: id, handler: () => newPack(app) }));
+		subs.add(app.commands.register({ id: 'datapacks.check', title: 'Find Missing Names in the Datapack', category, icon: ShieldCheck, owner: id, handler: () => checkAll(app) }));
 		subs.add(app.menus.registerItems([{ menu: 'file/new', command: 'datapacks.new', title: 'Datapack', group: '3_types', order: 8.1 }]));
 		for (const [command, title, icon, kind, menuTitle, order] of commands) {
 			subs.add(app.commands.register({ id: command, title, category, icon, owner: id, handler: () => newResource(app, kind) }));

@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
-use crate::file_types::{self, FileType};
+use crate::file_types::{self, FileType, Opener};
 
 /// Files the app was started with, handed once to the main window.
 #[derive(Default)]
@@ -50,6 +50,24 @@ pub async fn file_types_register(app: AppHandle, types: Vec<FileType>, icons: Ha
 #[tauri::command]
 pub async fn file_types_unregister() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(file_types::unregister).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
+}
+
+/// What opens each extension, to tell whose icon Explorer shows.
+#[tauri::command]
+pub async fn file_icons_openers(exts: Vec<String>) -> Result<Vec<Opener>, String> {
+    tauri::async_runtime::spawn_blocking(move || file_types::openers(&exts)).await.map_err(|e| e.to_string())
+}
+
+/// Shows icons the user chose for `types` also where another app opens them.
+/// None brings the icons of those apps back. Development builds share the
+/// registry with the installed app, so they only do it when asked.
+#[tauri::command]
+pub async fn file_icons_apply(app: AppHandle, types: Vec<FileType>, icons: HashMap<String, String>, force: bool) -> Result<bool, String> {
+    if cfg!(debug_assertions) && !force {
+        return Ok(false);
+    }
+    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join(file_types::CHOSEN_FOLDER);
+    tauri::async_runtime::spawn_blocking(move || file_types::apply_icons(&types, &dir, &icons)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
 }
 
 /// Opens Settings > Default apps on CreaCore's page.

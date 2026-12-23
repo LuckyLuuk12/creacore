@@ -358,3 +358,18 @@ export function expectedAfter(words: string[]): Expected[] {
 	}
 	return out;
 }
+
+/** Of each word of a command: what it can be, of what can stand there. Nothing from where the line is not understood. */
+export function placesOf(words: string[]): Expected[][] {
+	let states = [START];
+	return words.map((word) => {
+		const here = states.flatMap((s): Expected[] => {
+			if (!s.usage) return [{ kind: 'command', index: 0 }];
+			const part = s.usage.parts[s.at];
+			if (!part || !fits(part, word)) return [];
+			return [part.words ? { words: part.words } : { kind: part.kind!, index: s.within }];
+		});
+		states = next(states, word);
+		return here;
+	});
+}

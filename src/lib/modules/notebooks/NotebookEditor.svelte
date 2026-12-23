@@ -3,7 +3,7 @@
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Eraser from '@lucide/svelte/icons/eraser';
-	import FileCode from '@lucide/svelte/icons/file-code';
+	import FileOutput from '@lucide/svelte/icons/file-output';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 	import NotebookText from '@lucide/svelte/icons/notebook-text';
 	import Pencil from '@lucide/svelte/icons/pencil';
@@ -12,6 +12,7 @@
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import Square from '@lucide/svelte/icons/square';
 	import Trash from '@lucide/svelte/icons/trash-2';
+	import { DropdownMenu } from 'bits-ui';
 	import { onMount, tick, untrack } from 'svelte';
 	import { getApp } from '#lib/app/app-context.ts';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -19,6 +20,7 @@
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import Select from '#lib/components/ui/Select.svelte';
 	import { saveFile } from '#lib/modules/blockbench/files.ts';
+	import { canPrint } from '#lib/modules/markdown/page.ts';
 	import MarkdownPreview from '#lib/modules/markdown/MarkdownPreview.svelte';
 	import { inField, undoKey } from '#lib/modules/text-files/edits.ts';
 	import type { TextFileModel } from '#lib/modules/text-files/model.svelte.ts';
@@ -27,8 +29,10 @@
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import CellCode from './CellCode.svelte';
 	import { canRun, type Python } from './kernel';
-	import { bestOf, joined, toScript, type CellType, type RawCell } from './notebook';
+	import { toScript, type CellType, type RawCell } from './notebook';
+	import { withAttachments } from './export';
 	import Outputs from './Outputs.svelte';
+	import { suggestions } from './suggest';
 	import { scriptName, sessionOf, type Cell } from './session.svelte';
 
 	let { editor }: EditorProps = $props();
@@ -141,17 +145,6 @@
 		return false;
 	}
 
-	/** Pictures that are kept inside the cell. */
-	function withAttachments(cell: Cell): string {
-		const { attachments } = cell.raw as RawCell;
-		if (!attachments) return cell.source;
-		return cell.source.replace(/\]\(attachment:([^)\s]+)\)/g, (whole, name: string) => {
-			const data = attachments[decodeURIComponent(name)] ?? attachments[name];
-			const mime = data && bestOf(data);
-			return mime ? `](data:${mime};base64,${joined(data[mime]).replace(/\s/g, '')})` : whole;
-		});
-	}
-
 	// ---- Python ------------------------------------------------------------------------
 
 	let pythons = $state.raw<Python[]>([]);
@@ -168,6 +161,24 @@
 		const name = scriptName(editor.document, session.extension);
 		const saved = await saveFile('Save as Script', name, { name: 'Script', extensions: [session.extension] }, toScript(notebook)).catch((e) => app.reportError(e, 'Could not save the script'));
 		if (saved) app.notifications.success('Saved the script', saved);
+	}
+	let exporting = $state(false);
+	async function exportPage(how: 'html' | 'print', withCode = true) {
+		const notebook = session.notebook();
+		if (!notebook || exporting) return;
+		exporting = true;
+		try {
+			const [{ notebookPage }, { printPage, wholePage }] = await Promise.all([import('./export'), import('#lib/modules/markdown/page.ts')]);
+			const title = scriptName(editor.document, 'x').slice(0, -2);
+			const page = await notebookPage(notebook, title, path, withCode);
+			if (how === 'print') return await printPage(page);
+			const saved = await saveFile('Save as Web Page', `${title}.html`, { name: 'Web page', extensions: ['html'] }, new Blob([wholePage(page)], { type: 'text/html' }));
+			if (saved) app.notifications.success('Saved the page', saved);
+		} catch (e) {
+			app.reportError(e, how === 'print' ? 'Could not print the notebook' : 'Could not save the page');
+		} finally {
+			exporting = false;
+		}
 	}
 </script>
 
@@ -194,8 +205,26 @@
 				<IconButton icon={Eraser} size={15} label="Clear All Outputs" onclick={() => session.clear()} />
 			</Hideable>
 		{/if}
-		<Hideable id="notebook.script" label="Save as Script">
-			<IconButton icon={FileCode} size={15} label="Save as Script…" onclick={exportScript} />
+		<Hideable id="notebook.script" label="Export">
+			<DropdownMenu.Root>
+				<DropdownMenu.Trigger>
+					{#snippet child({ props })}
+						<IconButton {...props} icon={FileOutput} size={15} label="Export" disabled={exporting} />
+					{/snippet}
+				</DropdownMenu.Trigger>
+				<DropdownMenu.Portal>
+					<DropdownMenu.Content class="cc-menu-content" sideOffset={4} align="start" collisionPadding={8}>
+						<DropdownMenu.Item class="cc-menu-item" onSelect={() => exportPage('html')}><span class="cc-menu-label">Web Page (HTML)…</span></DropdownMenu.Item>
+						<DropdownMenu.Item class="cc-menu-item" onSelect={() => exportPage('html', false)}><span class="cc-menu-label">Web Page Without Code…</span></DropdownMenu.Item>
+						{#if canPrint}
+							<DropdownMenu.Item class="cc-menu-item" onSelect={() => exportPage('print')}><span class="cc-menu-label">Print or Save as PDF…</span></DropdownMenu.Item>
+							<DropdownMenu.Item class="cc-menu-item" onSelect={() => exportPage('print', false)}><span class="cc-menu-label">Print or PDF Without Code…</span></DropdownMenu.Item>
+						{/if}
+						<DropdownMenu.Separator class="cc-menu-separator" />
+						<DropdownMenu.Item class="cc-menu-item" onSelect={exportScript}><span class="cc-menu-label">Script…</span></DropdownMenu.Item>
+					</DropdownMenu.Content>
+				</DropdownMenu.Portal>
+			</DropdownMenu.Root>
 		</Hideable>
 		{#if canRun && session.runnable && pythons.length}
 			<Hideable id="notebook.python" label="Python">
@@ -228,12 +257,12 @@
 						<div class="content">
 							{#if cell.type === 'code' || isEditing || cell.type === 'raw'}
 								<div class="source" class:code={cell.type === 'code'}>
-									<CellCode text={cell.source} extension={cell.type === 'code' ? session.extension : cell.type === 'markdown' ? 'md' : 'txt'} readOnly={session.locked} focused={isEditing} label={`Cell ${i + 1}`} onchange={(t) => session.setSource(cell, t)} onfocus={() => ((selected = cell.key), (editing = cell.key))} onkey={(e, edge) => typing(e, edge, cell)} />
+									<CellCode text={cell.source} extension={cell.type === 'code' ? session.extension : cell.type === 'markdown' ? 'md' : 'txt'} readOnly={session.locked} focused={isEditing} label={`Cell ${i + 1}`} suggest={cell.type === 'code' ? suggestions(session, () => cell) : undefined} onchange={(t) => session.setSource(cell, t)} onfocus={() => ((selected = cell.key), (editing = cell.key))} onkey={(e, edge) => typing(e, edge, cell)} />
 								</div>
 							{:else}
 								<!-- svelte-ignore a11y_no_static_element_interactions -->
 								<div class="text" ondblclick={() => select(cell, true)}>
-									{#if cell.source.trim()}<MarkdownPreview text={withAttachments(cell)} {path} readOnly={session.locked} onwrite={(t) => !cell.raw.attachments && session.setSource(cell, t)} breaks={false} showProperties={false} />{:else}<p class="empty">Empty text. Double-click to write.</p>{/if}
+									{#if cell.source.trim()}<MarkdownPreview text={withAttachments(cell.source, (cell.raw as RawCell).attachments)} {path} readOnly={session.locked} onwrite={(t) => !cell.raw.attachments && session.setSource(cell, t)} breaks={false} showProperties={false} />{:else}<p class="empty">Empty text. Double-click to write.</p>{/if}
 								</div>
 							{/if}
 							{#if session.asking?.cell === cell}

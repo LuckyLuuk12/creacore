@@ -1,0 +1,195 @@
+=== creacore-template.json
+{
+	"name": "SvelteKit Website",
+	"description": "Svelte 5 with SvelteKit, TypeScript and Vite.",
+	"category": "Websites",
+	"icon": "globe",
+	"fields": [
+		{ "id": "name", "label": "Name", "default": "My Website" },
+		{ "id": "pm", "label": "Package manager", "type": "choice", "options": [{ "value": "bun", "label": "Bun" }, { "value": "npm", "label": "npm" }, { "value": "pnpm", "label": "pnpm" }] },
+		{ "id": "adapter", "label": "Where it will run", "type": "choice", "options": [{ "value": "auto", "label": "Find out by itself (Vercel, Cloudflare, Netlify)" }, { "value": "node", "label": "Own server with Node or Bun" }, { "value": "static", "label": "Only files, no server" }] },
+		{ "id": "tailwind", "label": "Tailwind CSS", "type": "boolean" }
+	],
+	"icons": [{ "path": "static/favicon.png", "size": 64 }],
+	"commands": [
+		{ "run": "{{pm}} install", "label": "Install the packages" },
+		{ "run": "{{pm}} run dev", "label": "Start it", "optional": true }
+	],
+	"folder": "{{name.kebab}}",
+	"open": "src/routes/+page.svelte"
+}
+=== package.json
+{
+	"name": "{{name.kebab}}",
+	"version": "0.0.1",
+	"private": true,
+	"type": "module",
+	"imports": {
+		"#lib": "./src/lib/index.js",
+		"#lib/*": "./src/lib/*"
+	},
+	"scripts": {
+		"dev": "vite dev",
+		"build": "vite build",
+		"preview": "vite preview",
+		"prepare": "svelte-kit sync || echo ''",
+		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json"
+	},
+	"devDependencies": {
+{{#if adapter == auto}}
+		"@sveltejs/adapter-auto": "^10.0.0",
+{{/if}}
+{{#if adapter == node}}
+		"@sveltejs/adapter-node": "^6.0.8",
+{{/if}}
+{{#if adapter == static}}
+		"@sveltejs/adapter-static": "^4.0.2",
+{{/if}}
+		"@sveltejs/kit": "^3.7.0",
+		"@sveltejs/vite-plugin-svelte": "^7.4.0",
+{{#if tailwind}}
+		"@tailwindcss/vite": "^4.3.5",
+		"tailwindcss": "^4.3.5",
+{{/if}}
+		"svelte": "^5.63.0",
+		"svelte-check": "^4.8.2",
+		"typescript": "^6.0.3",
+		"vite": "^8.4.5"
+	}
+}
+=== vite.config.ts
+import adapter from '@sveltejs/adapter-{{adapter}}';
+import { sveltekit } from '@sveltejs/kit/vite';
+{{#if tailwind}}
+import tailwindcss from '@tailwindcss/vite';
+{{/if}}
+import { defineConfig } from 'vite';
+
+export default defineConfig({
+	plugins: [
+{{#if tailwind}}
+		tailwindcss(),
+{{/if}}
+		sveltekit({
+			compilerOptions: {
+				// Runes everywhere, except in packages that are written without them.
+				runes: ({ filename }) => (filename.split(/[/\\]/).includes('node_modules') ? undefined : true)
+			},
+			adapter: adapter()
+		})
+	]
+});
+=== tsconfig.json
+{
+	"extends": "$app/tsconfig",
+	"compilerOptions": {
+		"strict": true
+	},
+	"include": ["src", "vite.config.ts"]
+}
+=== src/app.d.ts
+// See https://svelte.dev/docs/kit/types#app.d.ts
+declare global {
+	namespace App {
+		// interface Error {}
+		// interface Locals {}
+		// interface PageData {}
+		// interface PageState {}
+		// interface Platform {}
+	}
+}
+
+export {};
+=== src/app.html
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<link rel="icon" href="%sveltekit.assets%/favicon.png" />
+		%sveltekit.head%
+	</head>
+	<body data-sveltekit-preload-data="hover">
+		<div style="display: contents">%sveltekit.body%</div>
+	</body>
+</html>
+=== src/app.css
+{{#if tailwind}}
+@import 'tailwindcss';
+
+{{/if}}
+:root {
+	color-scheme: light dark;
+	font-family: system-ui, sans-serif;
+}
+=== src/lib/index.ts
+// What is in this folder can be imported from '#lib'.
+export {};
+=== src/routes/+layout.svelte
+<script lang="ts">
+	import '../app.css';
+	import type { LayoutProps } from './$types';
+
+	let { children }: LayoutProps = $props();
+</script>
+
+{@render children()}
+=== src/routes/+layout.ts
+// Every page becomes a file when the website is built.
+export const prerender = true;
+=== src/routes/+page.svelte
+<script lang="ts">
+	const name = "{{name.json}}";
+	let count = $state(0);
+</script>
+
+<svelte:head>
+	<title>{name}</title>
+</svelte:head>
+
+{{#if tailwind}}
+<main class="mx-auto grid max-w-2xl gap-4 p-8">
+	<h1 class="text-4xl font-bold">{name}</h1>
+	<p>Change <code>src/routes/+page.svelte</code> to begin.</p>
+	<button class="justify-self-start rounded-lg bg-blue-600 px-4 py-2 text-white" onclick={() => count++}>Clicked {count} times</button>
+</main>
+{{else}}
+<main>
+	<h1>{name}</h1>
+	<p>Change <code>src/routes/+page.svelte</code> to begin.</p>
+	<button onclick={() => count++}>Clicked {count} times</button>
+</main>
+
+<style>
+	main {
+		max-width: 40rem;
+		margin: 0 auto;
+		padding: 2rem;
+	}
+</style>
+{{/if}}
+=== .gitignore
+node_modules
+
+.output
+.vercel
+.netlify
+.wrangler
+/.svelte-kit
+/build
+
+.DS_Store
+Thumbs.db
+
+.env
+.env.*
+!.env.example
+
+vite.config.ts.timestamp-*
+=== README.md
+# {{name}}
+
+- `{{pm}} install` once, and after changes in `package.json`.
+- `{{pm}} run dev` starts the website while you work on it.
+- `{{pm}} run check` looks for mistakes in the types.
+- `{{pm}} run build` makes the finished website, `{{pm}} run preview` shows it.

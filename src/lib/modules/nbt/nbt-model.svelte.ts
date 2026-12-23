@@ -90,6 +90,11 @@ export class NbtModel {
 		return true;
 	}
 
+	/** Makes a change that something else than the tree worked out, as one step. */
+	change(step: Step): void {
+		if (this.readOnly) throw new Error('This file can only be looked at');
+		this.#do(step);
+	}
 	/** Makes a change that the tree asks for. Throws in words when it cannot. */
 	act(action: Action): void {
 		if (this.readOnly) throw new Error('This file can only be looked at');
