@@ -216,6 +216,10 @@ fn valid_repo_name(name: &str) -> bool {
 /// Creates the remote repository (GitHub), adds it as `origin` and pushes the branch.
 /// GitLab creates the project on the first push. Returns the web URL.
 pub fn publish(root: &Path, options: &PublishOptions) -> AppResult<String> {
+    // Names that start with a dash would be read as options of git.
+    if options.branch.is_empty() || options.branch.starts_with('-') || options.url.as_deref().is_some_and(|u| u.trim().starts_with('-')) {
+        return Err(AppError::InvalidArgument("that branch or address cannot be used".into()));
+    }
     if git::run(root, &["remote", "get-url", "origin"]).is_ok() {
         return Err(AppError::Command("this repository already has an \"origin\" remote".into()));
     }

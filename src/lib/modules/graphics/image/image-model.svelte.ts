@@ -1,4 +1,5 @@
 import { nativeErrorMessage, readBytes, readImage } from '#lib/app/native-project.ts';
+import { RAW_EXTENSIONS } from '#lib/core/media/raw.ts';
 import { fnv1a, packHistory, unpackHistory } from '#lib/app/undo-history.ts';
 import type { Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { extname } from '#lib/core/paths/paths.ts';
@@ -7,7 +8,7 @@ import { clampSelection, erase, keepOutside, type Selection } from './selection'
 import { anchorOffset, applyEffect, clampRect, extractPalette, parseHex, type EffectId, type Palette, type Rect } from './raster';
 
 /** Extensions the image editor opens. */
-export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'bmp', 'ico', 'svg', 'avif', 'tif', 'tiff', 'tga', 'qoi', 'pbm', 'pgm', 'ppm', 'pnm', 'psd', 'psb'];
+export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'bmp', 'ico', 'svg', 'avif', 'tif', 'tiff', 'tga', 'qoi', 'pbm', 'pgm', 'ppm', 'pnm', 'psd', 'psb', 'heic', 'heif', 'hif', 'jxl', ...RAW_EXTENSIONS];
 
 /** Extensions that can be written back after editing (see commands/images.rs). */
 const WRITABLE = new Set(['png', 'jpg', 'jpeg', 'jfif', 'webp', 'bmp', 'ico', 'tif', 'tiff', 'tga', 'qoi', 'pbm', 'pgm', 'ppm', 'pnm']);
@@ -25,7 +26,11 @@ const MIME: Record<string, string> = {
 	webp: 'image/webp',
 	bmp: 'image/bmp',
 	ico: 'image/x-icon',
-	avif: 'image/avif'
+	avif: 'image/avif',
+	heic: 'image/heic',
+	heif: 'image/heif',
+	hif: 'image/heif',
+	jxl: 'image/jxl'
 };
 
 /** Undo steps are dropped, oldest first, above this many bytes of patches. */
@@ -571,13 +576,18 @@ export class ImageModel {
 			const data = await readImage(this.path);
 			this.bytes = data.byteLength;
 			this.fileHash = `${fnv1a(new Uint8Array(data))}-${data.byteLength}`;
-			const blob = new Blob([data], { type: MIME[this.extension] ?? 'image/png' });
+			// Photos can arrive as another kind of picture than the file is (see `readImage`).
+			const start = new Uint8Array(data, 0, Math.min(2, data.byteLength));
+			const arrived = start[0] === 0x89 ? 'image/png' : start[0] === 0xff && start[1] === 0xd8 ? 'image/jpeg' : undefined;
+			const blob = new Blob([data], { type: arrived ?? MIME[this.extension] ?? 'image/png' });
 			const url = URL.createObjectURL(blob);
 			let flat: HTMLCanvasElement;
 			try {
 				const image = new Image();
 				image.src = url;
-				await image.decode();
+				await image.decode().catch((error) => {
+					throw /^(heic|heif|hif|jxl)$/.test(this.extension) ? new Error('This browser cannot show this kind of photo. The desktop app can.') : error;
+				});
 				// SVGs without a size report 0; give them a sensible one.
 				const w = image.naturalWidth || 512;
 				const h = image.naturalHeight || 512;
@@ -735,11 +745,18 @@ export class ImageModel {
 		while (this.index < index && this.canRedo) this.redo();
 	}
 
-	markSaved(): void {
-		this.savedIndex = this.index;
-		this.#transparentAtSave = this.transparent;
-		this.#layersAtSave = this.layers.map((l) => l.id);
-		this.#changed(false);
+	/** Notes the image as it is now; what it returns marks that as saved, also after further edits. */
+	savePoint(): () => void {
+		if (this.floating) this.commitFloating();
+		const step = this.#entries[this.index - 1];
+		const { transparent } = this;
+		const layers = this.layers.map((l) => l.id);
+		return () => {
+			this.savedIndex = step ? this.#entries.indexOf(step) + 1 || -1 : 0;
+			this.#transparentAtSave = transparent;
+			this.#layersAtSave = layers;
+			this.#changed(false);
+		};
 	}
 
 	// Edits

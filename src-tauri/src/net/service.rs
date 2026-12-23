@@ -187,6 +187,7 @@ struct Inner {
     folders: Mutex<(PathBuf, PathBuf)>,
     /// Accepted offers that are still arriving, by their id.
     incoming: Mutex<HashMap<u64, Arc<Mutex<Incoming>>>>,
+    starting: tokio::sync::Mutex<()>,
     /// Ids of the sends running here; taking one out stops it.
     sending: Mutex<HashSet<u64>>,
 }
@@ -330,6 +331,7 @@ impl NetService {
                 failures: Mutex::new(HashMap::new()),
                 folders: Mutex::new((std::env::temp_dir(), std::env::temp_dir())),
                 incoming: Mutex::new(HashMap::new()),
+                starting: tokio::sync::Mutex::new(()),
                 sending: Mutex::new(HashSet::new()),
                 handshakes: Arc::new(Semaphore::new(MAX_HANDSHAKES)),
             }),
@@ -408,6 +410,8 @@ impl NetService {
 
     /// Starts listening and reconnecting, when turned on (at app start too).
     pub async fn start(&self) -> AppResult<()> {
+        // One at a time: two starts would leave a listener that nothing can close.
+        let _starting = self.inner.starting.lock().await;
         if !self.inner.config.lock().unwrap().enabled || self.inner.listener.lock().unwrap().is_some() {
             return Ok(());
         }
@@ -429,6 +433,14 @@ impl NetService {
         let accept = this.clone();
         let task = tauri::async_runtime::spawn(async move { accept.accept_loop(listener).await });
         let webrtc = self.start_webrtc(bound).await;
+        // Turned off in the meantime.
+        if !self.inner.config.lock().unwrap().enabled {
+            task.abort();
+            if let Some(webrtc) = webrtc {
+                webrtc.abort();
+            }
+            return Ok(());
+        }
         *self.inner.listener.lock().unwrap() = Some(ListenerState { port: bound, task, webrtc });
         let again = self.clone();
         let reconnect = tauri::async_runtime::spawn(async move {
@@ -753,9 +765,9 @@ impl NetService {
 
     pub fn forget_peer(&self, id: &str) -> AppResult<()> {
         self.inner.config.lock().unwrap().peers.retain(|p| p.id != id);
-        self.save()?;
         self.disconnect(id);
-        Ok(())
+        self.inner.incoming.lock().unwrap().retain(|_, i| i.try_lock().map_or(true, |i| i.peer_id != id));
+        self.save()
     }
 
     pub fn disconnect(&self, id: &str) {
@@ -1184,7 +1196,9 @@ impl NetService {
         {
             let mut conns = self.inner.conns.lock().unwrap();
             // Turned off while this connection was being made: it does not start.
-            if self.inner.listener.lock().unwrap().is_none() {
+            // The same for a device that was forgotten in the meantime.
+            let known = self.inner.config.lock().unwrap().peer(&peer_id).is_some();
+            if !known || self.inner.listener.lock().unwrap().is_none() {
                 drop(conns);
                 conn.close();
                 return;

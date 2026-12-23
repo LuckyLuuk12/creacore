@@ -36,6 +36,8 @@ export class PersistedDocument<T> {
 	#timer: ReturnType<typeof setTimeout> | undefined;
 	#pendingSave: Promise<void> = Promise.resolve();
 	#readOnly = false;
+	/** Whether there is something that is not written yet. */
+	#changed = false;
 
 	constructor(
 		private readonly storage: StateStorage,
@@ -48,7 +50,7 @@ export class PersistedDocument<T> {
 		return this.#value;
 	}
 
-	/** False when the stored document came from a newer app version. */
+	/** False when the stored document came from a newer app version, or could not be read. */
 	get writable(): boolean {
 		return !this.#readOnly;
 	}
@@ -57,9 +59,11 @@ export class PersistedDocument<T> {
 		const { key, version } = this.options;
 		let raw: string | null;
 		try {
-			raw = await this.storage.read(key);
+			raw = await this.#read(key);
 		} catch (error) {
 			this.options.onError?.(error, 'load');
+			// It is there, only out of reach now: the defaults must not go over it.
+			this.#readOnly = true;
 			return 'missing';
 		}
 		if (raw === null) return 'missing';
@@ -95,6 +99,18 @@ export class PersistedDocument<T> {
 		}
 	}
 
+	/** A virus scanner or a backup can hold a file for a moment. */
+	async #read(key: string): Promise<string | null> {
+		for (let attempt = 1; ; attempt++) {
+			try {
+				return await this.storage.read(key);
+			} catch (error) {
+				if (attempt === 3) throw error;
+				await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
+			}
+		}
+	}
+
 	set(value: T): void {
 		this.#value = value;
 		this.scheduleSave();
@@ -108,6 +124,7 @@ export class PersistedDocument<T> {
 
 	scheduleSave(): void {
 		if (this.#readOnly) return;
+		this.#changed = true;
 		if (this.#timer) clearTimeout(this.#timer);
 		this.#timer = setTimeout(() => {
 			this.#timer = undefined;
@@ -122,13 +139,19 @@ export class PersistedDocument<T> {
 			this.#timer = undefined;
 		}
 		if (this.#readOnly) return;
+		// Another window may have written a newer one in the meantime.
+		if (!this.#changed) return this.#pendingSave;
+		this.#changed = false;
 		const envelope: VersionedEnvelope<T> = { version: this.options.version, data: this.#value };
 		const contents = JSON.stringify(envelope, null, '\t');
 		// Serialise writes so an older snapshot never lands after a newer one.
 		this.#pendingSave = this.#pendingSave
 			.catch(() => undefined)
 			.then(() => this.storage.write(this.options.key, contents))
-			.catch((error: unknown) => this.options.onError?.(error, 'save'));
+			.catch((error: unknown) => {
+				this.#changed = true;
+				this.options.onError?.(error, 'save');
+			});
 		await this.#pendingSave;
 	}
 }

@@ -2,7 +2,7 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { listDir, nativeErrorMessage, type FsEntry } from '#lib/app/native-project.ts';
 import { DisposableStore } from '#lib/core/lifecycle/disposable.ts';
-import { basename, dirname, isUnder, join, samePath } from '#lib/core/paths/paths.ts';
+import { basename, dirname, isUnder, join, outermost, samePath } from '#lib/core/paths/paths.ts';
 import { PersistedDocument } from '#lib/core/persistence/persisted-document.ts';
 import { isMobile, isTauri } from '#lib/core/platform/platform.ts';
 import { buildRows, type Row, type TreeOptions } from './tree';
@@ -49,6 +49,8 @@ export class ExplorerModel {
 	#disposables = new DisposableStore();
 	#store: PersistedDocument<ExplorerData>;
 	#loading = new Set<string>();
+	/** Changed while they were being read. */
+	#again = new Set<string>();
 	#pending = new Set<string>();
 	#refreshTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -128,7 +130,7 @@ export class ExplorerModel {
 		};
 	}
 
-	/** Whether `path` lies inside an archive shown as a folder (read-only). */
+	/** Whether `path` lies inside an archive shown as a folder. */
 	inArchive(path: string): boolean {
 		for (const entries of this.children.values()) {
 			for (const e of entries) if (e.archive && isUnder(path, e.path) && !samePath(path, e.path)) return true;
@@ -137,7 +139,8 @@ export class ExplorerModel {
 	}
 
 	async load(folder: string): Promise<void> {
-		if (this.#loading.has(folder)) return;
+		// What is being read may already be out of date: read it once more after that.
+		if (this.#loading.has(folder)) return void this.#again.add(folder);
 		this.#loading.add(folder);
 		try {
 			const entries = await listDir(folder, this.#listOptions());
@@ -149,6 +152,7 @@ export class ExplorerModel {
 		} finally {
 			this.#loading.delete(folder);
 		}
+		if (this.#again.delete(folder)) await this.load(folder);
 	}
 
 	/** Reloads every loaded folder. */
@@ -337,7 +341,7 @@ export class ExplorerModel {
 	// ---- clipboard, delete, move -------------------------------------------------------
 
 	setClipboard(paths: string[], cut: boolean): void {
-		if (paths.length) this.clipboard = { paths, cut };
+		if (paths.length) this.clipboard = { paths: outermost(paths), cut };
 	}
 
 	async paste(target = this.targetFolder(this.rowById(this.focused))): Promise<void> {
@@ -368,7 +372,7 @@ export class ExplorerModel {
 
 	async move(paths: string[], target: string, copy: boolean): Promise<void> {
 		try {
-			for (const path of paths) {
+			for (const path of outermost(paths)) {
 				if (isUnder(target, path)) continue;
 				const to = join(target, basename(path));
 				if (copy) await this.app.files.copy(path, to);
@@ -381,8 +385,9 @@ export class ExplorerModel {
 
 	async delete(paths: string[] = this.selectedPaths(), permanent = false): Promise<void> {
 		if (!paths.length) return;
+		paths = outermost(paths);
 		// Phones and browsers have no trash: deleting is always permanent there.
-		permanent ||= isMobile || !isTauri();
+		permanent ||= isMobile || !isTauri() || paths.some((p) => this.inArchive(p));
 		const names = paths.length === 1 ? `"${basename(paths[0]!)}"` : `${paths.length} items`;
 		if (this.app.settings.get('explorer.confirmDelete') || permanent) {
 			const choice = await this.app.dialogs.confirm({

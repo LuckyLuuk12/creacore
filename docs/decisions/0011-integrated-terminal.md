@@ -14,7 +14,8 @@ file's folder.
 - The frontend renders with xterm.js (fit and web-links addons). Colors come
   from the theme tokens and update with the theme.
 - The default shell is PowerShell 7 (`pwsh`), else Windows PowerShell, on
-  Windows, and `$SHELL` elsewhere. The `terminal.shell` setting overrides it.
+  Windows, and `$SHELL` elsewhere. The `terminal.shell` setting overrides it;
+  a path with spaces can be put in quotes, with arguments after it.
 - Working folder: a new terminal starts in the folder of the active file,
   else of any open file, else the home folder. A terminal that has not been
   typed into yet follows the active file (`terminal.followActiveFile`): it

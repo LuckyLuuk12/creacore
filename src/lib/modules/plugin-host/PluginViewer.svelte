@@ -18,6 +18,7 @@
 		let close: (() => void) | undefined;
 		let gone = false;
 		error = undefined;
+		tree = undefined;
 		running.view(viewer, path).then(
 			(shown) => {
 				if (gone) return shown.close();

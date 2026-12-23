@@ -275,6 +275,7 @@ export class WebNet {
 			const state = await load<Stored>('state');
 			if (state) this.#state = { ...this.#state, ...state };
 		})();
+		this.#loaded.catch(() => (this.#loaded = undefined));
 		return this.#loaded;
 	}
 
@@ -405,7 +406,7 @@ export class WebNet {
 				publicKey: hex(expected),
 				// Where it listens: the addresses in the code, at the port it says now.
 				addresses: invite.a,
-				port: hello.port ?? invite.p,
+				port: Number.isInteger(hello.port) ? hello.port! : invite.p,
 				fingerprint: invite.f,
 				pairedAt: Date.now()
 			};
@@ -435,13 +436,14 @@ export class WebNet {
 				if (hello.t !== 'hello') throw new Error('The device did not say hello');
 				peer.name = cleanName(hello.name);
 				peer.platform = cleanPlatform(hello.platform);
-				if (hello.port) peer.port = hello.port;
+				if (Number.isInteger(hello.port) && hello.port! > 0 && hello.port! < 65536) peer.port = hello.port!;
 				await store('state', this.#state);
 			} catch (e) {
 				secure.link.close();
 				throw e;
 			}
-			if (!this.#state.enabled) {
+			// Turned off or forgotten while it was connecting.
+			if (!this.#state.enabled || !this.#state.peers.some((p) => p.id === id)) {
 				secure.link.close();
 				return;
 			}

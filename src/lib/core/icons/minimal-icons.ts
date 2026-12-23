@@ -11,6 +11,7 @@ import FileSpreadsheet from '@lucide/svelte/icons/file-spreadsheet';
 import FileTerminal from '@lucide/svelte/icons/file-terminal';
 import FileType from '@lucide/svelte/icons/file-type';
 import FileCog from '@lucide/svelte/icons/file-cog';
+import FileBox from '@lucide/svelte/icons/file-box';
 import FileLock from '@lucide/svelte/icons/file-lock';
 import Folder from '@lucide/svelte/icons/folder';
 import FolderOpen from '@lucide/svelte/icons/folder-open';
@@ -30,6 +31,10 @@ add(FileSpreadsheet, 'csv xlsx xls ods');
 add(FileTerminal, 'sh bash zsh ps1 bat cmd');
 add(FileType, 'ttf otf woff woff2');
 add(FileText, 'md markdown txt rst tex pdf doc docx odt rtf epub log');
+add(FileBox, 'nbt schem schematic litematic mcstructure');
+add(FileTerminal, 'mcfunction');
+add(FileMusic, 'mid midi');
+add(FileText, 'eml ics');
 add(FileLock, 'lock');
 
 const BY_NAME: Record<string, Component> = {

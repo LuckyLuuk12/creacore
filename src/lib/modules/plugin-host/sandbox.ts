@@ -91,7 +91,12 @@ export class Sandbox {
 				this.#open--;
 			}
 		}
-		if (!this.#closed) this.#port.postMessage(answer);
+		if (this.#closed) return;
+		try {
+			this.#port.postMessage(answer);
+		} catch {
+			this.#port.postMessage({ id: data.id, error: 'The answer could not be passed on.' });
+		}
 	}
 
 	async call(method: string, ...args: unknown[]): Promise<unknown> {

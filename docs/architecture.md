@@ -132,6 +132,11 @@ closed when its last view closes. Editor types are registered in the
 `EditorRegistry`. A type can supply `session.save`/`restore` so that
 unsaved state survives a restart (hot exit).
 
+Saves of one document run one after the other, and an edit made during a
+save stays unsaved. A document remembers the state its file had (`stamp`):
+a file that something else changed is read again when the document has no
+unsaved changes, and saving over it asks first when it has.
+
 ### Workspaces and layouts
 
 In the interface these are called **layouts**; "workspace" remains the
@@ -257,7 +262,8 @@ look and act differently on each system:
 - `history_read`, `history_write`, `history_delete`, `history_prune` (undo
   histories; ADR 0023);
 - `file_read_bytes`, `open_in_default_app`, `office_preview` (ADR 0022);
-  listings and reads resolve paths inside zip-based archives (ADR 0021);
+  listings and reads resolve paths inside archives (ADR 0021; other kinds
+  than zip are read only, ADR 0059);
 - `account_helper`, `account_sign_in`, `account_sign_in_token`,
   `account_sign_out`, `git_publish`, `git_remotes` (ADR 0019);
 - `search_start`, `search_cancel` (Find in Files; ADR 0045);
@@ -267,6 +273,8 @@ look and act differently on each system:
 - `video_speech_samples`, `video_preview_copy` (ADR 0048);
 - `net_*` for the Devices panel and `clipboard_set_text` (ADR 0043). Other
   devices never reach these: they can only make the requests listed there;
+- `file_read_part`, `file_patch` (parts of large files; ADR 0059);
+- `kernel_find`, `kernel_start` (running notebooks; ADR 0058);
 - `updater_configured`, `updater_available`;
 - `open_devtools`.
 
@@ -283,7 +291,10 @@ media processing, belongs in Rust commands that run off the main thread
   Register an editor type, its panels and a `video` workspace, give it an
   `onWorkspace:video` activation event, and add it to `app/modules.ts`.
   Give the editor type `files: { extensions, open }` so files of its type
-  open in it.
+  open in it. When its files are text, build on the text document
+  (`text-files/edits.ts`, `SplitEditor.svelte`; ADR 0059). Give it no
+  toolbar button; when only few people need it, turn it off by default with
+  `suggestFor` (ADR 0055).
 - **New command:** call `commands.register({...})` in a module's
   `register()`. Add a `MenuItem` to show it in a menu. It appears in the
   palette automatically.

@@ -84,7 +84,7 @@ export class FileOperationService {
 			}
 		}
 		if (!handled) await renamePath(from, to);
-		this.#updateDocuments(from, to);
+		this.#updateDocuments(from, to, handled);
 		this.project.notifyChanged([dirname(from), dirname(to)]);
 		this.#onDidRename.fire({ from, to });
 		return true;
@@ -104,12 +104,13 @@ export class FileOperationService {
 		this.#onDidDelete.fire(paths);
 	}
 
-	#updateDocuments(from: string, to: string): void {
+	#updateDocuments(from: string, to: string, written: boolean): void {
 		for (const document of this.documents.all()) {
 			if (!document.resource || !isUnder(document.resource, from)) continue;
 			const exact = samePath(document.resource, from);
 			document.resource = rebase(document.resource, from, to);
 			if (exact) document.title = basename(to);
+			if (written) void this.documents.restamp(document);
 		}
 	}
 

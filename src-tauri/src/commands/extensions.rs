@@ -42,7 +42,13 @@ pub async fn extensions_install(app: AppHandle, namespace: String, name: String,
 #[tauri::command]
 pub async fn extensions_install_file(app: AppHandle, path: String) -> AppResult<Installed> {
     let root = root(&app)?;
-    blocking(move || extensions::install(&root, &std::fs::read(path)?)).await
+    blocking(move || {
+        if std::fs::metadata(&path)?.len() > extensions::MAX_PACKAGE {
+            return Err(AppError::InvalidArgument("the package is too large".into()));
+        }
+        extensions::install(&root, &std::fs::read(path)?)
+    })
+    .await
 }
 
 #[tauri::command]

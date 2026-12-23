@@ -11,6 +11,7 @@
 	import { mount, onDestroy, unmount } from 'svelte';
 	import { NoteBindings } from './bindings.svelte';
 	import './markdown.css';
+	import { drawMermaid } from './mermaid';
 	import MetaBindField from './MetaBindField.svelte';
 	import { buttonsIn, display, parseButton, setFrontmatterValue, type ButtonConfig } from './meta-bind';
 	import { escapeHtml, parseFrontmatter, renderMarkdown, sectionOf, slug, splitFrontmatter, toggleTask } from './render';
@@ -216,22 +217,11 @@
 		if (codeEl) codeEl.innerHTML = html;
 	}
 
-	let mermaidReady: Promise<typeof import('mermaid').default> | undefined;
-	let diagramCount = 0;
 	async function drawDiagrams(blocks: HTMLElement[], gen: number) {
-		const dark = document.documentElement.dataset.theme !== 'light';
-		mermaidReady ??= import('mermaid').then((m) => {
-			// Labels as SVG text: HTML labels sit in <foreignObject>, whose contents
-			// the sanitizer below removes (an HTML namespace inside SVG).
-			m.default.initialize({ startOnLoad: false, securityLevel: 'strict', theme: dark ? 'dark' : 'default', htmlLabels: false, flowchart: { htmlLabels: false } });
-			return m.default;
-		});
-		const mermaid = await mermaidReady;
 		for (const block of blocks) {
 			if (gen !== generation) return;
 			try {
-				const { svg } = await mermaid.render(`cc-mermaid-${++diagramCount}`, block.querySelector('.mermaid-source')?.textContent ?? '');
-				block.innerHTML = DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true, html: true }, ADD_TAGS: ['foreignObject'] });
+				block.innerHTML = await drawMermaid(block.querySelector('.mermaid-source')?.textContent ?? '');
 			} catch (error) {
 				block.innerHTML = `<pre class="diagram-error">Diagram error: ${escapeHtml(error instanceof Error ? error.message : String(error))}</pre>`;
 			}

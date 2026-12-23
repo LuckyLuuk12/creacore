@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 use serde::Serialize;
@@ -34,7 +34,9 @@ pub struct TerminalInfo {
 
 struct Session {
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn Write + Send>,
+    /// To the thread that types into the shell: a program that does not read
+    /// its input must not hold up the app or the other terminals.
+    input: mpsc::Sender<Vec<u8>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
 }
 
@@ -64,8 +66,8 @@ impl TerminalManager {
             .openpty(PtySize { rows: rows.max(2), cols: cols.max(10), pixel_width: 0, pixel_height: 0 })
             .map_err(|e| AppError::Internal(format!("could not open a terminal: {e}")))?;
 
-        let mut parts = shell.split_whitespace();
-        let program = parts.next().unwrap_or("sh").to_string();
+        let mut parts = split_command(&shell).into_iter();
+        let program = parts.next().unwrap_or_else(|| "sh".into());
         let mut command = CommandBuilder::new(&program);
         for arg in parts {
             command.arg(arg);
@@ -88,16 +90,27 @@ impl TerminalManager {
             .master
             .try_clone_reader()
             .map_err(|e| AppError::Internal(e.to_string()))?;
-        let writer = pair
+        let mut writer = pair
             .master
             .take_writer()
             .map_err(|e| AppError::Internal(e.to_string()))?;
 
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let (input, typed) = mpsc::channel::<Vec<u8>>();
+        std::thread::Builder::new()
+            .name(format!("terminal-{id}-input"))
+            .spawn(move || {
+                for data in typed {
+                    if writer.write_all(&data).and_then(|_| writer.flush()).is_err() {
+                        break;
+                    }
+                }
+            })
+            .map_err(|e| AppError::Internal(e.to_string()))?;
         self.sessions
             .lock()
             .map_err(|_| AppError::Internal("terminal state poisoned".into()))?
-            .insert(id, Session { master: pair.master, writer, killer });
+            .insert(id, Session { master: pair.master, input, killer });
 
         let sessions = self.sessions.clone();
         std::thread::Builder::new()
@@ -112,15 +125,17 @@ impl TerminalManager {
                             pending.extend_from_slice(&buffer[..n]);
                             let text = take_utf8(&mut pending);
                             if !text.is_empty() && events.send(TerminalEvent::Data { data: text }).is_err() {
+                                // Nobody is listening any more: the shell would run on unseen.
+                                let _ = child.kill();
                                 break;
                             }
                         }
                     }
                 }
                 let code = child.wait().ok().map(|status| status.exit_code());
-                if let Ok(mut map) = sessions.lock() {
-                    map.remove(&id);
-                }
+                // Closed after the lock is released: closing a terminal can take a moment.
+                let ended = sessions.lock().ok().and_then(|mut map| map.remove(&id));
+                drop(ended);
                 let _ = events.send(TerminalEvent::Exit { code });
             })
             .map_err(|e| AppError::Internal(e.to_string()))?;
@@ -130,11 +145,9 @@ impl TerminalManager {
     }
 
     pub fn write(&self, id: u32, data: &str) -> AppResult<()> {
-        let mut map = self.lock()?;
-        let session = map.get_mut(&id).ok_or_else(|| unknown(id))?;
-        session.writer.write_all(data.as_bytes())?;
-        session.writer.flush()?;
-        Ok(())
+        let map = self.lock()?;
+        let session = map.get(&id).ok_or_else(|| unknown(id))?;
+        session.input.send(data.as_bytes().to_vec()).map_err(|_| unknown(id))
     }
 
     pub fn resize(&self, id: u32, cols: u16, rows: u16) -> AppResult<()> {
@@ -147,7 +160,8 @@ impl TerminalManager {
     }
 
     pub fn kill(&self, id: u32) -> AppResult<()> {
-        if let Some(mut session) = self.lock()?.remove(&id) {
+        let session = self.lock()?.remove(&id);
+        if let Some(mut session) = session {
             let _ = session.killer.kill();
         }
         Ok(())
@@ -167,6 +181,37 @@ impl TerminalManager {
             .lock()
             .map_err(|_| AppError::Internal("terminal state poisoned".into()))
     }
+}
+
+/// The program and arguments of a shell setting. Quotes keep spaces together,
+/// and a path that exists as a whole needs none (`C:\Program Files\...`).
+fn split_command(text: &str) -> Vec<String> {
+    let text = text.trim();
+    if Path::new(text).is_file() {
+        return vec![text.to_string()];
+    }
+    let (mut parts, mut part, mut quote, mut started) = (Vec::new(), String::new(), None, false);
+    for c in text.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => part.push(c),
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                started = true;
+            }
+            None if c.is_whitespace() => {
+                if started || !part.is_empty() {
+                    parts.push(std::mem::take(&mut part));
+                }
+                started = false;
+            }
+            None => part.push(c),
+        }
+    }
+    if started || !part.is_empty() {
+        parts.push(part);
+    }
+    parts
 }
 
 fn unknown(id: u32) -> AppError {
@@ -236,7 +281,17 @@ fn take_utf8(pending: &mut Vec<u8>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::take_utf8;
+    use super::{split_command, take_utf8};
+
+    #[test]
+    fn splits_shells_with_spaces() {
+        assert_eq!(split_command("pwsh.exe -NoLogo"), ["pwsh.exe", "-NoLogo"]);
+        assert_eq!(split_command(r#""C:\No Such\bash.exe" --login -c "a b""#), [r"C:\No Such\bash.exe", "--login", "-c", "a b"]);
+        let dir = tempfile::tempdir().unwrap();
+        let shell = dir.path().join("my shell");
+        std::fs::write(&shell, "").unwrap();
+        assert_eq!(split_command(&shell.display().to_string()), [shell.display().to_string()]);
+    }
 
     #[test]
     fn keeps_split_characters_for_the_next_chunk() {

@@ -6,9 +6,9 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -45,6 +45,11 @@ fn hide_window(command: &mut Command) {
 
 /// The version a Node.js binary reports, or None when it does not run within a few seconds.
 pub fn version_of(path: &Path) -> Option<String> {
+    version_line(path).filter(|v| v.starts_with('v'))
+}
+
+/// What a program answers to `--version`, or None when it does not within a few seconds.
+pub fn version_line(path: &Path) -> Option<String> {
     let mut command = Command::new(path);
     command.arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     hide_window(&mut command);
@@ -56,6 +61,7 @@ pub fn version_of(path: &Path) -> Option<String> {
             Ok(Some(_)) => return None,
             Ok(None) if started.elapsed() > Duration::from_secs(5) => {
                 let _ = child.kill();
+                let _ = child.wait();
                 return None;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
@@ -64,8 +70,7 @@ pub fn version_of(path: &Path) -> Option<String> {
     }
     let mut out = String::new();
     child.stdout.take()?.read_to_string(&mut out).ok()?;
-    let version = out.trim().to_string();
-    version.starts_with('v').then_some(version)
+    Some(out.trim().to_string())
 }
 
 /// Major version of `v22.12.0`.
@@ -203,6 +208,8 @@ pub fn latest_lts() -> AppResult<String> {
         .as_array()
         .and_then(|list| list.iter().find(|r| r.get("lts").is_some_and(|l| l.is_string())))
         .and_then(|r| r.get("version")?.as_str().map(str::to_string))
+        // It becomes a folder name.
+        .filter(|v| v.starts_with('v') && v.len() < 32 && v[1..].split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
         .ok_or_else(|| AppError::Command("nodejs.org lists no LTS release".into()))
 }
 
@@ -286,7 +293,10 @@ pub fn install_lts(root: &Path, progress: impl Fn(u64, Option<u64>)) -> AppResul
     std::fs::create_dir_all(&staging)?;
     let unpacked = unpack(&download, &staging);
     let _ = std::fs::remove_file(&download);
-    unpacked?;
+    if let Err(error) = unpacked {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(error);
+    }
     let _ = std::fs::remove_dir_all(&target);
     std::fs::rename(staging.join(&folder), &target)?;
     let _ = std::fs::remove_dir_all(&staging);
@@ -337,7 +347,8 @@ pub enum HostEvent {
 
 struct Host {
     child: Arc<Mutex<Child>>,
-    stdin: ChildStdin,
+    /// To the thread that writes to the host: one that does not read must not hold up the app.
+    input: mpsc::Sender<String>,
     /// Label of the window the host works for.
     owner: String,
 }
@@ -348,14 +359,15 @@ pub struct NodeHosts {
     next: AtomicU32,
 }
 
-/// Writes the bundled host script where Node.js can run it (once per version of the script).
-fn host_script(cache: &Path) -> AppResult<PathBuf> {
-    let hash: String = Sha256::digest(HOST_SCRIPT.as_bytes()).iter().take(6).map(|b| format!("{b:02x}")).collect();
-    let path = cache.join(format!("vscode-node-host-{hash}.cjs"));
-    if !path.is_file() {
+/// Writes a bundled script where its program can run it (once per version of the script).
+pub fn script_file(cache: &Path, name: &str, extension: &str, text: &str) -> AppResult<PathBuf> {
+    let hash: String = Sha256::digest(text.as_bytes()).iter().take(6).map(|b| format!("{b:02x}")).collect();
+    let path = cache.join(format!("{name}-{hash}.{extension}"));
+    // Written again when it is not what it should be.
+    if std::fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {
         std::fs::create_dir_all(cache)?;
-        let temp = cache.join(format!(".vscode-node-host-{hash}.tmp"));
-        std::fs::write(&temp, HOST_SCRIPT)?;
+        let temp = cache.join(format!(".{name}-{hash}.tmp"));
+        std::fs::write(&temp, text)?;
         std::fs::rename(&temp, &path)?;
     }
     Ok(path)
@@ -366,24 +378,43 @@ impl NodeHosts {
         if HOST_SCRIPT.len() < 100 {
             return Err(AppError::Internal("the Node.js extension host was not built (bun run build:node-host)".into()));
         }
-        let script = host_script(cache)?;
+        let script = script_file(cache, "vscode-node-host", "cjs", HOST_SCRIPT)?;
         let mut command = Command::new(node);
-        command.arg(&script).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        command.arg(&script).env("VSCODE_CREACORE", "1").env("ELECTRON_RUN_AS_NODE", "1");
+        self.run(owner, command, cwd, events)
+    }
+
+    /// Starts a program that takes a message per line, and answers with lines
+    /// that start with `\u{1}`; its other lines are its log.
+    pub fn run(&self, owner: &str, mut command: Command, cwd: Option<&Path>, events: Channel<HostEvent>) -> AppResult<u32> {
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(dir) = cwd.filter(|d| d.is_dir()) {
             command.current_dir(dir);
         }
-        command.env("VSCODE_CREACORE", "1").env("ELECTRON_RUN_AS_NODE", "1");
         hide_window(&mut command);
-        let mut child = command.spawn().map_err(|e| AppError::Command(format!("cannot start Node.js ({}): {e}", node.display())))?;
-        let stdin = child.stdin.take().ok_or_else(|| AppError::Internal("no stdin".into()))?;
+        let mut child = command.spawn().map_err(|e| AppError::Command(format!("cannot start {}: {e}", command.get_program().to_string_lossy())))?;
+        let mut stdin = child.stdin.take().ok_or_else(|| AppError::Internal("no stdin".into()))?;
         let stdout = child.stdout.take().ok_or_else(|| AppError::Internal("no stdout".into()))?;
         let stderr = child.stderr.take().ok_or_else(|| AppError::Internal("no stderr".into()))?;
         let child = Arc::new(Mutex::new(child));
 
+        let (input, messages) = mpsc::channel::<String>();
+        // Ends, closing the host's input, once the host is taken off the list.
+        std::thread::spawn(move || {
+            for message in messages {
+                if stdin.write_all(message.as_bytes()).and_then(|_| stdin.write_all(b"\n")).and_then(|_| stdin.flush()).is_err() {
+                    break;
+                }
+            }
+        });
         let errors = events.clone();
         std::thread::spawn(move || {
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                let _ = errors.send(HostEvent::Log { line, error: true });
+            // Not `lines`: text that is not UTF-8 would end the reading, and then the host waits forever.
+            let mut reader = BufReader::new(stderr);
+            let mut line = Vec::new();
+            while matches!(reader.read_until(b'\n', &mut line), Ok(n) if n > 0) {
+                let _ = errors.send(HostEvent::Log { line: String::from_utf8_lossy(&line).trim_end().to_string(), error: true });
+                line.clear();
             }
         });
         let waiter = child.clone();
@@ -403,6 +434,10 @@ impl NodeHosts {
                     None => HostEvent::Log { line: text.to_string(), error: false },
                 };
                 if events.send(event).is_err() {
+                    // Nobody is listening any more.
+                    if let Ok(mut c) = waiter.lock() {
+                        let _ = c.kill();
+                    }
                     break;
                 }
             }
@@ -417,24 +452,21 @@ impl NodeHosts {
         });
 
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        self.hosts.lock().map_err(|_| AppError::Internal("lock".into()))?.insert(id, Host { child, stdin, owner: owner.to_string() });
+        self.hosts.lock().map_err(|_| AppError::Internal("lock".into()))?.insert(id, Host { child, input, owner: owner.to_string() });
         Ok(id)
     }
 
     pub fn send(&self, id: u32, message: &str) -> AppResult<()> {
-        let mut hosts = self.hosts.lock().map_err(|_| AppError::Internal("lock".into()))?;
-        let host = hosts.get_mut(&id).ok_or_else(|| AppError::InvalidArgument(format!("no extension host {id}")))?;
-        host.stdin.write_all(message.as_bytes())?;
-        host.stdin.write_all(b"\n")?;
-        host.stdin.flush()?;
-        Ok(())
+        let hosts = self.hosts.lock().map_err(|_| AppError::Internal("lock".into()))?;
+        let host = hosts.get(&id).ok_or_else(|| AppError::InvalidArgument(format!("no extension host {id}")))?;
+        host.input.send(message.to_string()).map_err(|_| AppError::Command("the extension host has stopped".into()))
     }
 
     /// Closes the host's input so it stops its extensions, and ends it if it has not after a few seconds.
     pub fn stop(&self, id: u32) {
         let host = self.hosts.lock().ok().and_then(|mut h| h.remove(&id));
-        if let Some(Host { child, stdin, .. }) = host {
-            drop(stdin);
+        if let Some(Host { child, input, .. }) = host {
+            drop(input);
             std::thread::spawn(move || {
                 let started = Instant::now();
                 while started.elapsed() < Duration::from_secs(4) {

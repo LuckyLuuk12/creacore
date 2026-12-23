@@ -7,7 +7,8 @@
  * available too. Git and conversion need the desktop app.
  */
 import { isTauri } from '#lib/core/platform/platform.ts';
-import { join } from '#lib/core/paths/paths.ts';
+import { RAW_EXTENSIONS, rawPreview } from '#lib/core/media/raw.ts';
+import { basename, extname, join } from '#lib/core/paths/paths.ts';
 import {
 	isRemotePath,
 	remoteCreate,
@@ -103,10 +104,19 @@ export function listFiles(root: string, options: ListOptions = {}, limit = 50_00
 	return invoke('fs_list_files', { root, options, limit });
 }
 
+/** As the desktop app reads text: anything else than UTF-8 is refused, as saving it again would damage the file. */
+function decodeText(bytes: ArrayBuffer | Uint8Array): string {
+	try {
+		return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+	} catch {
+		throw new Error('file is not UTF-8 text');
+	}
+}
+
 /** Reads a text file. */
 export async function readText(path: string): Promise<string> {
-	if (isRemotePath(path)) return new TextDecoder().decode(await remoteReadBytes(path));
-	if (!isTauri()) return isDemo(path) ? (await demoFs()).readText(path) : new TextDecoder().decode(await web.readBytes(path));
+	if (isRemotePath(path)) return decodeText(await remoteReadBytes(path));
+	if (!isTauri()) return isDemo(path) ? (await demoFs()).readText(path) : decodeText(await web.readBytes(path));
 	return invoke('file_read_text', { path });
 }
 
@@ -118,6 +128,11 @@ export async function writeText(path: string, contents: string): Promise<void> {
 
 /** Bytes of an image the webview can display (other formats arrive as PNG). */
 export async function readImage(path: string): Promise<ArrayBuffer> {
+	if (RAW_EXTENSIONS.includes(extname(path))) {
+		const jpeg = rawPreview(new Uint8Array(await readBytes(path)));
+		if (!jpeg) throw new Error('This RAW file has no photo in it that can be shown');
+		return jpeg.buffer as ArrayBuffer;
+	}
 	if (isRemotePath(path)) return remoteReadBytes(path);
 	if (!isTauri()) return isDemo(path) ? (await demoFs()).readBytes(path) : web.readBytes(path);
 	return invoke<ArrayBuffer>('image_read', { path });
@@ -159,6 +174,52 @@ export async function readHead(path: string, length: number): Promise<Uint8Array
 	if (isRemotePath(path)) return new Uint8Array(await remoteReadBytes(path, Math.min(length, 64 * 1024)));
 	if (!isTauri()) return new Uint8Array(isDemo(path) ? (await demoFs()).readBytes(path).slice(0, length) : await web.readBytes(path, length));
 	return new Uint8Array(await invoke<ArrayBuffer>('file_read_head', { path, length }));
+}
+
+/** Up to 4 MiB of a file from a place in it; less at its end. */
+export async function readPart(path: string, position: number, length: number): Promise<Uint8Array> {
+	if (isRemotePath(path)) return new Uint8Array(await remoteReadBytes(path, length, position));
+	if (!isTauri()) return new Uint8Array(isDemo(path) ? (await demoFs()).readBytes(path).slice(position, position + length) : await (await web.fileOf(path)).slice(position, position + length).arrayBuffer());
+	return new Uint8Array(await invoke<ArrayBuffer>('file_read_part', { path, position, length }));
+}
+
+/** Writes bytes over those that are in a file; its size stays. */
+export async function patchFile(path: string, patches: { position: number; bytes: Uint8Array }[]): Promise<void> {
+	if (isTauri() && !isRemotePath(path)) return invoke('file_patch', { path, patches: patches.map((p) => ({ position: p.position, bytes: [...p.bytes] })) });
+	const all = new Uint8Array(await readBytes(path));
+	for (const { position, bytes } of patches) {
+		if (position + bytes.length > all.length) throw new Error('The file is shorter than it was');
+		all.set(bytes, position);
+	}
+	await writeBytes(path, all);
+}
+
+/** Makes a zip file of files and folders. */
+export async function compress(paths: string[], to: string): Promise<void> {
+	if ([to, ...paths].some(isRemotePath)) throw remoteUnsupported('Making zip files');
+	if (isTauri()) return invoke('archive_create', { paths, to });
+	const files: { name: string; bytes: () => Promise<Uint8Array> }[] = [];
+	const add = async (path: string, name: string): Promise<void> => {
+		const entry = await statPath(path);
+		if (!entry?.isDir) return void files.push({ name, bytes: async () => new Uint8Array(await readBytes(path)) });
+		for (const child of await listDir(path, { showHidden: true })) await add(child.path, `${name}/${child.name}`);
+	};
+	for (const path of paths) await add(path, basename(path));
+	const { zip } = await import('#lib/modules/resource-pack/zip.ts');
+	await writeBytes(to, new Uint8Array(await (await zip(files)).arrayBuffer()));
+}
+
+/** Unpacks an archive into a new folder. The web version only knows zip files. */
+export async function extractArchive(path: string, to: string): Promise<void> {
+	if (isRemotePath(path) || isRemotePath(to)) throw remoteUnsupported('Extracting');
+	if (isTauri()) return invoke('archive_extract', { path, to });
+	const { unzip } = await import('#lib/modules/vscode/unzip.ts');
+	const files = await unzip(new Uint8Array(await readBytes(path)));
+	await createPath(to, true);
+	for (const [name, bytes] of files) {
+		const parts = name.split(/[\\/]/).filter((p) => p && p !== '.');
+		if (parts.length && !parts.includes('..') && !/[\\/]$/.test(name)) await writeBytes(`${to}/${parts.join('/')}`, bytes);
+	}
 }
 
 /**
@@ -260,6 +321,11 @@ export function createPath(path: string, dir: boolean): Promise<void> {
 	if (isRemotePath(path)) return remoteCreate(path, dir);
 	if (!isTauri()) return isDemo(path) ? demoFs().then((d) => d.create(path, dir)) : web.create(path, dir);
 	return invoke('fs_create', { path, dir });
+}
+
+/** Makes a folder, and those above it, unless it is there. */
+export async function ensureFolder(path: string): Promise<void> {
+	if (!(await statPath(path).catch(() => null))) await createPath(path, true);
 }
 
 export function renamePath(from: string, to: string): Promise<void> {

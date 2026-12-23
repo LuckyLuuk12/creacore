@@ -48,7 +48,8 @@ const session = (typeId: string) => ({
 	restore: (state: unknown, app?: Application) => {
 		const path = (state as { path?: unknown })?.path;
 		return typeof path === 'string' && app ? viewerDocument(app, typeId, path) : undefined;
-	}
+	},
+	losesChanges: () => true
 });
 
 /**
@@ -113,7 +114,7 @@ export const documentsModule: ModuleDefinition = {
 					owner: ctx.id,
 					component: viewer,
 					files: { extensions: [...extensions], priority: 'default', open: async (path) => viewerDocument(app, typeId, path) },
-					session: { save: s.save, restore: (state) => s.restore(state, app) }
+					session: { ...s, restore: (state) => s.restore(state, app) }
 				})
 			);
 		}

@@ -22,7 +22,9 @@ pub mod preview;
 pub mod file_types;
 pub mod thumbnails;
 pub mod extensions;
+pub mod kernel;
 pub mod node;
+pub mod photo;
 pub mod spotify;
 pub mod video;
 pub mod video_analysis;
@@ -151,6 +153,9 @@ pub fn run() {
             let store = storage::StateStore::new(commands::app::state_dir(app.handle()));
             log::info!("application state directory: {}", store.root().display());
             app.manage(AppState { store });
+            if let Ok(cache) = app.path().app_cache_dir() {
+                project::unpack::set_cache(cache.join("archives"));
+            }
             app.manage(terminal::TerminalManager::default());
             app.manage(project::ProjectWatcher::default());
             app.manage(discord::DiscordPresence::default());
@@ -218,6 +223,10 @@ pub fn run() {
             commands::app::window_open,
             commands::files::file_read_bytes,
             commands::files::file_read_head,
+            commands::files::file_read_part,
+            commands::project::archive_create,
+            commands::project::archive_extract,
+            commands::files::file_patch,
             commands::history::history_read,
             commands::history::history_write,
             commands::history::history_delete,
@@ -296,6 +305,8 @@ pub fn run() {
             commands::extensions::extensions_list,
             commands::extensions::extensions_uninstall,
             commands::extensions::extensions_read,
+            commands::kernel::kernel_find,
+            commands::kernel::kernel_start,
             commands::node::node_find,
             commands::node::node_check,
             commands::node::node_install_lts,

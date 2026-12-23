@@ -84,13 +84,18 @@ pub async fn git_remote(root: String, action: String, branch: Option<String>) ->
         if action == "autoFetch" {
             return git::auto_fetch(&root);
         }
+        // A name that starts with a dash would be read as an option.
+        if branch.as_deref().is_some_and(|b| b.is_empty() || b.starts_with('-')) {
+            return Err(AppError::InvalidArgument("that is not a branch name".into()));
+        }
         let args: Vec<String> = match action.as_str() {
             "fetch" => vec!["fetch".into(), "--all".into(), "--prune".into()],
             "pull" => vec!["pull".into(), "--ff-only".into()],
             "pullRebase" => vec!["pull".into(), "--rebase".into()],
             "push" => vec!["push".into()],
             "publish" => vec!["push".into(), "--set-upstream".into(), "origin".into(), branch.ok_or_else(|| AppError::InvalidArgument("branch required".into()))?],
-            "checkout" => vec!["checkout".into(), branch.ok_or_else(|| AppError::InvalidArgument("branch required".into()))?],
+            // The last part tells git that this is a branch, not a file with the same name.
+            "checkout" => vec!["checkout".into(), branch.ok_or_else(|| AppError::InvalidArgument("branch required".into()))?, "--".into()],
             "createBranch" => vec!["checkout".into(), "-b".into(), branch.ok_or_else(|| AppError::InvalidArgument("branch required".into()))?],
             "init" => vec!["init".into()],
             "stash" => vec!["stash".into(), "push".into(), "--include-untracked".into()],

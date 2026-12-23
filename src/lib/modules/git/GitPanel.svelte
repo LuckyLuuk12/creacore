@@ -203,7 +203,7 @@
 					</button>
 					<div class="group-actions">
 						{#if group.id === 'staged'}
-							<IconButton icon={Minus} size={14} label="Unstage All" onclick={() => model?.unstage(group.items.map((i) => i.change.path))} />
+							<IconButton icon={Minus} size={14} label="Unstage All" onclick={() => model?.unstage(group.items)} />
 						{:else}
 							<IconButton icon={Undo} size={14} label="Discard All Changes" onclick={() => model?.discard(group.items)} />
 							<IconButton icon={Plus} size={14} label="Stage All" onclick={() => model?.stage(group.items.map((i) => i.change.path))} />
@@ -227,7 +227,7 @@
 									<IconButton icon={FileIcon} size={13} label="Open File" onclick={() => app.run('file.openPath', item.change.path)} />
 								{/if}
 								{#if group.id === 'staged'}
-									<IconButton icon={Minus} size={13} label="Unstage" onclick={() => model?.unstage([item.change.path])} />
+									<IconButton icon={Minus} size={13} label="Unstage" onclick={() => model?.unstage([item])} />
 								{:else}
 									<IconButton icon={Undo} size={13} label="Discard Changes" onclick={() => model?.discard([item])} />
 									<IconButton icon={Plus} size={13} label="Stage" onclick={() => model?.stage([item.change.path])} />

@@ -70,7 +70,7 @@ impl Walk<'_> {
 
     fn count(&mut self) {
         self.files += 1;
-        if self.files.is_multiple_of(2000) {
+        if self.files % 2000 == 0 {
             (self.progress)(Progress { files: self.files, fraction: None });
         }
     }

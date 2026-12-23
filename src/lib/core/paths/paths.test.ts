@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { basename, dirname, extname, isUnder, join, rebase, relative, samePath, stem } from './paths';
+import { basename, dirname, extname, isUnder, join, outermost, rebase, relative, samePath, stem } from './paths';
 
 describe('paths', () => {
 	it('handles windows and posix paths', () => {
@@ -15,6 +15,10 @@ describe('paths', () => {
 		expect(extname('.gitignore')).toBe('');
 		expect(stem('index.test.ts')).toBe('index.test');
 		expect(stem('.env')).toBe('.env');
+	});
+	it('leaves out what lies inside another path', () => {
+		expect(outermost(['/a/b/c', '/a/b', '/a/bc', '/a/b/'])).toEqual(['/a/b', '/a/bc']);
+		expect(outermost(['C:\\A', 'c:\\a\\x.txt'])).toEqual(['C:\\A']);
 	});
 	it('compares and rebases', () => {
 		expect(samePath('C:\\A\\b', 'c:/a/B/')).toBe(true);

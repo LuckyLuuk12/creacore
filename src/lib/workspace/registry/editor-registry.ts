@@ -50,6 +50,8 @@ export interface EditorTypeDescriptor {
 	session?: {
 		save(document: EditorDocument): unknown;
 		restore(state: unknown): DocumentInit | undefined;
+		/** Whether what `save` returns leaves out the unsaved changes, so that quitting has to ask first. */
+		losesChanges?(document: EditorDocument): boolean;
 	};
 }
 
@@ -62,6 +64,8 @@ export interface EditorFileSupport {
 	 * - `fallback`: used when no other editor matches.
 	 */
 	priority?: 'default' | 'option' | 'fallback';
+	/** Of `extensions`: those this editor opens before other default editors. */
+	first?: string[];
 	/**
 	 * The phone's simple mode (`simpleMode`): an `advanced` editor (pictures,
 	 * video, models) is then only offered by "Open With", and a `viewer`

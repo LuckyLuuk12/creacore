@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount, tick } from 'svelte';
-	import { Compartment, EditorState, Transaction, type Extension } from '@codemirror/state';
+	import { Annotation, Compartment, EditorState, Transaction, type Extension } from '@codemirror/state';
 	import {
 		EditorView,
 		crosshairCursor,
@@ -13,7 +13,7 @@
 		lineNumbers,
 		rectangularSelection
 	} from '@codemirror/view';
-	import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, redoDepth, undoDepth } from '@codemirror/commands';
+	import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, isolateHistory, redoDepth, undoDepth } from '@codemirror/commands';
 	import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
 	import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit } from '@codemirror/language';
 	import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
@@ -136,6 +136,8 @@
 	 * with other line breaks.
 	 */
 	let eol = '\n';
+	/** Marks changes that come from the model, which are not to be written back to it. */
+	const fromModel = Annotation.define<boolean>();
 	const lineBreakOf = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n');
 	const withEol = (state: EditorState) => state.doc.sliceString(0, state.doc.length, eol);
 
@@ -180,7 +182,7 @@
 					latest = update.state;
 					if (update.docChanged) {
 						const text = withEol(update.state);
-						if (text !== model.text) {
+						if (text !== model.text && !update.transactions.some((t) => t.annotation(fromModel))) {
 							model.text = text;
 							editor.document.dirty = true;
 							app.documents.notifyContentChanged(editor.document);
@@ -288,7 +290,7 @@
 		const loadedText = seenLoaded;
 		if (loaded) seenLoaded = true;
 		view.dispatch({ effects: compartments.readOnly.reconfigure(EditorState.readOnly.of(locked)) });
-		if (!loadedText) eol = lineBreakOf(text);
+		if (!loadedText || text.includes('\n')) eol = lineBreakOf(text);
 		const current = view.state.doc.toString();
 		// Compared as CodeMirror holds it: only real changes are applied.
 		text = text.replace(/\r\n?/g, '\n');
@@ -303,7 +305,7 @@
 		}
 		// The file arriving after the editor opened is not an edit to undo.
 		const initial = !loadedText;
-		view.dispatch({ changes: { from: start, to: endA, insert: text.slice(start, endB) }, annotations: Transaction.addToHistory.of(!initial) });
+		view.dispatch({ changes: { from: start, to: endA, insert: text.slice(start, endB) }, annotations: [Transaction.addToHistory.of(!initial), isolateHistory.of('full'), fromModel.of(true)] });
 		if (!loaded || view.state.doc.length === text.length) view.dispatch({ effects: compartments.indent.reconfigure(indentExtension(text)) });
 	});
 

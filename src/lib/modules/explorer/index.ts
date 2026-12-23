@@ -6,9 +6,10 @@ import type { Application } from '#lib/app/application.svelte.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import { revealInFileManager } from '#lib/app/native.ts';
 import { clipboardFilePaths, copyInto, setClipboardFilePaths } from '#lib/app/external-files.ts';
-import { nativeErrorMessage } from '#lib/app/native-project.ts';
+import { DEFAULT_ARCHIVES, canChangeArchive, canExtract, isLockedInArchive } from '#lib/app/archives.ts';
+import { compress, extractArchive, freePath, nativeErrorMessage } from '#lib/app/native-project.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
-import { extname, samePath } from '#lib/core/paths/paths.ts';
+import { basename, dirname, extname, join, samePath } from '#lib/core/paths/paths.ts';
 import type { Grouping, Row, SortBy, SortOrder } from './tree';
 import type { ExplorerModel } from './explorer-model.svelte';
 import { explorerState } from './state.svelte';
@@ -27,6 +28,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'explorer.showHidden': boolean;
 		'explorer.exclude': string[];
 		'explorer.archivesAsFolders': string[];
+		'explorer.changeArchives': boolean;
 		'explorer.confirmDelete': boolean;
 		'explorer.autoReveal': boolean;
 		'explorer.openOnSingleClick': boolean;
@@ -63,11 +65,15 @@ export function setExplorerContext(app: Application, row: Row | undefined, count
 	app.context.set('explorerMulti', count > 1);
 	app.context.set('explorerExt', row?.kind === 'file' ? extname(row.path) : '');
 	updateCanPaste(app);
-	// Entries inside a browsed archive cannot be changed; nothing can be added to an archive.
+	// Only zip files can be changed; other archives are for looking and extracting.
 	const model = explorerState.model;
 	const inArchive = !!row && !!model?.inArchive(row.path);
 	app.context.set('explorerInArchive', inArchive);
-	app.context.set('explorerReadOnlyFolder', inArchive || !!row?.entry?.archive);
+	const locked = inArchive && isLockedInArchive(app, row!.path);
+	app.context.set('explorerLocked', locked);
+	app.context.set('explorerIsArchive', !!row?.entry?.archive);
+	app.context.set('explorerCanExtract', !inArchive && !!row?.entry && !row.entry.isDir && canExtract(row.path));
+	app.context.set('explorerReadOnlyFolder', locked || (!!row?.entry?.archive && !canChangeArchive(app, row.path)));
 	// The editor all selected files open in ('' when they differ), for commands such as Compare Images.
 	const selected = model?.selectedPaths() ?? [];
 	const paths = selected.length ? selected : row && row.kind !== 'group' ? [row.path] : [];
@@ -206,11 +212,12 @@ export const explorerModule: ModuleDefinition = {
 				{
 					key: 'explorer.archivesAsFolders',
 					title: 'Browse Archives as Folders',
-					description: 'Extensions of zip-based archives that expand like folders. Their contents open read-only. Empty the list to show them as plain files.',
+					description: 'Extensions of archives that expand like folders. Empty the list to show them as plain files.',
 					category: 'Explorer',
 					type: 'json',
-					default: ['zip', 'jar', 'war', 'ear', 'aar', 'apk', 'whl', 'nupkg', 'vsix']
+					default: DEFAULT_ARCHIVES
 				},
+				{ key: 'explorer.changeArchives', title: 'Change Files in Zip Archives', description: 'Save, add, rename and delete files inside zip files (also .jar and such) as in a folder. Other archives are always read-only.', category: 'Explorer', type: 'boolean', default: true },
 				{ key: 'explorer.confirmDelete', title: 'Confirm Delete', category: 'Explorer', type: 'boolean', default: true },
 				{
 					key: 'explorer.autoReveal',
@@ -259,6 +266,8 @@ export const explorerModule: ModuleDefinition = {
 			{ id: 'explorer.copy', title: 'Copy', keybinding: 'Mod+C', when: focus },
 			{ id: 'explorer.paste', title: 'Paste', keybinding: 'Mod+V', when: focus, enablement: 'explorerCanPaste' },
 			{ id: 'explorer.duplicate', title: 'Duplicate', keybinding: 'Mod+D', when: focus },
+			{ id: 'explorer.compress', title: 'Compress to Zip', when: focus },
+			{ id: 'explorer.extract', title: 'Extract Archive', when: focus },
 			{ id: 'explorer.copyPath', title: 'Copy Path', keybinding: 'Shift+Alt+C', when: focus },
 			{ id: 'explorer.copyRelativePath', title: 'Copy Relative Path', when: focus },
 			{ id: 'explorer.reveal', title: 'Reveal in File Explorer' },
@@ -280,18 +289,20 @@ export const explorerModule: ModuleDefinition = {
 				{ menu: M, command: 'explorer.newFile', group: '1_new', order: 1, when: '!explorerReadOnlyFolder' },
 				{ menu: M, command: 'explorer.newFolder', group: '1_new', order: 2, when: '!explorerReadOnlyFolder' },
 				{ menu: M, command: 'explorer.open', group: '2_open', order: 1, when: 'explorerIsFile' },
-				{ menu: M, command: 'explorer.cut', group: '3_clip', order: 1, when: 'explorerItem && !explorerInArchive' },
+				{ menu: M, command: 'explorer.cut', group: '3_clip', order: 1, when: 'explorerItem && !explorerLocked' },
 				{ menu: M, command: 'explorer.copy', group: '3_clip', order: 2, when: 'explorerItem' },
 				{ menu: M, command: 'explorer.paste', group: '3_clip', order: 3, when: '!explorerReadOnlyFolder' },
-				{ menu: M, command: 'explorer.duplicate', group: '3_clip', order: 4, when: 'explorerItem && !explorerMulti && !explorerIsGroup && !explorerInArchive' },
+				{ menu: M, command: 'explorer.duplicate', group: '3_clip', order: 4, when: 'explorerItem && !explorerMulti && !explorerIsGroup && !explorerLocked' },
+				{ menu: M, command: 'explorer.extract', title: 'Extract Here', group: '5_tools', order: -2, when: 'explorerCanExtract && !explorerMulti' },
+				{ menu: M, command: 'explorer.compress', group: '5_tools', order: -1, when: 'explorerItem && !explorerInArchive' },
 				{ menu: M, command: 'explorer.copyPath', group: '4_path', order: 1 },
 				{ menu: M, command: 'explorer.copyRelativePath', group: '4_path', order: 2, when: 'explorerItem' },
 				{ menu: M, command: 'explorer.reveal', title: 'Reveal in File Explorer', group: '4_path', order: 3, when: 'isTauri' },
 				{ menu: M, command: 'explorer.upload', group: '1_new', order: 3, when: '!isTauri && !explorerReadOnlyFolder' },
 				{ menu: M, command: 'explorer.uploadFolder', group: '1_new', order: 4, when: '!isTauri && !explorerReadOnlyFolder' },
 				{ menu: M, command: 'explorer.download', group: '2_open', order: 2, when: '!isTauri && explorerIsFile' },
-				{ menu: M, command: 'explorer.rename', group: '7_edit', order: 1, when: 'explorerItem && !explorerMulti && !explorerInArchive' },
-				{ menu: M, command: 'explorer.delete', group: '7_edit', order: 2, when: 'explorerItem && !explorerInArchive' },
+				{ menu: M, command: 'explorer.rename', group: '7_edit', order: 1, when: 'explorerItem && !explorerMulti && !explorerLocked' },
+				{ menu: M, command: 'explorer.delete', group: '7_edit', order: 2, when: 'explorerItem && !explorerLocked' },
 				{ menu: 'file/new', command: 'explorer.newFolder', title: 'Folder…', group: '2_basic', order: 0 },
 				{ menu: 'file/new', command: 'explorer.newFile', title: 'File…', group: '2_basic', order: 1 }
 			])
@@ -322,16 +333,16 @@ export const explorerModule: ModuleDefinition = {
 			return target ?? m.root;
 		};
 		const set = (command: string, handler: (path?: unknown, paths?: unknown) => unknown) => subs.add(app.commands.setHandler(command, handler));
-		/** Archive contents are read-only; refuses (with a message) when any path lies inside one. */
+		/** Refuses (with a message) when a path lies in an archive that cannot be changed. */
 		const writable = (...paths: (string | undefined)[]) => {
-			if (!paths.some((p) => p && m.inArchive(p))) return true;
-			app.notifications.info('Archives are read-only', 'Extract the archive to change its contents.');
+			if (!paths.some((p) => p && m.inArchive(p) && isLockedInArchive(app, p))) return true;
+			app.notifications.info('This archive is read-only', 'Extract it to change its contents.');
 			return false;
 		};
 		const isArchive = (path: string | undefined) => !!path && !!rowFor(path)?.entry?.archive;
 		const intoFolder = (path: unknown) => {
 			const folder = folderOf(path);
-			return writable(folder) && !isArchive(folder) ? folder : undefined;
+			return writable(folder && isArchive(folder) ? join(folder, 'x') : folder) ? folder : undefined;
 		};
 
 		set('explorer.newFile', (path) => {
@@ -385,6 +396,31 @@ export const explorerModule: ModuleDefinition = {
 		set('explorer.duplicate', (path) => {
 			const target = targetOf(path);
 			if (target && writable(target)) return m.duplicate(target);
+		});
+		set('explorer.compress', async (path, paths) => {
+			const list = pathsOf(path, paths);
+			if (!list.length) return;
+			const name = list.length === 1 ? basename(list[0]!) : basename(dirname(list[0]!)) || 'Archive';
+			try {
+				const to = await freePath(dirname(list[0]!), `${rowFor(list[0]!)?.kind === 'folder' || list.length > 1 ? name : name.replace(/(.)\.[^.]+$/, '$1')}.zip`);
+				await app.notifications.withProgress({ title: `Making ${basename(to)}` }, () => compress(list, to));
+				app.project.notifyChanged([dirname(to)]);
+				await m.reveal(to);
+			} catch (error) {
+				app.notifications.error('Compressing failed', nativeErrorMessage(error));
+			}
+		});
+		set('explorer.extract', async (path) => {
+			const target = targetOf(path);
+			if (!target || !canExtract(target)) return void app.notifications.info('Select an archive first');
+			try {
+				const to = await freePath(dirname(target), basename(target).replace(/(\.tar)?\.[^.]+$/i, ''));
+				await app.notifications.withProgress({ title: `Extracting ${basename(target)}` }, () => extractArchive(target, to));
+				app.project.notifyChanged([dirname(to)]);
+				await m.reveal(to);
+			} catch (error) {
+				app.notifications.error('Extracting failed', nativeErrorMessage(error));
+			}
 		});
 		set('explorer.copyPath', async (path, paths) => {
 			const list = pathsOf(path, paths);

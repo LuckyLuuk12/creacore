@@ -16,6 +16,18 @@ import { welcomeModule } from '#lib/modules/welcome/index.ts';
 import { textFilesModule } from '#lib/modules/text-files/index.ts';
 import { scratchModule } from '#lib/modules/scratch/index.ts';
 import { graphicsModule } from '#lib/modules/graphics/index.ts';
+import { dataTreeModule } from '#lib/modules/data-tree/index.ts';
+import { diagramsModule } from '#lib/modules/diagrams/index.ts';
+import { ebooksModule } from '#lib/modules/ebooks/index.ts';
+import { mailModule } from '#lib/modules/mail/index.ts';
+import { calendarModule } from '#lib/modules/calendar/index.ts';
+import { datapacksModule } from '#lib/modules/datapacks/index.ts';
+import { midiModule } from '#lib/modules/midi/index.ts';
+import { nbtModule } from '#lib/modules/nbt/index.ts';
+import { hexModule } from '#lib/modules/hex/index.ts';
+import { logViewerModule } from '#lib/modules/log-viewer/index.ts';
+import { notebooksModule } from '#lib/modules/notebooks/index.ts';
+import { vectorModule } from '#lib/modules/vector/index.ts';
 import { videoModule } from '#lib/modules/video/index.ts';
 import { markdownModule } from '#lib/modules/markdown/index.ts';
 import { recorderModule } from '#lib/modules/recorder/index.ts';
@@ -70,6 +82,18 @@ const allModules: ModuleDefinition[] = [
 	textFilesModule,
 	scratchModule,
 	graphicsModule,
+	vectorModule,
+	dataTreeModule,
+	logViewerModule,
+	hexModule,
+	notebooksModule,
+	diagramsModule,
+	ebooksModule,
+	mailModule,
+	calendarModule,
+	midiModule,
+	nbtModule,
+	datapacksModule,
 	videoModule,
 	recorderModule,
 	markdownModule,

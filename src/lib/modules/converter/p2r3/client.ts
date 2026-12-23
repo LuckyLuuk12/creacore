@@ -37,6 +37,7 @@ export interface WebConversion {
 const LOAD_TIMEOUT = 90_000;
 
 let frame: Promise<HTMLIFrameElement> | undefined;
+let element: HTMLIFrameElement | undefined;
 let nextRpc = 1;
 let nextJob = 1;
 const pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
@@ -49,6 +50,8 @@ async function baseUrl(): Promise<string> {
 }
 
 function onMessage(event: MessageEvent) {
+	// Other frames (a plugin, a page preview) could pose as the converter.
+	if (!element || event.source !== element.contentWindow) return;
 	const data = event.data as { rpc?: number; result?: unknown; error?: string; aborted?: boolean } | null;
 	if (!data || typeof data.rpc !== 'number') return;
 	const request = pending.get(data.rpc);
@@ -67,19 +70,20 @@ async function load(): Promise<HTMLIFrameElement> {
 	const probe = await fetch(`${base}creacore-bridge.js`, { method: 'HEAD' }).catch(() => undefined);
 	if (!probe?.ok) throw new Error('convert.to.it is not part of this build. Run "bun scripts/build-convert.ts" and start the app again.');
 	window.addEventListener('message', onMessage);
-	const element = document.createElement('iframe');
-	element.title = 'convert.to.it';
-	element.setAttribute('aria-hidden', 'true');
-	element.tabIndex = -1;
+	const created = document.createElement('iframe');
+	element = created;
+	created.title = 'convert.to.it';
+	created.setAttribute('aria-hidden', 'true');
+	created.tabIndex = -1;
 	// Out of sight but laid out, so the page keeps running normally.
-	element.style.cssText = 'position:fixed;left:-10000px;top:0;width:800px;height:600px;border:0;visibility:hidden;pointer-events:none;';
+	created.style.cssText = 'position:fixed;left:-10000px;top:0;width:800px;height:600px;border:0;visibility:hidden;pointer-events:none;';
 	await new Promise<void>((resolve, reject) => {
-		element.addEventListener('load', () => resolve(), { once: true });
-		element.addEventListener('error', () => reject(new Error('Could not load convert.to.it.')), { once: true });
-		element.src = `${base}index.html`;
-		document.body.append(element);
+		created.addEventListener('load', () => resolve(), { once: true });
+		created.addEventListener('error', () => reject(new Error('Could not load convert.to.it.')), { once: true });
+		created.src = `${base}index.html`;
+		document.body.append(created);
 	});
-	return element;
+	return created;
 }
 
 function frameReady(): Promise<HTMLIFrameElement> {

@@ -5,9 +5,11 @@ import type { Application } from '#lib/app/application.svelte.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import { ContextKeys } from '#lib/core/context/context-key-service.ts';
 import { basename, pickOpenPath, pickSavePath, revealInFileManager } from '#lib/app/native.ts';
-import { freePath, nativeErrorMessage, readText as readTextFileAt, writeText as writeTextFileAt } from '#lib/app/native-project.ts';
-import { samePath } from '#lib/core/paths/paths.ts';
-import { isInsideArchive } from '#lib/app/archives.ts';
+import { freePath, nativeErrorMessage, readHead, readText as readTextFileAt, writeText as writeTextFileAt } from '#lib/app/native-project.ts';
+import { dirname, extname, samePath } from '#lib/core/paths/paths.ts';
+import { isLockedInArchive } from '#lib/app/archives.ts';
+import { isRemotePath } from '#lib/app/remote-fs.ts';
+import { isTauri } from '#lib/core/platform/platform.ts';
 import { openFile as openInEditor } from '#lib/app/editor-resolver.ts';
 import type { DocumentInit, EditorDocument } from '#lib/workspace/documents/document-service.svelte.ts';
 import { TextFileModel } from './model.svelte';
@@ -86,6 +88,11 @@ export const textFilesModule: ModuleDefinition = {
 		];
 		for (const c of commands) subs.add(app.commands.register({ ...c, category: 'File', owner: ctx.id }));
 		subs.add(registerEditorCommands(ctx, CODE_EDITOR_TYPES));
+		subs.add(app.project.onDidChangeFiles((folders) => void reloadChanged(app, (path) => folders.some((f) => samePath(f, dirname(path))))));
+		// Not watched: files outside the open folder, on another device, and in a browser.
+		const onfocus = () => void reloadChanged(app, (path) => !isTauri() || isRemotePath(path) || !app.project.contains(path));
+		window.addEventListener('focus', onfocus);
+		subs.add({ dispose: () => window.removeEventListener('focus', onfocus) });
 		subs.add(
 			app.menus.registerItems([
 				{ menu: 'file/new', command: 'file.newTextFile', title: 'Text File', group: '3_types', order: 0 },
@@ -98,6 +105,24 @@ export const textFilesModule: ModuleDefinition = {
 	}
 };
 
+/** Shows what something else wrote to open files. One with unsaved changes stays as it is; saving it asks. */
+async function reloadChanged(app: Application, which: (path: string) => boolean): Promise<void> {
+	for (const document of app.documents.all()) {
+		const { model, resource: path } = document;
+		const busy = () => document.dirty || !!document.saving || document.resource !== path;
+		if (!(model instanceof TextFileModel) || !path || !model.loaded || busy() || !which(path)) continue;
+		await document.stamping;
+		const stamp = await app.documents.stampOf?.(path).catch(() => undefined);
+		if (!stamp || stamp === document.stamp) continue;
+		const text = await readTextFileAt(path).catch(() => undefined);
+		if (text === undefined || busy()) continue;
+		document.stamp = stamp;
+		if (text === model.text) continue;
+		model.text = text;
+		app.documents.notifyContentChanged(document);
+	}
+}
+
 function documentFor(app: Application, viewId: unknown): EditorDocument | undefined {
 	return typeof viewId === 'string' ? app.editorArea.documentOfView(viewId) : app.editorArea.activeDocument;
 }
@@ -109,24 +134,28 @@ function documentFor(app: Application, viewId: unknown): EditorDocument | undefi
  */
 export function textSession(app: Application, typeId: string) {
 	return {
-		save: (document: EditorDocument) => ({
+		save: (document: EditorDocument) => ((document.model as TextFileModel).flush?.(), {
 			path: document.resource,
 			title: document.title,
 			dirty: document.dirty,
-			text: document.dirty || !document.resource ? (document.model as TextFileModel).text : undefined
+			text: document.dirty || !document.resource ? (document.model as TextFileModel).text : undefined,
+			stamp: document.dirty ? document.stamp : undefined
 		}),
 		restore: (state: unknown) => {
-			const s = state as { path?: unknown; title?: unknown; dirty?: unknown; text?: unknown };
+			const s = state as { path?: unknown; title?: unknown; dirty?: unknown; text?: unknown; stamp?: unknown };
 			const path = typeof s?.path === 'string' ? s.path : undefined;
 			if (!path && typeof s?.text !== 'string') return undefined;
 			const model = new TextFileModel(typeof s.text === 'string' ? s.text : '', typeof s.text === 'string');
 			if (path && typeof s.text !== 'string') {
 				readTextFileAt(path)
-					.then((text) => (model.text = text))
-					.catch((error) => app.reportError(error, `Could not read "${path}"`))
-					.finally(() => (model.loaded = true));
+					.then((text) => {
+						model.text = text;
+						model.loaded = true;
+					})
+					// Stays locked: typing and saving would put an empty text in place of what could not be read.
+					.catch((error) => app.reportError(error, `Could not read "${path}"`));
 			}
-			return fileDocument(app, path, model, typeof s.title === 'string' ? s.title : undefined, s.dirty === true, typeId);
+			return { ...fileDocument(app, path, model, typeof s.title === 'string' ? s.title : undefined, s.dirty === true, typeId), stamp: typeof s.stamp === 'string' ? s.stamp : undefined };
 		}
 	};
 }
@@ -148,9 +177,26 @@ export function fileDocument(app: Application, path: string | undefined, model: 
 				if (!saved) throw new Error('Save cancelled');
 				return;
 			}
+			if (!model.loaded) throw new Error('The file has not been read, so there is nothing to save');
+			if (model.readOnly) throw new Error('This file cannot be changed');
+			model.flush?.();
 			await writeTextFileAt(document.resource, model.text);
 		}
 	};
+}
+
+/** Shows the active text file in another editor for text. Its unsaved changes go along. */
+export async function showAs(app: Application, typeId: string): Promise<void> {
+	const viewId = app.editorArea.activeViewId;
+	const document = app.editorArea.activeDocument;
+	if (!viewId || !document || !(document.model instanceof TextFileModel) || document.typeId === typeId) return;
+	const { model, resource, title, dirty, stamp } = document;
+	const open = resource ? app.documents.all().find((d) => d.typeId === typeId && d.resource && samePath(d.resource, resource)) : undefined;
+	if (open) return void app.editorArea.openDocument(open);
+	model.flush?.();
+	app.editorArea.open({ ...fileDocument(app, resource, model, title, dirty, typeId), stamp });
+	// They live on in the other document.
+	for (const view of app.editorArea.viewsOfDocument(document.id)) await app.editorArea.closeView(view, { force: true });
 }
 
 /** New empty text file: in the root of the open folder, otherwise untitled until saved. */
@@ -171,33 +217,48 @@ async function openFile(app: Application): Promise<void> {
 	if (path) await openInEditor(app, path);
 }
 
+/** A file the text editor cannot open, in a view that reads it in parts. */
+async function otherView(app: Application, path: string): Promise<DocumentInit | undefined> {
+	const head = await readHead(path, 8192).catch(() => undefined);
+	if (!head) return undefined;
+	const utf16 = (head[0] === 0xff && head[1] === 0xfe) || (head[0] === 0xfe && head[1] === 0xff);
+	const text = utf16 || !head.some((b) => b === 0 || b === 0xff);
+	return ((text && app.editors.get('log.viewer')) || app.editors.get('hex.editor'))?.files?.open(path);
+}
+
 /** Reads a file into a text document; tells the user when it is not text. */
 export async function textDocument(app: Application, path: string, typeId = TEXT_FILE_TYPE): Promise<DocumentInit | undefined> {
 	let text: string;
 	try {
 		text = await readTextFileAt(path);
 	} catch (error) {
+		// Not for the text editor: large text goes to the log view, other data to the hex view.
+		const other = typeId === TEXT_FILE_TYPE ? await otherView(app, path) : undefined;
+		if (other) return other;
 		app.notifications.warn(`Cannot open "${basename(path)}" as text`, `${nativeErrorMessage(error)}. It may be a binary file; "Open With…" lists other editors.`);
 		return undefined;
 	}
-	return fileDocument(app, path, new TextFileModel(text, true, isInsideArchive(app, path)), undefined, false, typeId);
+	return fileDocument(app, path, new TextFileModel(text, true, isLockedInArchive(app, path)), undefined, false, typeId);
 }
 
 /** Saves a document's text under a new path. Returns false when cancelled. */
 async function saveAs(app: Application, document: EditorDocument | undefined): Promise<boolean> {
 	if (!document) return false;
-	const text = (document.model as { text?: unknown } | undefined)?.text;
-	if (typeof text !== 'string') {
+	const model = document.model as { text?: unknown; loaded?: boolean; flush?: () => void } | undefined;
+	model?.flush?.();
+	if (typeof model?.text !== 'string' || model.loaded === false) {
 		app.notifications.info(`"${document.title}" cannot be saved as text`);
 		return false;
 	}
-	const path = await pickSavePath({ title: 'Save As', defaultPath: document.resource ?? `${document.title}.txt`, filters: FILTERS });
+	const path = await pickSavePath({ title: 'Save As', defaultPath: document.resource ?? (extname(document.title) ? document.title : `${document.title}.txt`), filters: FILTERS });
 	if (!path) return false;
+	const { text } = model as { text: string };
 	await writeTextFileAt(path, text);
-	if (CODE_EDITOR_TYPES.includes(document.typeId)) {
+	if (CODE_EDITOR_TYPES.includes(document.typeId) || !document.resource) {
 		document.resource = path;
 		document.title = basename(path);
-		document.dirty = false;
+		document.dirty = model.text !== text;
+		await app.documents.restamp(document);
 		app.documents.notifyContentChanged(document);
 	} else {
 		app.editorArea.open(fileDocument(app, path, new TextFileModel(text)));

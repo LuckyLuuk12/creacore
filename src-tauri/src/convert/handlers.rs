@@ -352,8 +352,8 @@ impl Programs {
                     path_arg(input),
                 ];
                 external(program, &args)?;
-                let stem = input.file_stem().unwrap_or_default();
-                let produced = outdir.path().join(stem).with_extension(to);
+                // Not `with_extension`: that would cut `report.v2` down to `report`.
+                let produced = outdir.path().join(format!("{}.{to}", input.file_stem().unwrap_or_default().to_string_lossy()));
                 if !produced.exists() {
                     return Err(AppError::Command("LibreOffice did not produce an output file".into()));
                 }

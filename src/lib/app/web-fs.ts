@@ -390,10 +390,13 @@ const WRITER = `onmessage = async (e) => {
 		for (const part of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(part, { create: true });
 		const file = await dir.getFileHandle(parts[parts.length - 1], { create: true });
 		const access = await file.createSyncAccessHandle();
-		access.truncate(0);
-		access.write(bytes, { at: 0 });
-		access.flush();
-		access.close();
+		try {
+			access.truncate(0);
+			access.write(bytes, { at: 0 });
+			access.flush();
+		} finally {
+			access.close();
+		}
 		postMessage({ ok: true });
 	} catch (error) {
 		postMessage({ ok: false, message: String((error && error.message) || error) });
@@ -431,8 +434,15 @@ async function writeFile(loc: Located, bytes: Uint8Array): Promise<boolean> {
 	const handle = await dir.getFileHandle(name, { create: true });
 	if ('createWritable' in handle) {
 		const writable = await handle.createWritable();
-		await writable.write(bytes as Uint8Array<ArrayBuffer>);
-		await writable.close();
+		try {
+			await writable.write(bytes as Uint8Array<ArrayBuffer>);
+			await writable.close();
+		} catch (error) {
+			// The file keeps what it held (a full disk, for instance); a new one is not left behind empty.
+			await writable.abort().catch(() => {});
+			if (!existed) await dir.removeEntry(name).catch(() => {});
+			throw error;
+		}
 	} else if (!loc.folder) {
 		await writeInWorker(['files', ...parts], bytes);
 	} else fail('unsupported', 'This browser cannot save into folders.');
@@ -517,12 +527,18 @@ async function copyTree(from: Handle, to: Located): Promise<void> {
 	for await (const child of children(from)) await copyTree(child, { ...to, parts: [...to.parts, child.name] });
 }
 
+/** A folder put into itself would copy without end, or be deleted with what it moved to. */
+function notInto(from: string, to: string): void {
+	if (`${strip(to)}/`.startsWith(`${strip(from)}/`) && strip(to) !== strip(from)) fail('invalidArgument', 'A folder cannot be put into itself.');
+}
+
 /** Copies to `to`, or to a free "copy" variant of it. Returns the path used. */
 export function copy(from: string, to: string): Promise<string> {
 	return guard(from, async () => {
 		const source = await locate(from);
 		await ensureAccess(source);
 		const target = await freeCopy(strip(to));
+		notInto(from, target);
 		const dest = await locate(target);
 		await ensureAccess(dest);
 		await copyTree(await handleAt(source), dest);
@@ -538,6 +554,8 @@ export function rename(from: string, to: string): Promise<void> {
 		await ensureAccess(source);
 		await ensureAccess(dest);
 		if (!source.parts.length) fail('invalidArgument', 'A picked folder cannot be renamed here.');
+		if (strip(from) === strip(to)) return;
+		notInto(from, to);
 		const caseOnly = strip(from).toLowerCase() === strip(to).toLowerCase();
 		if (!caseOnly && (await stat(to))) fail('invalidArgument', `${to} already exists`);
 		const handle = await handleAt(source);
@@ -554,7 +572,7 @@ export function rename(from: string, to: string): Promise<void> {
 		if (!moved) {
 			if (caseOnly) {
 				// Same name in other letters: go through a temporary name.
-				const temp = { ...dest, parts: [...dest.parts.slice(0, -1), `.${name}.${Date.now()}.tmp`] };
+				const temp = { ...dest, parts: [...dest.parts.slice(0, -1), `.creacore-${Date.now()}.tmp`] };
 				await copyTree(handle, temp);
 				await removeAt(source);
 				await copyTree(await handleAt(temp), dest);

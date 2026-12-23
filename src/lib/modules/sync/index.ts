@@ -254,9 +254,11 @@ export const syncModule: ModuleDefinition = {
 				net.listen<Received>('received', (received) => showReceived(app, received)),
 				net.listen<{ peerName: string; text: string }>('clipboard', (c) => void takeText(app, c.peerName, c.text))
 			]);
-			if (disposed) listeners.forEach((u) => u());
-			else unlisten.push(...listeners);
+			// Turned off while it was starting: the network stays off.
+			if (disposed) return listeners.forEach((u) => u());
+			unlisten.push(...listeners);
 			await sync.refresh();
+			if (disposed) return;
 			// The network runs only while this module is loaded (and sync is turned on).
 			await net.start().catch((e: unknown) => app.notifications.error('Sync could not start', String((e as { message?: string }).message ?? e)));
 		})();

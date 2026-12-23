@@ -9,7 +9,6 @@ use image::ImageFormat;
 use tauri::ipc::{InvokeBody, Request, Response};
 
 use crate::error::{AppError, AppResult};
-use crate::storage::atomic::write_atomic;
 
 const MAX_IMAGE_FILE: u64 = 512 * 1024 * 1024;
 
@@ -21,13 +20,22 @@ fn extension(path: &Path) -> String {
 }
 
 /// Bytes of an image the webview can display.
-pub fn read_displayable(path: &Path) -> AppResult<Vec<u8>> {
+pub fn read_displayable(path: &Path, magick: impl FnOnce() -> Option<PathBuf>) -> AppResult<Vec<u8>> {
+    if crate::photo::SYSTEM.contains(&extension(path).as_str()) && !crate::photo::shown_by_webview() {
+        let Some((archive, inner)) = crate::project::archive::inside(path) else {
+            return crate::photo::decode(path, magick().as_deref());
+        };
+        // Its decoders want a file.
+        let copy = tempfile::Builder::new().suffix(&format!(".{}", extension(path))).tempfile()?;
+        std::fs::write(copy.path(), crate::project::archive::read(&archive, &inner)?)?;
+        return crate::photo::decode(copy.path(), magick().as_deref());
+    }
     let size = crate::project::archive::size_of(path)?;
     if size > MAX_IMAGE_FILE {
         return Err(AppError::InvalidArgument(format!("image is too large to open ({size} bytes)")));
     }
     let bytes = crate::project::archive::read_path(path)?;
-    if NATIVE.contains(&extension(path).as_str()) {
+    if NATIVE.contains(&extension(path).as_str()) || crate::photo::SYSTEM.contains(&extension(path).as_str()) {
         return Ok(bytes);
     }
     // Some formats (TGA) have no signature, so the extension decides first.
@@ -47,7 +55,7 @@ pub fn read_displayable(path: &Path) -> AppResult<Vec<u8>> {
 pub fn write_from_png(path: &Path, png: &[u8]) -> AppResult<()> {
     let ext = extension(path);
     if ext == "png" {
-        return write_atomic(path, png).map_err(Into::into);
+        return super::files::write_file(path, png);
     }
     let format = ImageFormat::from_extension(&ext).ok_or_else(|| AppError::InvalidArgument(format!("cannot save images as .{ext}")))?;
     let image = image::load_from_memory_with_format(png, ImageFormat::Png).map_err(|e| AppError::InvalidArgument(format!("invalid image data: {e}")))?;
@@ -59,7 +67,7 @@ pub fn write_from_png(path: &Path, png: &[u8]) -> AppResult<()> {
     };
     let mut out = Cursor::new(Vec::new());
     image.write_to(&mut out, format).map_err(|e| AppError::Internal(format!("cannot encode .{ext}: {e}")))?;
-    write_atomic(path, &out.into_inner()).map_err(Into::into)
+    super::files::write_file(path, &out.into_inner())
 }
 
 /// Decodes a `%XX`-encoded header value (paths are sent URI-encoded).
@@ -81,8 +89,9 @@ pub(crate) fn percent_decode(value: &str) -> AppResult<String> {
 }
 
 #[tauri::command]
-pub async fn image_read(path: String) -> AppResult<Response> {
-    let bytes = tauri::async_runtime::spawn_blocking(move || read_displayable(&PathBuf::from(path)))
+pub async fn image_read(path: String, converter: tauri::State<'_, std::sync::Arc<crate::convert::Converter>>) -> AppResult<Response> {
+    let converter = converter.inner().clone();
+    let bytes = tauri::async_runtime::spawn_blocking(move || read_displayable(&PathBuf::from(path), || converter.programs(false).magick))
         .await
         .map_err(|e| AppError::Internal(e.to_string()))??;
     Ok(Response::new(bytes))
@@ -127,6 +136,6 @@ mod tests {
         assert_eq!((back.width(), back.height()), (4, 3));
         let tga = dir.path().join("out.tga");
         write_from_png(&tga, png.get_ref()).unwrap();
-        assert_eq!(read_displayable(&tga).unwrap()[..4], [0x89, b'P', b'N', b'G']);
+        assert_eq!(read_displayable(&tga, || None).unwrap()[..4], [0x89, b'P', b'N', b'G']);
     }
 }

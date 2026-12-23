@@ -9,12 +9,13 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
+use ureq::ResponseExt;
 
 use crate::error::{AppError, AppResult};
 
 pub const REGISTRY: &str = "https://open-vsx.org";
 /// Largest .vsix downloaded or unpacked.
-const MAX_PACKAGE: u64 = 200 * 1024 * 1024;
+pub const MAX_PACKAGE: u64 = 200 * 1024 * 1024;
 const MAX_UNPACKED: u64 = 600 * 1024 * 1024;
 /// Largest file handed to the frontend.
 const MAX_READ: u64 = 30 * 1024 * 1024;
@@ -39,13 +40,16 @@ fn agent() -> ureq::Agent {
 
 /// Only the registry is contacted, whatever URL a response names.
 fn check_url(url: &str) -> AppResult<()> {
-    let ok = url.starts_with(&format!("{REGISTRY}/")) || url.starts_with("https://openvsxorg.blob.core.windows.net/");
+    let ok = !url.contains(['\\', '@', '\n']) && url.starts_with(&format!("{REGISTRY}/")) || url.starts_with("https://openvsxorg.blob.core.windows.net/");
     if ok { Ok(()) } else { Err(AppError::InvalidArgument(format!("not an Open VSX address: {url}"))) }
 }
 
 fn get(url: &str) -> AppResult<ureq::http::Response<ureq::Body>> {
     check_url(url)?;
     let response = agent().get(url).call().map_err(|e| AppError::Command(format!("cannot reach Open VSX: {e}")))?;
+    if response.get_uri().scheme_str() != Some("https") {
+        return Err(AppError::Command("Open VSX sent the download over an unsafe connection".into()));
+    }
     match response.status().as_u16() {
         200..=299 => Ok(response),
         404 => Err(AppError::Command("not found on Open VSX".into())),
@@ -110,11 +114,20 @@ pub fn download_and_install(root: &Path, namespace: &str, name: &str, version: O
     install(root, &bytes)
 }
 
+fn plain_windows_name(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.ends_with(|c: char| c.is_ascii_digit() && c != '0'));
+    !device && !name.contains(':')
+}
+
 fn safe_relative(path: &str) -> Option<PathBuf> {
     let p = Path::new(path);
     let mut out = PathBuf::new();
     for c in p.components() {
         match c {
+            // On Windows `a:b` is a hidden stream of `a`, and names like NUL are devices.
+            Component::Normal(s) if cfg!(windows) && !plain_windows_name(&s.to_string_lossy()) => return None,
             Component::Normal(s) => out.push(s),
             Component::CurDir => {}
             _ => return None,
@@ -140,7 +153,7 @@ pub fn install(root: &Path, vsix: &[u8]) -> AppResult<Installed> {
     let manifest: Value = {
         let mut file = zip.by_name("extension/package.json").map_err(|_| AppError::InvalidArgument("the package has no extension/package.json".into()))?;
         let mut text = String::new();
-        file.read_to_string(&mut text)?;
+        file.by_ref().take(MAX_READ).read_to_string(&mut text)?;
         serde_json::from_str(&text).map_err(|e| AppError::InvalidArgument(format!("invalid package.json: {e}")))?
     };
     let id = id_of(&manifest)?;
@@ -151,22 +164,23 @@ pub fn install(root: &Path, vsix: &[u8]) -> AppResult<Installed> {
     let mut unpack = || -> AppResult<()> {
         for i in 0..zip.len() {
             let mut entry = zip.by_index(i).map_err(|e| AppError::InvalidArgument(e.to_string()))?;
-            let Some(rest) = entry.name().strip_prefix("extension/").map(str::to_string) else { continue };
-            let Some(relative) = safe_relative(&rest) else { continue };
+            let name = entry.name().map_err(|e| AppError::InvalidArgument(e.to_string()))?.into_owned();
+            let Some(rest) = name.strip_prefix("extension/") else { continue };
+            let Some(relative) = safe_relative(rest) else { continue };
             let target = staging.join(relative);
             if entry.is_dir() {
                 std::fs::create_dir_all(&target)?;
                 continue;
             }
-            total += entry.size();
-            if total > MAX_UNPACKED {
-                return Err(AppError::InvalidArgument("the package is too large".into()));
-            }
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent)?;
             }
             let mut out = std::fs::File::create(&target)?;
-            std::io::copy(&mut entry, &mut out)?;
+            // What is really in it counts, not the size it claims.
+            total += std::io::copy(&mut entry.by_ref().take(MAX_UNPACKED - total + 1), &mut out)?;
+            if total > MAX_UNPACKED {
+                return Err(AppError::InvalidArgument("the package is too large".into()));
+            }
         }
         Ok(())
     };
@@ -175,8 +189,22 @@ pub fn install(root: &Path, vsix: &[u8]) -> AppResult<Installed> {
         return Err(error);
     }
     let dir = root.join(&id);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::rename(&staging, &dir)?;
+    // The old version stays until the new one is in its place.
+    let old = root.join(format!(".{id}.old"));
+    let _ = std::fs::remove_dir_all(&old);
+    let replaces = dir.exists();
+    let swapped = if replaces { std::fs::rename(&dir, &old) } else { Ok(()) }.and_then(|_| {
+        std::fs::rename(&staging, &dir).inspect_err(|_| {
+            if replaces {
+                let _ = std::fs::rename(&old, &dir);
+            }
+        })
+    });
+    if let Err(error) = swapped {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(AppError::Command(format!("the extension could not be replaced (is it in use?): {error}")));
+    }
+    let _ = std::fs::remove_dir_all(&old);
     Ok(Installed { id, path: dir.display().to_string(), manifest })
 }
 
@@ -272,6 +300,9 @@ mod tests {
         assert!(install(dir.path(), &vsix(&[("extension/package.json", r#"{"name":"x"}"#)])).is_err());
         assert!(check_url("https://evil.example/x.vsix").is_err());
         assert!(check_url("https://open-vsx.org/api/a/b").is_ok());
+        assert_eq!(safe_relative("lib/nul.js").is_none(), cfg!(windows));
+        assert_eq!(safe_relative("a.js:x").is_none(), cfg!(windows));
+        assert!(safe_relative("lib/null.js").is_some());
         assert_eq!(search_url("a b", None, 0, 500, "downloads"), "https://open-vsx.org/api/-/search?query=a%20b&offset=0&size=100&sortBy=downloadCount&sortOrder=desc");
     }
 }

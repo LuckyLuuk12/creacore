@@ -44,6 +44,8 @@ function videoDocument(app: Application, path: string | undefined, sound = false
 		resource: path,
 		singletonKey: existing?.singletonKey ?? (path ? `video:${path}` : undefined),
 		model,
+		// The media file an edit starts from is never written to.
+		checksFile: () => !model.projectPath,
 		save: async (document) => {
 			let target = model.projectPath;
 			if (!target) {
@@ -86,7 +88,8 @@ export const videoModule: ModuleDefinition = {
 			restore: (state: unknown) => {
 				const path = (state as { path?: unknown })?.path;
 				return typeof path === 'string' ? videoDocument(app, path) : undefined;
-			}
+			},
+			losesChanges: () => true
 		};
 		subs.add(
 			app.editors.register({

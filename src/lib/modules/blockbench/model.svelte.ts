@@ -567,6 +567,7 @@ export class BlockModel {
 	}
 
 	async save(path = this.path): Promise<string[]> {
+		const step = this.#history[this.index]!;
 		let { text, warnings } = this.encode();
 		// A jem saved in place also writes back the jpm files its parts came from.
 		if (this.data!.format === 'optifine' && this.data!.modelFormat !== 'optifine_part') {
@@ -576,7 +577,7 @@ export class BlockModel {
 		}
 		await writeText(path, text.endsWith('\n') ? text : `${text}\n`);
 		this.path = path;
-		this.savedIndex = this.index;
+		this.savedIndex = this.#history.indexOf(step);
 		this.#changed();
 		return warnings;
 	}

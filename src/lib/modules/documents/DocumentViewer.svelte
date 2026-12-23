@@ -363,6 +363,24 @@
 		}
 	}
 
+	async function reload() {
+		if (model.dirty) {
+			const choice = await app.dialogs.confirm({
+				title: `Read "${editor.document.title}" again?`,
+				message: 'Your unsaved changes are lost.',
+				buttons: [
+					{ id: 'reload', label: 'Reload', kind: 'danger' },
+					{ id: 'cancel', label: 'Cancel', kind: 'secondary' }
+				],
+				cancelId: 'cancel'
+			});
+			if (choice !== 'reload') return;
+		}
+		await model.reload();
+		editor.document.dirty = model.dirty;
+		await app.documents.restamp(editor.document);
+	}
+
 	async function openExternally() {
 		try {
 			await app.commands.execute('file.openInDefaultApp', model.path);
@@ -423,7 +441,7 @@
 			</Hideable>
 			<Hideable id="documents.reload" label="Reload">
 				<IconButton icon={ScanText} label="All Text to a Text File (also scans)" disabled={!model.pages} onclick={() => app.run('documents.readText')} />
-				<IconButton icon={RefreshCw} label="Reload" onclick={() => model.reload()} />
+				<IconButton icon={RefreshCw} label="Reload" onclick={reload} />
 			</Hideable>
 			{#if isTauri()}
 				<Hideable id="documents.openExternally" label="Open in Default App">

@@ -41,9 +41,25 @@ pub async fn fs_stat(path: String) -> AppResult<Option<Entry>> {
                 None => Ok(None),
             };
         }
-        Ok(project::list_dir(p.parent().unwrap_or(Path::new("")), &ListOptions { show_hidden: true, ..Default::default() })?
-            .into_iter()
-            .find(|e| Path::new(&e.path) == p))
+        Ok(project::to_entry(&p).ok())
+    })
+    .await
+}
+
+/// Makes a zip file of files and folders.
+#[tauri::command]
+pub async fn archive_create(paths: Vec<String>, to: String) -> AppResult<()> {
+    blocking(move || project::archive::compress(&paths.iter().map(PathBuf::from).collect::<Vec<_>>(), Path::new(&to))).await
+}
+
+/// Unpacks an archive into a new folder.
+#[tauri::command]
+pub async fn archive_extract(path: String, to: String) -> AppResult<()> {
+    blocking(move || {
+        if Path::new(&to).exists() {
+            return Err(AppError::InvalidArgument(format!("{to} already exists")));
+        }
+        project::archive::extract(Path::new(&path), "", Path::new(&to))
     })
     .await
 }

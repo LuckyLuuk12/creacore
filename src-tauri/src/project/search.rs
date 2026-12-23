@@ -107,6 +107,8 @@ fn utf16(text: &str) -> usize {
 
 /// The matches in one line (without its line break).
 fn match_line(re: &Regex, whole_word: bool, line: &str, number: u32, room: usize, out: &mut Vec<Match>) {
+    // Counted on from the match before: from the start each time takes minutes on a long line with many matches.
+    let (mut counted, mut units) = (0, 0);
     for m in re.find_iter(line) {
         if out.len() >= room {
             return;
@@ -121,13 +123,15 @@ fn match_line(re: &Regex, whole_word: bool, line: &str, number: u32, room: usize
         // Short lines are shown whole.
         let from = if line.len() <= SHOWN { 0 } else { from };
         let to = line[from..].char_indices().nth(SHOWN).map_or(line.len(), |(i, _)| from + i);
-        let start = utf16(&line[..m.start()]);
+        units += utf16(&line[counted..m.start()]);
+        counted = m.start();
+        let start = units;
         out.push(Match {
             line: number,
             start: start as u32,
             end: (start + utf16(m.as_str())) as u32,
             preview: line[from..to].to_string(),
-            offset: utf16(&line[..from]) as u32,
+            offset: (start - utf16(&line[from..m.start()])) as u32,
             text: m.as_str().to_string(),
         });
     }
@@ -276,6 +280,10 @@ mod tests {
         let m = &search_text(&compile(&q).unwrap(), false, &line, 10)[0];
         assert_eq!((m.start, m.offset, m.preview.chars().count()), (1000, 940, 300));
         assert!(m.preview.contains("needle"));
+        // A file of one long line, as build tools make them.
+        let long = "\u{1F600}ab ".repeat(400_000);
+        let found = search_text(&compile(&query("ab")).unwrap(), false, &long, 100_000);
+        assert_eq!((found.len(), found[99_999].start), (100_000, 99_999 * 5 + 2));
     }
 
     #[test]

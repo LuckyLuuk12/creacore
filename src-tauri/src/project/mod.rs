@@ -18,6 +18,7 @@ use tauri::{AppHandle, Emitter};
 use crate::error::{AppError, AppResult};
 
 pub mod archive;
+pub mod unpack;
 pub mod scan;
 pub mod search;
 
@@ -98,7 +99,7 @@ impl Filter {
     }
 }
 
-fn to_entry(path: &Path) -> std::io::Result<Entry> {
+pub fn to_entry(path: &Path) -> std::io::Result<Entry> {
     let link = std::fs::symlink_metadata(path)?;
     let is_symlink = link.file_type().is_symlink();
     let meta = if is_symlink { std::fs::metadata(path).unwrap_or(link) } else { link };
@@ -166,7 +167,6 @@ pub fn list_dir(path: &Path, options: &ListOptions) -> AppResult<Vec<Entry>> {
     Ok(entries)
 }
 
-/// Appends " copy", " copy 2", ... before the extension until the name is free.
 /// Root-relative paths (with `/`) of the files under `root`, for quick open.
 /// Folders that match the filter are skipped whole; stops after `limit` files.
 pub fn list_files(root: &Path, options: &ListOptions, limit: usize) -> AppResult<(Vec<String>, bool)> {
@@ -195,21 +195,62 @@ pub fn list_files(root: &Path, options: &ListOptions, limit: usize) -> AppResult
     Ok((files, false))
 }
 
+/// Whether the name is in use, by a broken link too.
+fn taken(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok()
+}
+
+/// Appends " copy", " copy 2", ... before the extension until the name is free.
 pub fn unique_path(path: &Path) -> PathBuf {
-    if !path.exists() {
-        return path.to_path_buf();
+    unique_name(path, false)
+}
+
+/// As `unique_path`; what follows a dot in a folder's name (`app.v2`) is no extension.
+fn unique_name(path: &Path, folder: bool) -> PathBuf {
+    free_name(path, folder, &|p| Ok(taken(p))).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn free_name(path: &Path, folder: bool, taken: &dyn Fn(&Path) -> AppResult<bool>) -> AppResult<PathBuf> {
+    if !taken(path)? {
+        return Ok(path.to_path_buf());
     }
     let parent = path.parent().unwrap_or(Path::new(""));
-    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let name = if folder { path.file_name() } else { path.file_stem() };
+    let stem = name.map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = path.extension().filter(|_| !folder).map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     for i in 1.. {
         let suffix = if i == 1 { " copy".to_string() } else { format!(" copy {i}") };
         let candidate = parent.join(format!("{stem}{suffix}{ext}"));
-        if !candidate.exists() {
-            return candidate;
+        if !taken(&candidate)? {
+            return Ok(candidate);
         }
     }
     unreachable!()
+}
+
+/// Copies a link inside a copied folder as a link: following it could go around in circles.
+fn copy_link(from: &Path, to: &Path) -> std::io::Result<()> {
+    let target = std::fs::read_link(from)?;
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(target, to);
+    #[cfg(windows)]
+    {
+        let made = if from.is_dir() { std::os::windows::fs::symlink_dir(&target, to) } else { std::os::windows::fs::symlink_file(&target, to) };
+        match made {
+            // Windows may not let this user make links: a file is copied then, a folder left out.
+            Err(_) if from.is_file() => std::fs::copy(from, to).map(|_| ()),
+            Err(error) => {
+                log::warn!("link {} not copied: {error}", from.display());
+                Ok(())
+            }
+            Ok(()) => Ok(()),
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (target, to);
+        Ok(())
+    }
 }
 
 fn copy_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -217,7 +258,12 @@ fn copy_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(to)?;
         for item in std::fs::read_dir(from)? {
             let item = item?;
-            copy_recursive(&item.path(), &to.join(item.file_name()))?;
+            let target = to.join(item.file_name());
+            if item.file_type()?.is_symlink() {
+                copy_link(&item.path(), &target)?;
+            } else {
+                copy_recursive(&item.path(), &target)?;
+            }
         }
         Ok(())
     } else {
@@ -225,8 +271,23 @@ fn copy_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Whether there is something at a place in an archive.
+fn in_archive(place: &(PathBuf, String)) -> AppResult<bool> {
+    Ok(archive::stat(&place.0, &place.1)?.is_some())
+}
+
+fn exists_already(path: &Path) -> AppError {
+    AppError::InvalidArgument(format!("{} already exists", path.display()))
+}
+
 pub fn create(path: &Path, dir: bool) -> AppResult<()> {
-    if path.exists() {
+    if let Some(place) = archive::inside(path) {
+        if in_archive(&place)? {
+            return Err(exists_already(path));
+        }
+        return archive::change(&place.0, &[if dir { archive::Change::Folder(place.1) } else { archive::Change::Bytes(place.1, Vec::new()) }]);
+    }
+    if taken(path) {
         return Err(AppError::InvalidArgument(format!("{} already exists", path.display())));
     }
     if let Some(parent) = path.parent() {
@@ -240,35 +301,138 @@ pub fn create(path: &Path, dir: bool) -> AppResult<()> {
     Ok(())
 }
 
+/// Whether `path` is `folder` or in it, whatever the case and links in the way they are written.
+fn is_within(path: &Path, folder: &Path) -> bool {
+    if path.starts_with(folder) {
+        return true;
+    }
+    let Ok(folder) = std::fs::canonicalize(folder) else { return false };
+    // The first part of the path that exists: the rest is about to be made.
+    path.ancestors().find_map(|p| std::fs::canonicalize(p).ok()).is_some_and(|p| p.starts_with(folder))
+}
+
+/// Moves into, out of or within an archive.
+fn rename_in_archive(from: &Path, to: &Path) -> AppResult<()> {
+    match (archive::inside(from), archive::inside(to)) {
+        (Some(a), Some(b)) if a.0 == b.0 => {
+            if b.1.starts_with(&format!("{}/", a.1)) {
+                return Err(AppError::InvalidArgument("cannot move a folder into itself".into()));
+            }
+            if a.1.to_lowercase() != b.1.to_lowercase() && in_archive(&b)? {
+                return Err(exists_already(to));
+            }
+            archive::change(&a.0, &[archive::Change::Rename(a.1, b.1)])
+        }
+        (a, b) => {
+            if b.as_ref().map_or_else(|| Ok(taken(to)), in_archive)? {
+                return Err(exists_already(to));
+            }
+            // Asked first: what cannot be taken away must not be copied either.
+            if a.as_ref().is_some_and(|a| unpack::handles(&a.0)) {
+                return Err(AppError::InvalidArgument("only zip files can be changed; copy out of this archive instead".into()));
+            }
+            copy_in_archive(from, to)?;
+            delete(&[from.to_path_buf()], true)
+        }
+    }
+}
+
+/// Copies into, out of or within archives. `to` is free.
+fn copy_in_archive(from: &Path, to: &Path) -> AppResult<()> {
+    match (archive::inside(from), archive::inside(to)) {
+        (Some(a), None) => archive::extract(&a.0, &a.1, to),
+        (None, Some(b)) => archive::change(&b.0, &archive::adding(from, &b.1)?),
+        (Some(a), Some(b)) => {
+            let between = between()?;
+            let result = archive::extract(&a.0, &a.1, &between.join("x")).and_then(|()| archive::change(&b.0, &archive::adding(&between.join("x"), &b.1)?));
+            let _ = std::fs::remove_dir_all(between);
+            result
+        }
+        (None, None) => Ok(copy_recursive(from, to)?),
+    }
+}
+
+/// A new folder of our own for what goes from one archive to another.
+fn between() -> AppResult<PathBuf> {
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let folder = std::env::temp_dir().join(format!("creacore-{}-{:x}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0), COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    // Fails when somebody else made it first.
+    std::fs::create_dir(&folder)?;
+    Ok(folder)
+}
+
 pub fn rename(from: &Path, to: &Path) -> AppResult<()> {
-    // Renaming only the case of a name must work on case-insensitive systems.
-    let same_file = from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
-    if to.exists() && !same_file {
+    if archive::inside(from).is_some() || archive::inside(to).is_some() {
+        return rename_in_archive(from, to);
+    }
+    // Renaming only the case of a name must work on case-insensitive systems. Elsewhere those are two files.
+    let same_name = from.to_string_lossy().to_lowercase() == to.to_string_lossy().to_lowercase();
+    let same_file = same_name && matches!((std::fs::canonicalize(from), std::fs::canonicalize(to)), (Ok(a), Ok(b)) if a == b);
+    if taken(to) && !same_file && from != to {
         return Err(AppError::InvalidArgument(format!("{} already exists", to.display())));
     }
-    if to.starts_with(from) && from != to {
+    if !same_file && from != to && std::fs::symlink_metadata(from)?.is_dir() && is_within(to, from) {
         return Err(AppError::InvalidArgument("cannot move a folder into itself".into()));
     }
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::rename(from, to)?;
+    match std::fs::rename(from, to) {
+        // Another drive: copy, and only then take the original away.
+        Err(error) if error.raw_os_error() == Some(if cfg!(windows) { 17 } else { 18 }) => move_by_copy(from, to),
+        other => Ok(other?),
+    }
+}
+
+fn move_by_copy(from: &Path, to: &Path) -> AppResult<()> {
+    let is_dir = std::fs::symlink_metadata(from)?.is_dir();
+    if let Err(error) = copy_recursive(from, to) {
+        let _ = if is_dir { std::fs::remove_dir_all(to) } else { std::fs::remove_file(to) };
+        return Err(error.into());
+    }
+    if is_dir { std::fs::remove_dir_all(from)? } else { std::fs::remove_file(from)? }
     Ok(())
 }
 
 pub fn copy(from: &Path, to: &Path) -> AppResult<PathBuf> {
-    if from.is_dir() && to.starts_with(from) && to != from {
+    if archive::inside(from).is_some() || archive::inside(to).is_some() {
+        let folder = match archive::inside(from) {
+            Some((file, inner)) => archive::stat(&file, &inner)?.is_some_and(|e| e.is_dir),
+            None => from.is_dir(),
+        };
+        let target = free_name(to, folder, &|p| archive::inside(p).map_or_else(|| Ok(taken(p)), |place| in_archive(&place)))?;
+        copy_in_archive(from, &target)?;
+        return Ok(target);
+    }
+    let folder = from.is_dir();
+    if folder && to != from && to.parent().is_some_and(|parent| is_within(parent, from)) {
         return Err(AppError::InvalidArgument("cannot copy a folder into itself".into()));
     }
-    let target = unique_path(to);
+    let target = unique_name(to, folder);
     copy_recursive(from, &target)?;
     Ok(target)
 }
 
 pub fn delete(paths: &[PathBuf], permanent: bool) -> AppResult<()> {
+    // What is in archives goes in one go for each archive; there is no trash for it.
+    let (packed, paths): (Vec<_>, Vec<_>) = paths.iter().partition(|p| archive::inside(p).is_some());
+    let mut archives: std::collections::BTreeMap<PathBuf, Vec<archive::Change>> = Default::default();
+    for (file, inner) in packed.into_iter().filter_map(|p| archive::inside(p)) {
+        archives.entry(file).or_default().push(archive::Change::Remove(inner));
+    }
+    for (file, changes) in archives {
+        archive::change(&file, &changes)?;
+    }
+    if paths.is_empty() {
+        return Ok(());
+    }
     if permanent {
         for path in paths {
-            if path.is_dir() {
+            let meta = std::fs::symlink_metadata(path)?;
+            if meta.file_type().is_symlink() {
+                // The link goes, never what it points to. Windows removes links to folders as folders.
+                std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path))?;
+            } else if meta.is_dir() {
                 std::fs::remove_dir_all(path)?;
             } else {
                 std::fs::remove_file(path)?;
@@ -313,20 +477,17 @@ impl ProjectWatcher {
         let config = Config::default().with_timeout(Duration::from_millis(250));
         let handler = move |result: DebounceEventResult| {
             let Ok(events) = result else { return };
-            let mut folders: Vec<String> = Vec::new();
+            let mut folders: std::collections::BTreeSet<String> = Default::default();
             for event in events {
                 for path in &event.paths {
                     // The parent's listing changes; a changed folder may also have new children.
                     for candidate in [path.parent(), Some(path.as_path())].into_iter().flatten() {
-                        let s = candidate.display().to_string();
-                        if !folders.contains(&s) {
-                            folders.push(s);
-                        }
+                        folders.insert(candidate.display().to_string());
                     }
                 }
             }
             if !folders.is_empty() {
-                let _ = app.emit(CHANGED_EVENT, ChangedEvent { root: event_root.clone(), folders });
+                let _ = app.emit(CHANGED_EVENT, ChangedEvent { root: event_root.clone(), folders: folders.into_iter().collect() });
             }
         };
         let mut debouncer = new_debouncer_opt::<_, RecommendedWatcher, NoCache>(config, handler, NoCache)
@@ -401,5 +562,34 @@ mod tests {
         assert_eq!(copied.file_name().unwrap(), "a copy.txt");
         let copied2 = copy(&a, &a).unwrap();
         assert_eq!(copied2.file_name().unwrap(), "a copy 2.txt");
+    }
+
+    #[test]
+    fn folders_are_not_moved_or_copied_into_themselves() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("app.v2");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.txt"), "a").unwrap();
+        assert!(copy(&folder, &folder.join("inner")).is_err());
+        assert!(rename(&folder, &folder.join("inner")).is_err());
+        if cfg!(windows) {
+            assert!(copy(&folder, &dir.path().join("APP.V2").join("inner")).is_err());
+            assert!(rename(&folder, &dir.path().join("APP.V2").join("inner")).is_err());
+        }
+        assert_eq!(copy(&folder, &folder).unwrap().file_name().unwrap(), "app.v2 copy");
+        // Only the case of the name changes.
+        rename(&folder, &dir.path().join("App.v2")).unwrap();
+        assert!(std::fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name() == "App.v2"));
+    }
+
+    #[test]
+    fn a_move_by_copy_takes_everything_along() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        std::fs::create_dir_all(from.join("deep")).unwrap();
+        std::fs::write(from.join("deep/a.txt"), "a").unwrap();
+        move_by_copy(&from, &to).unwrap();
+        assert_eq!(std::fs::read(to.join("deep/a.txt")).unwrap(), b"a");
+        assert!(!from.exists());
     }
 }

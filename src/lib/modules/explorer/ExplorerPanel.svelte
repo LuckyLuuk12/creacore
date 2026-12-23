@@ -10,6 +10,7 @@
 	import ListTree from '@lucide/svelte/icons/list-tree';
 	import FolderX from '@lucide/svelte/icons/folder-x';
 	import { getApp } from '#lib/app/app-context.ts';
+	import { isLockedInArchive } from '#lib/app/archives.ts';
 	import { copyInto, draggingFiles, droppedItems } from '#lib/app/external-files.ts';
 	import { basename, dirname } from '#lib/core/paths/paths.ts';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
@@ -189,9 +190,9 @@
 		return row.kind === 'folder' ? row.path : row.parent;
 	}
 
-	/** Files from the file manager are copied in; archives and their contents are read-only. */
+	/** Files from the file manager are copied in, also into zip files. */
 	function acceptsFiles(folder: string | undefined): folder is string {
-		return !!folder && !!model && !model.inArchive(folder) && !rows.some((r) => r.kind === 'folder' && r.path === folder && r.entry?.archive);
+		return !!folder && !!model && !isLockedInArchive(app, `${folder}/x`);
 	}
 
 	function onDragOver(event: DragEvent, row?: Row) {

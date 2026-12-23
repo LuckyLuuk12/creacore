@@ -44,6 +44,7 @@ export function editorsFor(app: Application, path: string): EditorChoice[] {
 	const associated = associatedEditor(app.settings.get('workbench.editorAssociations') ?? {}, path);
 	const rank = { default: 1, option: 2, fallback: 3 };
 	const simple = app.context.get(ContextKeys.simpleMode) === true;
+	const first = (c: EditorChoice) => (c.priority === 'default' && c.editor.files!.first?.includes(ext) ? 0.5 : 0);
 	const sharedOnly = (c: EditorChoice) => (c.editor.files!.extensions.includes(ext) || c.editor.files!.extensions.includes('*') ? 0 : 10);
 	return app.editors
 		.all()
@@ -57,7 +58,7 @@ export function editorsFor(app: Application, path: string): EditorChoice[] {
 			return { editor, associated: editor.typeId === associated, priority: priority === 'default' && !specific ? 'option' : priority };
 		})
 		// An editor that only shares the extension comes last: its turn is when it recognises the content (see `recognised`).
-		.sort((a, b) => Number(b.associated) - Number(a.associated) || rank[a.priority] + sharedOnly(a) - (rank[b.priority] + sharedOnly(b)));
+		.sort((a, b) => Number(b.associated) - Number(a.associated) || rank[a.priority] + sharedOnly(a) - first(a) - (rank[b.priority] + sharedOnly(b) - first(b)));
 }
 
 /** An editor that recognises the content of a file whose extension several kinds of file share. */

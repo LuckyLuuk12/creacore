@@ -36,6 +36,7 @@ function databaseDocument(app: Application, path: string): DocumentInit {
 		resource: path,
 		singletonKey: existing?.singletonKey ?? `${DATABASE_EDITOR}:${path}`,
 		model,
+		checksFile: true,
 		save: async (d) => {
 			const target = d.resource ?? path;
 			if (isInsideArchive(app, target)) throw new Error('Files in an archive cannot be changed. Extract it first.');
@@ -107,7 +108,8 @@ export const tablesModule: ModuleDefinition = {
 					restore: (state) => {
 						const path = (state as { path?: unknown })?.path;
 						return typeof path === 'string' ? databaseDocument(app, path) : undefined;
-					}
+					},
+					losesChanges: () => true
 				}
 			})
 		);

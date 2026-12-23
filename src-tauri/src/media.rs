@@ -11,7 +11,7 @@ use std::sync::Mutex;
 
 use tauri::http::{header, Request, Response, StatusCode};
 
-/// Largest slice sent for one open-ended range request.
+/// Largest slice sent for one request; players ask for the rest.
 const CHUNK: u64 = 4 * 1024 * 1024;
 
 #[derive(Default)]
@@ -76,7 +76,8 @@ pub fn mime_of(path: &Path) -> &'static str {
         "wav" => "audio/wav",
         "ogg" | "oga" | "opus" => "audio/ogg",
         "flac" => "audio/flac",
-        "m4a" | "aac" => "audio/mp4",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
@@ -113,9 +114,10 @@ pub fn parse_range(header: &str, total: u64) -> Option<(u64, u64)> {
         (total.saturating_sub(n), total - 1)
     } else {
         let start: u64 = a.parse().ok()?;
-        let end = if b.is_empty() { (start + CHUNK - 1).min(total - 1) } else { b.parse::<u64>().ok()?.min(total - 1) };
+        let end = if b.is_empty() { total - 1 } else { b.parse::<u64>().ok()?.min(total - 1) };
         (start, end)
     };
+    let end = end.min(start.saturating_add(CHUNK - 1));
     (start <= end && start < total).then_some((start, end))
 }
 
@@ -163,6 +165,8 @@ mod tests {
         assert_eq!(parse_range("bytes=900-", 1000), Some((900, 999)));
         assert_eq!(parse_range("bytes=-100", 1000), Some((900, 999)));
         assert_eq!(parse_range("bytes=0-", 100 * 1024 * 1024), Some((0, CHUNK - 1)));
+        assert_eq!(parse_range("bytes=5-99999999", 100 * 1024 * 1024), Some((5, CHUNK + 4)));
+        assert_eq!(parse_range("bytes=18446744073709551615-", 1000), None);
         assert_eq!(parse_range("bytes=2000-", 1000), None);
         assert_eq!(parse_range("items=0-1", 1000), None);
     }

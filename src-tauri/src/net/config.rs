@@ -73,10 +73,14 @@ impl NetConfig {
     }
 
     pub fn load(dir: &Path) -> Self {
-        std::fs::read(Self::file(dir))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_else(Self::first_run)
+        let file = Self::file(dir);
+        let Ok(bytes) = std::fs::read(&file) else { return Self::first_run() };
+        serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+            // The next save replaces the file, and with it every pairing: keep what was there.
+            log::error!("sync.json cannot be read ({error}); it is kept as sync.damaged.json");
+            let _ = std::fs::rename(&file, dir.join("sync.damaged.json"));
+            Self::first_run()
+        })
     }
 
     /// Phones share their internal storage from the start (still with no
@@ -92,11 +96,8 @@ impl NetConfig {
 
     pub fn save(&self, dir: &Path) -> AppResult<()> {
         std::fs::create_dir_all(dir)?;
-        let file = Self::file(dir);
-        let temp = file.with_extension("json.tmp");
-        std::fs::write(&temp, serde_json::to_vec_pretty(self).map_err(|e| crate::error::AppError::Internal(e.to_string()))?)?;
-        std::fs::rename(temp, file)?;
-        Ok(())
+        let bytes = serde_json::to_vec_pretty(self).map_err(|e| crate::error::AppError::Internal(e.to_string()))?;
+        Ok(crate::storage::atomic::write_atomic(&Self::file(dir), &bytes)?)
     }
 
     pub fn peer(&self, id: &str) -> Option<&Peer> {

@@ -313,6 +313,8 @@ export class EditorAreaService implements Disposable {
 					this.deps.log.error(`Saving "${document.title}" failed`, error);
 					throw error;
 				}
+				// Changed again while it was written: ask again.
+				if (document.dirty) return this.closeView(viewId);
 			}
 		}
 		// The panel may have been closed while the dialog was open.

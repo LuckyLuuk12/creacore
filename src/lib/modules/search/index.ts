@@ -75,7 +75,7 @@ export const searchModule: ModuleDefinition = {
 			app.menus.registerItems([
 				{ menu: 'edit', command: 'search.findInFiles', group: '6_search', order: 1 },
 				{ menu: 'edit', command: 'search.replaceInFiles', group: '6_search', order: 2 },
-				{ menu: 'explorer/context', command: 'search.inFolder', group: '4_path', order: 5, when: 'explorerIsFolder && !explorerReadOnlyFolder' }
+				{ menu: 'explorer/context', command: 'search.inFolder', group: '4_path', order: 5, when: 'explorerIsFolder && !explorerInArchive && !explorerIsArchive' }
 			])
 		);
 		subs.add(

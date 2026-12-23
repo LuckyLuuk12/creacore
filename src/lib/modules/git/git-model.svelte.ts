@@ -75,6 +75,9 @@ export class Repository {
 	/** Changed files; one that is partly staged counts once. */
 	readonly changed: number = $derived(new Set(this.items.map((i) => i.change.path)).size);
 
+	/** Counts the times it was looked at, so that a slow answer does not go over a newer one. */
+	looked = 0;
+
 	constructor(readonly root: string) {}
 
 	get name(): string {
@@ -330,9 +333,10 @@ export class GitModel {
 	async refresh(repo = this.active, all = repo === this.active): Promise<void> {
 		if (!repo) return;
 		const { root } = repo;
+		const turn = ++repo.looked;
 		try {
 			const [status, branches, remotes] = await Promise.all([git.status(root), all ? git.branches(root) : undefined, all ? git.remotes(root).catch(() => []) : undefined]);
-			repo.status = status;
+			if (turn === repo.looked) repo.status = status;
 			if (branches) repo.branches = branches;
 			if (remotes) repo.remotes = remotes;
 			if (!this.repositories.includes(repo)) return;
@@ -429,7 +433,9 @@ export class GitModel {
 		return this.run('Stage', (root) => git.stage(root, paths), { repo });
 	}
 
-	unstage(paths: string[]) {
+	unstage(items: ChangeItem[]) {
+		// A renamed file is two changes to git: without the old name, that one stays staged as deleted.
+		const paths = items.flatMap(({ change }) => (change.origPath && change.index === 'R' ? [change.path, change.origPath] : [change.path]));
 		return this.run('Unstage', (root) => git.unstage(root, paths));
 	}
 

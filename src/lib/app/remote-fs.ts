@@ -70,7 +70,8 @@ export async function remoteList(path: string, showHidden = false): Promise<FsEn
 		return shares.map((name) => ({ name, path: `${deviceRoot(p.device)}/${name}`, isDir: true, isSymlink: false, size: 0 }));
 	}
 	const entries = await call<RemoteEntry[]>(p.device, 'fs.list', { share: p.share, path: p.rel, showHidden });
-	return entries.map((e) => toEntry(path, e));
+	// A name is one step in a path; a device that sends more than that is up to something.
+	return entries.filter((e) => typeof e?.name === 'string' && e.name && !/[\\/]|^\.\.?$/.test(e.name)).map((e) => toEntry(path, e));
 }
 
 export async function remoteStat(path: string): Promise<FsEntry | null> {
@@ -94,14 +95,14 @@ export function toBase64(bytes: Uint8Array): string {
 	return btoa(binary);
 }
 
-/** The whole file, read in pieces. */
-export async function remoteReadBytes(path: string, limit = Infinity): Promise<ArrayBuffer> {
+/** The whole file (or `limit` bytes from `start`), read in pieces. */
+export async function remoteReadBytes(path: string, limit = Infinity, start = 0): Promise<ArrayBuffer> {
 	const p = need(path);
 	const parts: Uint8Array[] = [];
 	let offset = 0;
 	while (offset < limit) {
 		const length = Math.min(CHUNK, limit - offset);
-		const { data } = await call<{ data: string }>(p.device, 'fs.read', { share: p.share, path: p.rel, offset, length });
+		const { data } = await call<{ data: string }>(p.device, 'fs.read', { share: p.share, path: p.rel, offset: start + offset, length });
 		const part = fromBase64(data);
 		parts.push(part);
 		offset += part.length;

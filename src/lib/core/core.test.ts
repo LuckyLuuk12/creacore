@@ -300,6 +300,29 @@ describe('PersistedDocument', () => {
 		expect(JSON.parse(storage.data.get('newer')!).version).toBe(9);
 	});
 
+	it('does not write defaults over a document that could not be read', async () => {
+		const storage = new MemoryStateStorage();
+		storage.data.set('doc', JSON.stringify({ version: 1, data: { n: 5 } }));
+		const read = vi.spyOn(storage, 'read').mockRejectedValue(new Error('locked'));
+		const doc = new PersistedDocument(storage, { key: 'doc', version: 1, defaults: () => ({ n: 0 }) });
+		await doc.load();
+		expect(read).toHaveBeenCalledTimes(3);
+		doc.set({ n: 1 });
+		await doc.flush();
+		expect(JSON.parse(storage.data.get('doc')!).data).toEqual({ n: 5 });
+	});
+
+	it('only writes what it changed itself', async () => {
+		const storage = new MemoryStateStorage();
+		const make = () => new PersistedDocument(storage, { key: 'doc', version: 1, defaults: () => ({ n: 0 }) });
+		const [one, two] = [make(), make()];
+		await Promise.all([one.load(), two.load()]);
+		two.set({ n: 2 });
+		await two.flush();
+		await one.flush();
+		expect(JSON.parse(storage.data.get('doc')!).data).toEqual({ n: 2 });
+	});
+
 	it('migrates older versions', async () => {
 		const storage = new MemoryStateStorage();
 		storage.data.set('doc', JSON.stringify({ version: 1, data: { count: 3 } }));

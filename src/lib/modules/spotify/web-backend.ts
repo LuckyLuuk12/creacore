@@ -105,9 +105,18 @@ function remember(account: string, token: string, expiresIn = 3600): void {
 	access.set(account, { token, expires: Date.now() + Math.max(60, expiresIn - 60) * 1000 });
 }
 
+const renewing = new Map<string, Promise<string>>();
+
 async function tokenFor(account: string, renew: boolean): Promise<string> {
 	const known = access.get(account);
 	if (!renew && known && known.expires > Date.now()) return known.token;
+	// A refresh token works once: requests at the same time share one renewal.
+	let running = renewing.get(account);
+	if (!running) renewing.set(account, (running = renewToken(account).finally(() => renewing.delete(account))));
+	return running;
+}
+
+async function renewToken(account: string): Promise<string> {
 	const saved = await stored(account);
 	if (!saved) throw new Error('Sign in to this Spotify account again.');
 	const tokens = await tokenRequest({ grant_type: 'refresh_token', refresh_token: saved.refreshToken, client_id: saved.clientId }).catch((e: Error) => {
@@ -250,6 +259,7 @@ export function createWebBackend(): Backend {
 				scope: SCOPES,
 				show_dialog: 'true'
 			}).toString();
+			cancelSignIn?.();
 			const answer = waitForCallback(state);
 			if (!window.open(url, 'creacore-spotify', 'popup,width=480,height=760')) {
 				cancelSignIn?.();

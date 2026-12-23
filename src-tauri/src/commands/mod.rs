@@ -11,6 +11,7 @@ pub mod extensions;
 pub mod file_types;
 pub mod node;
 pub mod open_dialog;
+pub mod kernel;
 pub mod mobile_update;
 pub mod net;
 pub mod net_tools;

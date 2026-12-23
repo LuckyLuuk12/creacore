@@ -111,13 +111,11 @@ export class Link {
 		const deadline = timeoutMs === undefined ? undefined : Date.now() + timeoutMs;
 		while (this.#buffered < length) {
 			if (this.#closed) throw new Error('The device disconnected');
+			let timer: ReturnType<typeof setTimeout> | undefined;
 			await new Promise<void>((resolve, reject) => {
 				this.#waiting = resolve;
-				if (deadline !== undefined) {
-					const left = deadline - Date.now();
-					setTimeout(() => (this.#waiting === resolve ? reject(new Error('The device did not answer in time')) : undefined), Math.max(0, left));
-				}
-			});
+				if (deadline !== undefined) timer = setTimeout(() => reject(new Error('The device did not answer in time')), Math.max(0, deadline - Date.now()));
+			}).finally(() => clearTimeout(timer));
 		}
 		const out = new Uint8Array(length);
 		let at = 0;

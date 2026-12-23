@@ -11,7 +11,7 @@
 //! interrupted reorder can never lose songs or their "added" dates.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -208,10 +208,15 @@ impl Spotify {
                 }
                 Err(e) => return Err(e.into()),
             };
-            stream.set_nonblocking(false)?;
-            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+            // Browsers also open connections they send nothing over: those must not end the sign-in.
             let mut line = String::new();
-            BufReader::new(&stream).read_line(&mut line)?;
+            let read = stream
+                .set_nonblocking(false)
+                .and_then(|_| stream.set_read_timeout(Some(Duration::from_secs(5))))
+                .and_then(|_| BufReader::new((&stream).take(16 * 1024)).read_line(&mut line));
+            if read.is_err() {
+                continue;
+            }
             let target = line.split_whitespace().nth(1).unwrap_or("");
             if !target.starts_with("/callback") {
                 let _ = write!(&stream, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");

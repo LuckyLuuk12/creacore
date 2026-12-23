@@ -77,7 +77,8 @@ pub async fn fs_import_bytes(app: AppHandle, request: Request<'_>) -> AppResult<
 /// A plain file name: no folders, nothing that leaves the target folder.
 fn safe_name(name: &str) -> AppResult<String> {
     let base = Path::new(name).file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    if base.is_empty() || base == "." || base == ".." {
+    // On Windows `name:part` writes a hidden stream of the file `name`.
+    if base.is_empty() || base == "." || base == ".." || (cfg!(windows) && base.contains(':')) {
         return Err(AppError::InvalidArgument(format!("not a file name: {name}")));
     }
     Ok(base.to_string())
@@ -93,5 +94,6 @@ mod tests {
         assert_eq!(safe_name("../../etc/passwd").unwrap(), "passwd");
         assert!(safe_name("..").is_err());
         assert!(safe_name("").is_err());
+        assert_eq!(safe_name("notes.txt:hidden").is_err(), cfg!(windows));
     }
 }

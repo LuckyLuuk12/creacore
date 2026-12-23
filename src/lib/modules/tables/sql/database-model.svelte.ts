@@ -26,9 +26,12 @@ export class DatabaseModel {
 	#worker: Worker | undefined;
 	#waiting = new Map<number, { resolve: (value: never) => void; reject: (error: Error) => void }>();
 	#next = 0;
+	#depth = 0;
 	#file: Uint8Array = new Uint8Array();
 	#journal: { label: string; steps: Step[] }[] = [];
 	#stamp: string | undefined;
+	/** Changes taken from the journal for a file that is not written yet. */
+	#unwritten = false;
 	#loading: Promise<void> | undefined;
 	#listeners = new Set<() => void>();
 
@@ -48,6 +51,7 @@ export class DatabaseModel {
 		this.#end(new Stopped());
 		this.#loading = undefined;
 		this.#journal = [];
+		this.#unwritten = false;
 		this.loaded = false;
 		this.error = undefined;
 		return this.load();
@@ -86,6 +90,13 @@ export class DatabaseModel {
 		this.working = 0;
 	}
 
+	#mark(): void {
+		const dirty = this.#depth > 0 || this.#unwritten;
+		if (dirty === this.dirty) return;
+		this.dirty = dirty;
+		for (const l of this.#listeners) l();
+	}
+
 	#answer(reply: Reply): void {
 		const waiting = this.#waiting.get(reply.id);
 		this.#waiting.delete(reply.id);
@@ -94,11 +105,8 @@ export class DatabaseModel {
 		this.redoLabel = reply.redo;
 		if (reply.added) this.#journal.push(reply.added);
 		this.#journal.length = Math.min(this.#journal.length, reply.depth);
-		const dirty = reply.depth > 0;
-		if (dirty !== this.dirty) {
-			this.dirty = dirty;
-			for (const l of this.#listeners) l();
-		}
+		this.#depth = reply.depth;
+		this.#mark();
 		if (reply.error !== undefined) waiting?.reject(new Error(reply.error));
 		else waiting?.resolve(reply.result as never);
 	}
@@ -135,16 +143,18 @@ export class DatabaseModel {
 			if (this.readOnly) throw new Error(this.readOnly);
 			if (!force && (await stampOf(path)) !== this.#stamp) return 'changed';
 		}
-		const bytes = await this.call('save');
+		const before = this.#unwritten;
+		this.#unwritten = true;
+		const bytes = await this.call('save').catch((error: unknown) => {
+			this.#unwritten = before;
+			this.#mark();
+			throw error;
+		});
 		// Undo starts anew from this file, so it is also what a stopped query goes back to.
 		this.#file = bytes;
-		try {
-			await writeBytes(target, bytes);
-		} catch (error) {
-			this.dirty = true;
-			for (const l of this.#listeners) l();
-			throw error;
-		}
+		await writeBytes(target, bytes);
+		this.#unwritten = false;
+		this.#mark();
 		this.#stamp = await stampOf(target);
 		return 'saved';
 	}

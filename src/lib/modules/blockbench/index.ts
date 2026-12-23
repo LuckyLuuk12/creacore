@@ -103,7 +103,8 @@ export const blockbenchModule: ModuleDefinition = {
 					restore: (state) => {
 						const path = (state as { path?: unknown })?.path;
 						return typeof path === 'string' ? modelDocument(app, path) : undefined;
-					}
+					},
+					losesChanges: () => true
 				}
 			})
 		);

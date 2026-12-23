@@ -131,6 +131,20 @@ export class Application {
 		this.contents = new FolderContents(this.project, this.context);
 		this.files = new FileOperationService(this.documents, this.project);
 		this.documents.beforeSave = (path) => this.files.beforeWrite(path, 'save');
+		this.documents.stampOf = async (path) => {
+			const file = await statPath(path);
+			return file ? `${file.size}:${file.modified ?? ''}` : undefined;
+		};
+		this.documents.confirmOverwrite = async (document) =>
+			(await this.dialogs.confirm({
+				title: `"${document.title}" was changed by something else`,
+				message: 'The file is not the one you opened any more. Saving replaces what was changed there.',
+				buttons: [
+					{ id: 'save', label: 'Replace It', kind: 'danger' },
+					{ id: 'cancel', label: 'Cancel', kind: 'secondary' }
+				],
+				cancelId: 'cancel'
+			})) === 'save';
 		this.histories = new UndoHistoryStore(this.logs.scoped('history'));
 		this.modules = new ModuleHost(this, this.logs, this.storage);
 
@@ -347,6 +361,10 @@ export class Application {
 			this.notifications.warn('Cannot move this editor', 'Only editors that can be restored can move to another window.');
 			return false;
 		}
+		if (document.dirty && session.losesChanges?.(document)) {
+			this.notifications.warn(`Save "${document.title}" first`, 'Its unsaved changes cannot move to another window.');
+			return false;
+		}
 		let state: unknown;
 		try {
 			state = session.save(document);
@@ -427,7 +445,7 @@ export class Application {
 	#unsafeDocuments() {
 		return this.documents
 			.dirtyDocuments()
-			.filter((d) => this.secondary || !this.editors.get(d.typeId)?.session || !this.settings.get('workbench.restoreEditors'));
+			.filter((d) => this.secondary || !this.editors.get(d.typeId)?.session || this.editors.get(d.typeId)?.session?.losesChanges?.(d) || !this.settings.get('workbench.restoreEditors'));
 	}
 
 	/** Work that closing the app would break off (a recording): each says what would be lost, if anything. */
@@ -459,12 +477,20 @@ export class Application {
 				title: 'Quit with unsaved changes?',
 				message: `${names} ${unsafe.length === 1 ? 'has' : 'have'} unsaved changes that will be lost.`,
 				buttons: [
+					...(unsafe.every((d) => d.canSave) ? [{ id: 'save', label: 'Save and Quit', kind: 'primary' } as const] : []),
 					{ id: 'quit', label: 'Quit Anyway', kind: 'danger' },
 					{ id: 'cancel', label: 'Cancel', kind: 'secondary' }
 				],
 				cancelId: 'cancel'
 			});
-			if (choice !== 'quit') return false;
+			if (choice === 'save') {
+				try {
+					for (const document of unsafe) await this.documents.save(document.id);
+				} catch (error) {
+					this.reportError(error, 'Not everything could be saved');
+					return false;
+				}
+			} else if (choice !== 'quit') return false;
 		}
 		this.#shuttingDown = true;
 		this.events.emit('app:willShutdown', {});

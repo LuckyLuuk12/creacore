@@ -65,20 +65,22 @@ function imageDocument(app: Application, path: string): DocumentInit {
 		singletonKey: existing?.singletonKey ?? `image:${path}`,
 		model,
 		save: async (document) => {
-			// Photoshop files are read only: their layers go to a PNG.
-			if (/^ps[db]$/.test(model.extension)) {
+			// Photoshop files, photos of phones and cameras, and drawings are only read: the image goes to a PNG.
+			if (!model.writable && model.extension !== 'gif') {
+				const saved = model.savePoint();
 				if (!(await saveLayeredCopy(app, model))) throw new Error('Save cancelled');
-				return model.markSaved();
+				return saved();
 			}
 			if (!model.writable) throw new Error(`.${model.extension} images cannot be saved; convert the file to PNG first`);
 			if (document.resource) model.path = document.resource;
+			const saved = model.savePoint();
 			await writeImage(model.path, await model.encodeFile());
 			if (model.layered && !model.keepsLayers) mergedNotice(app, model);
 			// The history is tied to the file as written.
 			const written = await readImage(model.path);
 			model.fileHash = `${fnv1a(new Uint8Array(written))}-${written.byteLength}`;
 			model.bytes = written.byteLength;
-			model.markSaved();
+			saved();
 		}
 	};
 }
@@ -146,8 +148,9 @@ function untitledImageDocument(app: Application): DocumentInit {
 				model.path = path;
 				model.untitled = false;
 			}
+			const saved = model.savePoint();
 			await writeImage(model.path, await model.encodeFile());
-			model.markSaved();
+			saved();
 			app.documents.notifyContentChanged(document);
 		}
 	};
@@ -229,7 +232,9 @@ export const graphicsModule: ModuleDefinition = {
 					restore: (state) => {
 						const path = (state as { path?: unknown })?.path;
 						return typeof path === 'string' ? imageDocument(app, path) : undefined;
-					}
+					},
+					// Edits come back with the undo history, which belongs to a file and starts at its saved step.
+					losesChanges: ({ resource, model }) => !resource || (model instanceof ImageModel && (model.savedIndex < 0 || !!model.floating))
 				}
 			})
 		);

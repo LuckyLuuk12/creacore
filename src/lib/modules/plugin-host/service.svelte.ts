@@ -44,7 +44,7 @@ export async function readPackage(path: string): Promise<{ manifest: PluginManif
 		};
 	} else {
 		if (entry.size > MOST_CODE) throw new Error('This file is too large to be a plugin.');
-		const files = await unzip(new Uint8Array(await readBytes(path))).catch(() => {
+		const files = await unzip(new Uint8Array(await readBytes(path)), 10 * MOST_CODE).catch(() => {
 			throw new Error('This is not a plugin: a plugin is a .ccplugin file (a zip) or a folder with creacore.json in it.');
 		});
 		// A zip of the folder itself has everything one level down.

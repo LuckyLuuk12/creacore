@@ -128,6 +128,8 @@ export class ModuleHost {
 		if (record.state !== 'disabled' && record.state !== 'disposed' && record.state !== 'failed') return;
 		record.state = 'registered';
 		record.error = undefined;
+		// One that failed while starting still has what it registered.
+		record.contributions.dispose();
 		record.contributions = new DisposableStore();
 		this.#initialize(record);
 		this.#tracker.notify();
@@ -246,6 +248,9 @@ export class ModuleHost {
 		})()
 			.catch((error: unknown) => {
 				this.#fail(record, 'activation', error);
+				const half = record.activation;
+				record.activation = undefined;
+				half?.dispose();
 				throw error;
 			})
 			.finally(() => {
@@ -272,6 +277,8 @@ export class ModuleHost {
 	async dispose(moduleId: string): Promise<void> {
 		const record = this.#modules.get(moduleId);
 		if (!record || record.state === 'disabled') return;
+		// One that is still starting would go on running after it is gone.
+		await record.activating?.catch(() => undefined);
 		await this.deactivate(moduleId);
 		record.contributions.dispose();
 		record.state = 'disposed';

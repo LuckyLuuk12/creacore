@@ -62,3 +62,6 @@ old one.
 | [0055](0055-less-clutter.md) | Less clutter: special modules off until needed, toolbar buttons only where they have use, and spaces | Accepted |
 | [0056](0056-sqlite.md) | SQLite files as tables, in memory and off the main thread | Accepted |
 | [0057](0057-tasks.md) | Tasks keep everything in their note: description, links, number and column; own dropdown and date picker | Accepted |
+| [0058](0058-notebooks.md) | Notebooks run on the Python of the computer, with a small program of ours, and never by themselves | Accepted |
+| [0059](0059-more-files.md) | Viewers and editors for more kinds of files: the text stays the source, large files in parts, pages closed off | Accepted |
+| [0060](0060-minecraft-data.md) | Minecraft data files as a tree and in 3D, and datapacks with suggestions and visual editors | Accepted |

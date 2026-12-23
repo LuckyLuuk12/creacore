@@ -294,8 +294,23 @@ fn relative(root: &Path, paths: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn run_with_paths(root: &Path, args: &[&str], paths: &[String]) -> AppResult<String> {
-    with_paths(root, args, paths, run)
+/// Longest list of paths given to git at once: Windows takes about 32,000 characters for a whole command.
+const PATHS_AT_ONCE: usize = 20_000;
+
+/// Runs a command that changes something for all of `paths`, however many there are.
+fn run_with_paths(root: &Path, args: &[&str], paths: &[String]) -> AppResult<()> {
+    let mut start = 0;
+    while start < paths.len() {
+        let mut end = start;
+        let mut length = 0;
+        while end < paths.len() && (end == start || length + paths[end].len() < PATHS_AT_ONCE) {
+            length += paths[end].len() + 3;
+            end += 1;
+        }
+        with_paths(root, args, &paths[start..end], run)?;
+        start = end;
+    }
+    Ok(())
 }
 
 fn read_paths(root: &Path, args: &[&str], paths: &[String]) -> AppResult<String> {
@@ -304,22 +319,24 @@ fn read_paths(root: &Path, args: &[&str], paths: &[String]) -> AppResult<String>
 
 fn with_paths(root: &Path, args: &[&str], paths: &[String], run: fn(&Path, &[&str]) -> AppResult<String>) -> AppResult<String> {
     let rel = relative(root, paths);
-    let mut all: Vec<&str> = args.to_vec();
+    // Names are names: `a[1].txt` or `*` must never match other files.
+    let mut all: Vec<&str> = vec!["--literal-pathspecs"];
+    all.extend(args);
     all.push("--");
     all.extend(rel.iter().map(String::as_str));
     run(root, &all)
 }
 
 pub fn stage(root: &Path, paths: &[String]) -> AppResult<()> {
-    run_with_paths(root, &["add", "-A"], paths).map(|_| ())
+    run_with_paths(root, &["add", "-A"], paths)
 }
 
 pub fn unstage(root: &Path, paths: &[String]) -> AppResult<()> {
     // Before the first commit there is no HEAD to restore from.
     if run(root, &["rev-parse", "--verify", "HEAD"]).is_ok() {
-        run_with_paths(root, &["restore", "--staged"], paths).map(|_| ())
+        run_with_paths(root, &["restore", "--staged"], paths)
     } else {
-        run_with_paths(root, &["rm", "--cached", "-r", "-q"], paths).map(|_| ())
+        run_with_paths(root, &["rm", "--cached", "-r", "-q"], paths)
     }
 }
 
@@ -452,7 +469,7 @@ pub fn file_log(root: &Path, path: &str, limit: u32) -> AppResult<Vec<FileCommit
         return Ok(Vec::new());
     }
     let count = format!("-{}", limit.min(20_000));
-    let raw = run_with_paths(root, &["log", &count, "--follow", "--name-only", "--format=%x01%H%x00%s%x00%an%x00%at"], &[path.to_string()])?;
+    let raw = with_paths(root, &["log", &count, "--follow", "--name-only", "--format=%x01%H%x00%s%x00%an%x00%at"], &[path.to_string()], run)?;
     Ok(parse_file_log(&raw))
 }
 
@@ -542,6 +559,46 @@ mod tests {
         assert_eq!(lines.iter().map(|l| (l.summary.as_str(), l.text.as_str())).take(3).collect::<Vec<_>>(), [("first", "one"), ("second", "2"), ("first", "three")]);
         assert!(lines[3].hash.bytes().all(|b| b == b'0'));
         assert_eq!(lines[0].author, "T");
+    }
+
+    #[test]
+    fn names_are_not_patterns() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let git = |args: &[&str]| run(root, &[&["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"], args].concat()).unwrap();
+        git(&["init", "-q"]);
+        for name in ["a[1].txt", "a1.txt"] {
+            std::fs::write(root.join(name), "old\n").unwrap();
+        }
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "first"]);
+        for name in ["a[1].txt", "a1.txt"] {
+            std::fs::write(root.join(name), "new\n").unwrap();
+        }
+        let path = root.join("a[1].txt").display().to_string();
+        assert!(!diff(root, &path, false).unwrap().contains("a1.txt"));
+        stage(root, &[path.clone()]).unwrap();
+        assert_eq!(status(root).unwrap().changes.iter().filter(|c| c.index == 'M').count(), 1);
+        unstage(root, &[path.clone()]).unwrap();
+        discard(root, &[path.clone()], &[]).unwrap();
+        assert!(std::fs::read_to_string(root.join("a[1].txt")).unwrap().starts_with("old"));
+        assert_eq!(std::fs::read_to_string(root.join("a1.txt")).unwrap(), "new\n");
+        assert_eq!(file_log(root, &path, 5).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn stages_more_files_than_fit_in_one_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        run(root, &["init", "-q"]).unwrap();
+        let paths: Vec<String> = (0..700).map(|i| root.join(format!("{i}-{}.txt", "n".repeat(60))).display().to_string()).collect();
+        for path in &paths {
+            std::fs::write(path, "").unwrap();
+        }
+        stage(root, &paths).unwrap();
+        assert!(status(root).unwrap().changes.iter().all(|c| c.index == 'A'));
+        unstage(root, &paths).unwrap();
+        assert!(status(root).unwrap().changes.iter().all(|c| c.worktree == '?'));
     }
 
     #[test]

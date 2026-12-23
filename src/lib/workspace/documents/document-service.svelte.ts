@@ -16,6 +16,10 @@ export interface DocumentInit {
 	singletonKey?: string;
 	/** Persists the document; absent for documents that cannot be saved. */
 	save?: (document: EditorDocument) => Promise<void>;
+	/** What the file was when this was read from it, for a document that comes back with unsaved changes. */
+	stamp?: string;
+	/** Saving does not go over a file that something else can have changed, or looks at that itself. */
+	checksFile?: boolean | (() => boolean);
 }
 
 let nextDocumentId = 1;
@@ -31,7 +35,14 @@ export class EditorDocument {
 	readonly model: unknown;
 	title = $state('');
 	resource = $state<string | undefined>(undefined);
-	dirty = $state(false);
+	/** The size and time of the file as last read or written. */
+	stamp: string | undefined;
+	readonly checksFile: DocumentInit['checksFile'];
+	/** The save that is running, and the one that waits for it. */
+	saving: Promise<void> | undefined;
+	stamping: Promise<void> | undefined;
+	#dirty = $state(false);
+	#edits = 0;
 	readonly #save: DocumentInit['save'];
 
 	constructor(init: DocumentInit) {
@@ -42,7 +53,17 @@ export class EditorDocument {
 		this.title = init.title;
 		this.resource = init.resource;
 		this.dirty = init.dirty ?? false;
+		this.stamp = init.stamp;
+		this.checksFile = init.checksFile;
 		this.#save = init.save;
+	}
+
+	get dirty(): boolean {
+		return this.#dirty;
+	}
+	set dirty(value: boolean) {
+		if (value) this.#edits++;
+		this.#dirty = value;
 	}
 
 	get canSave(): boolean {
@@ -51,8 +72,11 @@ export class EditorDocument {
 
 	async save(): Promise<void> {
 		if (!this.#save) throw new Error(`"${this.title}" cannot be saved`);
+		const edits = this.#edits;
 		await this.#save(this);
-		this.dirty = false;
+		// What was changed while the file was written is not in it.
+		const own = (this.model as { dirty?: unknown } | undefined)?.dirty;
+		this.#dirty = typeof own === 'boolean' ? own : edits !== this.#edits;
 	}
 }
 
@@ -74,6 +98,10 @@ export class DocumentService {
 
 	/** Runs before a document is written over its file (set by the application). Never fails a save. */
 	beforeSave: ((path: string) => Promise<void>) | undefined;
+	/** Tells apart versions of a file (set by the application). */
+	stampOf: ((path: string) => Promise<string | undefined>) | undefined;
+	/** Asks whether to save over a file that something else changed (set by the application). */
+	confirmOverwrite: ((document: EditorDocument) => Promise<boolean>) | undefined;
 
 	constructor(private readonly events: EventBus) {}
 
@@ -90,6 +118,8 @@ export class DocumentService {
 		const document = new EditorDocument(init);
 		this.#documents.set(document.id, document);
 		this.#views.set(document.id, new Set());
+		// With unsaved changes from before, only the stamp kept with them says what they were made in.
+		if (!document.dirty) void this.restamp(document);
 		this.#tracker.notify();
 		this.events.emit('document:opened', { documentId: document.id, typeId: document.typeId });
 		return document;
@@ -139,11 +169,47 @@ export class DocumentService {
 		this.events.emit('document:closed', { documentId, typeId: document.typeId });
 	}
 
-	async save(documentId: string): Promise<void> {
+	/** Notes the file as it is now as the one the document belongs to. */
+	restamp(document: EditorDocument): Promise<void> {
+		const path = document.resource;
+		if (!path || !this.stampOf) return Promise.resolve();
+		const stamping = this.stampOf(path)
+			.catch(() => undefined)
+			.then((stamp) => {
+				if (document.stamping === stamping) document.stamp = stamp;
+			});
+		return (document.stamping = stamping);
+	}
+
+	/** Saves of one document go one after the other, so that an older text never lands last. */
+	save(documentId: string): Promise<void> {
 		const document = this.#documents.get(documentId);
-		if (!document) throw new Error(`Document "${documentId}" is not open`);
-		if (document.resource && document.canSave) await this.beforeSave?.(document.resource);
+		if (!document) return Promise.reject(new Error(`Document "${documentId}" is not open`));
+		// One without a file is asking where to save: asking twice helps nobody.
+		if (document.saving && !document.resource) return document.saving;
+		const saving = (document.saving ?? Promise.resolve())
+			.catch(() => undefined)
+			.then(() => this.#save(document))
+			.finally(() => {
+				if (document.saving === saving) document.saving = undefined;
+			});
+		return (document.saving = saving);
+	}
+
+	async #save(document: EditorDocument): Promise<void> {
+		const documentId = document.id;
+		const path = document.resource;
+		if (path && document.canSave) {
+			const checks = typeof document.checksFile === 'function' ? document.checksFile() : document.checksFile;
+			if (!checks && this.stampOf) {
+				await document.stamping;
+				const now = await this.stampOf(path).catch(() => undefined);
+				if (now && document.stamp && now !== document.stamp && !((await this.confirmOverwrite?.(document)) ?? true)) throw new Error('Save cancelled');
+			}
+			await this.beforeSave?.(path);
+		}
 		await document.save();
+		await this.restamp(document);
 		this.events.emit('document:saved', { documentId, typeId: document.typeId });
 	}
 }

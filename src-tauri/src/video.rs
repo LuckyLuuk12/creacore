@@ -775,11 +775,11 @@ impl Exports {
             }
         });
         let errors = std::thread::spawn(move || {
-            let mut text = String::new();
+            let mut bytes = Vec::new();
             if let Some(mut stderr) = stderr {
-                let _ = std::io::Read::read_to_string(&mut stderr, &mut text);
+                let _ = std::io::Read::read_to_end(&mut stderr, &mut bytes);
             }
-            text
+            String::from_utf8_lossy(&bytes).into_owned()
         });
         self.running.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), child);
         let status = loop {
@@ -802,10 +802,11 @@ impl Exports {
             let line = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("ffmpeg failed");
             return Err(AppError::Command(if status.code().is_none() || line.contains("Exiting normally") { "export cancelled".into() } else { line.to_string() }));
         }
-        if output.exists() {
-            std::fs::remove_file(output)?;
+        // Replaces an older file in one step, so that one stays when this fails.
+        if let Err(error) = std::fs::rename(temp, output) {
+            let _ = std::fs::remove_file(temp);
+            return Err(error.into());
         }
-        std::fs::rename(temp, output)?;
         Ok(())
     }
 }

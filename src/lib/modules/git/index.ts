@@ -222,7 +222,7 @@ export const gitModule: ModuleDefinition = {
 		set('git.commitPush', () => m.commit({ push: true }));
 		set('git.commitAmend', () => m.commit({ amend: true }));
 		set('git.stageAll', () => m.stage(m.items.filter((i) => i.group === 'changes').map((i) => i.change.path)));
-		set('git.unstageAll', () => m.unstage(m.items.filter((i) => i.group === 'staged').map((i) => i.change.path)));
+		set('git.unstageAll', () => m.unstage(m.items.filter((i) => i.group === 'staged')));
 		set('git.pull', () => m.remote('pull'));
 		set('git.pullRebase', () => m.remote('pullRebase'));
 		set('git.push', () => m.push());

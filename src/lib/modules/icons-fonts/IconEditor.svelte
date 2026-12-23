@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { getApp } from '#lib/app/app-context.ts';
-	import { pickFolder, createPath, nativeErrorMessage, statPath, writeBytes } from '#lib/app/native-project.ts';
+	import { pickFolder, ensureFolder, nativeErrorMessage, statPath, writeBytes } from '#lib/app/native-project.ts';
 	import { mediaUrl } from '#lib/app/media-url.ts';
 	import Button from '#lib/components/ui/Button.svelte';
 	import { basename, dirname, join } from '#lib/core/paths/paths.ts';
@@ -108,7 +108,7 @@
 				for (const [file, bytes] of made) {
 					const target = join(root, file);
 					if (!folders.has(dirname(target))) {
-						await createPath(dirname(target), true);
+						await ensureFolder(dirname(target));
 						folders.add(dirname(target));
 					}
 					await writeBytes(target, bytes);

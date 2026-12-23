@@ -20,6 +20,9 @@ interface Tables {
 }
 const dark = manifest as unknown as Tables & { file: string; folder: string; folderExpanded: string; files: Table; light: Tables };
 
+/** Files that the theme has no icon for, but whose kind it knows. */
+const EXTRA: Table = { nbt: 'minecraft', schem: 'minecraft', schematic: 'minecraft', litematic: 'minecraft', mcstructure: 'minecraft' };
+
 function urlOf(icon: string): string | undefined {
 	const file = dark.files[icon] ?? icon;
 	return urls[`/node_modules/material-icon-theme/icons/${file}.svg`];
@@ -64,6 +67,7 @@ export function materialIconId({ name, folder, expanded, light }: IconQuery): st
 			const icon = t.extensions[ext];
 			if (icon) return icon;
 		}
+		if (EXTRA[ext]) return EXTRA[ext];
 	}
 	return dark.file;
 }

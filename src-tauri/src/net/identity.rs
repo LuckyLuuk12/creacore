@@ -17,11 +17,19 @@ impl Identity {
     /// Loads the key pair from `dir/identity.key`, or makes and saves one.
     pub fn load_or_create(dir: &Path) -> AppResult<Self> {
         let file = dir.join("identity.key");
-        if let Ok(text) = std::fs::read_to_string(&file) {
-            let mut lines = text.lines();
-            if let (Some(private), Some(public)) = (lines.next().and_then(from_hex), lines.next().and_then(from_hex)) {
-                return Ok(Self { private, public });
+        // Only a missing file means "none yet": another key would undo every pairing.
+        match std::fs::read(&file) {
+            Ok(bytes) => {
+                let text = String::from_utf8_lossy(&bytes);
+                let mut lines = text.lines();
+                if let (Some(private), Some(public)) = (lines.next().and_then(from_hex), lines.next().and_then(from_hex)) {
+                    return Ok(Self { private, public });
+                }
+                log::error!("the device key is damaged; a new one is made and other devices have to be paired again");
+                let _ = std::fs::rename(&file, dir.join("identity.damaged"));
             }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
         }
         let keypair = snow::Builder::new(super::channel::NOISE_CONNECT.parse().expect("noise parameters"))
             .generate_keypair()
@@ -63,19 +71,20 @@ pub fn from_hex<const N: usize>(text: &str) -> Option<[u8; N]> {
 
 /// Writes a file only this user can read (on Unix; Windows profile folders already are).
 pub(crate) fn write_private(file: &Path, contents: &str) -> AppResult<()> {
+    use std::io::Write;
+    // Written whole before it gets its name, so a crash leaves no half key.
+    let temp = file.with_extension("new");
+    let _ = std::fs::remove_file(&temp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(file)?;
-        f.write_all(contents.as_bytes())?;
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(file, contents)?;
-        Ok(())
-    }
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut f = options.open(&temp)?;
+    f.write_all(contents.as_bytes())?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&temp, file)?;
+    Ok(())
 }
 
 #[cfg(test)]

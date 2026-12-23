@@ -53,6 +53,7 @@ const LANGUAGES: LanguageEntry[] = [
 	{ id: 'dockerfile', label: 'Dockerfile', extensions: ['dockerfile'], names: ['dockerfile'], load: () => legacy('dockerFile', () => import('@codemirror/legacy-modes/mode/dockerfile')) },
 	{ id: 'ini', label: 'INI', extensions: ['ini', 'cfg', 'conf', 'properties', 'env'], names: ['.env', '.editorconfig', '.gitconfig', '.npmrc'], load: () => legacy('properties', () => import('@codemirror/legacy-modes/mode/properties')) },
 	{ id: 'diff', label: 'Diff', extensions: ['diff', 'patch'], load: () => legacy('diff', () => import('@codemirror/legacy-modes/mode/diff')) },
+	{ id: 'mcfunction', label: 'Minecraft Function', extensions: ['mcfunction'], load: async () => (await import('#lib/modules/datapacks/mode.ts')).mcfunction },
 	{ id: 'cmake', label: 'CMake', extensions: ['cmake'], names: ['cmakelists.txt'], load: () => legacy('cmake', () => import('@codemirror/legacy-modes/mode/cmake')) }
 ];
 

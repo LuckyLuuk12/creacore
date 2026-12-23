@@ -85,6 +85,14 @@ describe('web file system', () => {
 		expect(fs.isWebPath('/@device/abc')).toBe(false);
 	});
 
+	it('does not put a folder into itself', async () => {
+		const fs = await load();
+		await fs.writeBytes('/Browser Storage/a/x.txt', text('x'));
+		await expect(fs.rename('/Browser Storage/a', '/Browser Storage/a/b')).rejects.toBeTruthy();
+		await expect(fs.copy('/Browser Storage/a', '/Browser Storage/a/b')).rejects.toBeTruthy();
+		expect(await read(fs, '/Browser Storage/a/x.txt')).toBe('x');
+	});
+
 	it('writes, lists, reads and stats files in browser storage', async () => {
 		const fs = await load();
 		await fs.writeBytes('/Browser Storage/notes/today.md', text('# Today'));

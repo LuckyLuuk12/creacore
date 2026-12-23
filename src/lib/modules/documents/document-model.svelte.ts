@@ -407,19 +407,23 @@ export class DocumentModel {
 		await this.#busy(async () => {
 			const fields = this.objects.some((o) => o.kind === 'textfield' || o.kind === 'checkbox');
 			const formsChanged = this.formsChanged;
+			const step = this.#history[this.index]!;
+			const drawn = this.objects;
 			const bytes = await this.encode();
 			await writeBytes(path, bytes);
 			if (path !== this.path) return;
 			if (fields || formsChanged) {
 				// New fields and typed values are part of the PDF now; the other objects stay objects.
 				const stripped = (await (await pdfWrite()).readEdits(bytes))?.bytes ?? bytes;
-				const objects = this.objects.filter((o) => o.kind !== 'textfield' && o.kind !== 'checkbox');
+				const before = this.objects;
+				const objects = before.filter((o) => o.kind !== 'textfield' && o.kind !== 'checkbox');
 				await this.#open(stripped);
 				this.#history = [{ label: 'Save', base: stripped, pageIds: this.pageIds, objects }];
 				this.objects = objects;
-				this.index = this.savedIndex = 0;
+				this.index = 0;
+				this.savedIndex = drawn === before ? 0 : -1;
 			} else {
-				this.savedIndex = this.index;
+				this.savedIndex = this.#history.indexOf(step);
 			}
 			this.formsChanged = false;
 			this.#changed();

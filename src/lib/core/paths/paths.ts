@@ -94,3 +94,8 @@ export function rebase(path: string, from: string, to: string): string {
 	const rest = path.slice(from.replace(/[\\/]+$/, '').length);
 	return to.replace(/[\\/]+$/, '') + rest;
 }
+
+/** Without the paths that lie inside another one: what happens to a folder happens to what is in it. */
+export function outermost(paths: readonly string[]): string[] {
+	return paths.filter((path, i) => !paths.some((other, j) => i !== j && isUnder(path, other) && (!samePath(path, other) || j < i)));
+}

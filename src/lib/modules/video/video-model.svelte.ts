@@ -238,10 +238,11 @@ export class VideoModel {
 	}
 
 	async save(path: string): Promise<void> {
+		const step = this.#history[this.#index];
 		await writeText(path, this.serialize(dirname(path)));
 		this.projectPath = path;
 		this.title = basename(path);
-		this.#saved = this.#index;
+		this.#saved = step ? this.#history.indexOf(step) : this.#index;
 		this.#changed();
 	}
 

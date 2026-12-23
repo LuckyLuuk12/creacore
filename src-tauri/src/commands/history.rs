@@ -77,7 +77,7 @@ pub async fn history_prune(app: tauri::AppHandle, max_age_days: u64) -> AppResul
     let dir = dir(&app);
     blocking(move || {
         let Ok(entries) = std::fs::read_dir(&dir) else { return Ok(0) };
-        let limit = Duration::from_secs(max_age_days * 24 * 3600);
+        let limit = Duration::from_secs(max_age_days.saturating_mul(24 * 3600));
         let mut removed = 0;
         for entry in entries.flatten() {
             let old = entry

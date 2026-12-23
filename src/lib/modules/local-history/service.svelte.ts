@@ -81,6 +81,7 @@ export class LocalHistory {
 			if (typeof model.text === 'string') {
 				model.text = new TextDecoder().decode(bytes);
 				document.dirty = false;
+				await this.app.documents.restamp(document);
 				continue;
 			}
 			// Other editors read their file when they open.
