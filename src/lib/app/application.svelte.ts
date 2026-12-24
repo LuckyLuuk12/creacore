@@ -28,6 +28,7 @@ import type { ModuleDefinition } from './module';
 import { ModuleHost } from './module-host';
 import { UndoHistoryStore } from './undo-history';
 import { createNativeLogSink, getAppInfo, onCloseRequested, openNewWindow, setWebSaveDialog, type AppInfo, type HandedDocument, type WindowInfo } from './native';
+import { answerRestartQuestions, lossesInOtherWindows } from './window-restart';
 import { Services } from './services';
 import { FolderContents } from './folder-contents';
 import { ProjectService } from './project.svelte';
@@ -308,6 +309,7 @@ export class Application {
 				() => this.#confirmShutdown(),
 				() => this.#unsafeDocuments().length > 0 || this.#runningWork().length > 0
 			);
+			this.#disposables.add({ dispose: await answerRestartQuestions(() => this.#saveAndNameLosses()) });
 			void registerWebUpdates(this).catch((error) => this.log.warn(`Offline support unavailable: ${String(error)}`));
 
 			this.ready = true;
@@ -455,8 +457,43 @@ export class Application {
 		return [...this.closeGuards].flatMap((guard) => guard() ?? []);
 	}
 
+	/** For another window that is about to restart the app: saves state here and names what would be lost. */
+	async #saveAndNameLosses(): Promise<string[]> {
+		await this.flush();
+		return [...this.#runningWork(), ...this.#unsafeDocuments().map((d) => `“${d.title}” has unsaved changes.`)];
+	}
+
+	/** Saves the state of every window before an update restarts the app. False when the user keeps working. */
+	async prepareRestart(): Promise<boolean> {
+		if (!(await this.#confirmLosses())) return false;
+		const others = await lossesInOtherWindows();
+		if (others.length) {
+			const choice = await this.dialogs.confirm({
+				title: 'Restart all windows?',
+				message: `The update restarts every CreaCore window. In other windows: ${others.join(' ')}`,
+				buttons: [
+					{ id: 'restart', label: 'Restart Anyway', kind: 'danger' },
+					{ id: 'cancel', label: 'Cancel', kind: 'secondary' }
+				],
+				cancelId: 'cancel'
+			});
+			if (choice !== 'restart') return false;
+		}
+		await this.flush();
+		return true;
+	}
+
 	async #confirmShutdown(): Promise<boolean> {
 		if (this.#shuttingDown) return true;
+		if (!(await this.#confirmLosses())) return false;
+		this.#shuttingDown = true;
+		this.events.emit('app:willShutdown', {});
+		await this.flush();
+		return true;
+	}
+
+	/** Asks about work and changes in this window that quitting would lose. */
+	async #confirmLosses(): Promise<boolean> {
 		const running = this.#runningWork();
 		if (running.length) {
 			const choice = await this.dialogs.confirm({
@@ -492,9 +529,6 @@ export class Application {
 				}
 			} else if (choice !== 'quit') return false;
 		}
-		this.#shuttingDown = true;
-		this.events.emit('app:willShutdown', {});
-		await this.flush();
 		return true;
 	}
 

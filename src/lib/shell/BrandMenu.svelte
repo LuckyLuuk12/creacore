@@ -90,7 +90,7 @@
 	}
 
 	function install() {
-		updates.install(() => app.flush()).catch((error: unknown) => app.reportError(error, 'The update could not be installed'));
+		updates.install(() => app.prepareRestart()).catch((error: unknown) => app.reportError(error, 'The update could not be installed'));
 	}
 </script>
 

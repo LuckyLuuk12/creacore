@@ -45,6 +45,10 @@ without updater configuration.
 The title bar's CreaCore card (ADR 0012) and Help > Check for Updates share
 one update state (`app/updates.svelte.ts`). Each window checks quietly once
 at startup, so the card can say an update is waiting before it is opened.
+Every window may therefore use the updater (`capabilities/updater.json`).
+Installing ends all windows: the installing window first has the others save
+their state and asks when something there would be lost
+(`app/window-restart.ts`).
 
 **Consequences.**
 - File access is limited to text files the user picked.

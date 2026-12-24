@@ -533,5 +533,5 @@ async function checkUpdates(app: Application): Promise<void> {
 		cancelId: 'later'
 	});
 	if (choice !== 'install') return;
-	await app.notifications.withProgress({ title: `Installing CreaCore ${update.version}` }, () => updates.install(() => app.flush()));
+	await app.notifications.withProgress({ title: `Installing CreaCore ${update.version}` }, () => updates.install(() => app.prepareRestart()));
 }

@@ -6,7 +6,7 @@
 import { isMobile, isTauri, os } from '#lib/core/platform/platform.ts';
 
 /** Desktop windows: phones have one window that the system manages, without the window API. */
-const hasWindows = () => isTauri() && !isMobile;
+export const hasWindows = () => isTauri() && !isMobile;
 import type { LogEntry } from '#lib/core/logging/log-service.ts';
 
 export interface AppInfo {

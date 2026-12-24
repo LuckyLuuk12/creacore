@@ -44,18 +44,22 @@ class UpdateState {
 	}
 
 	/**
-	 * Downloads the available update, saves state (`beforeRestart`), then
-	 * installs and restarts. State is saved before installing because on
-	 * Windows installing ends the app straight away.
+	 * Downloads the available update, saves state (`beforeRestart`, which
+	 * returns false to call it off), then installs and restarts. State is saved
+	 * before installing because on Windows installing ends the app straight away.
 	 */
-	async install(beforeRestart: () => Promise<void>): Promise<void> {
+	async install(beforeRestart: () => Promise<boolean>): Promise<void> {
 		const update = this.update;
 		if (!update || this.status === 'installing') return;
 		this.status = 'installing';
 		this.progress = undefined;
 		try {
 			await update.download((fraction) => (this.progress = fraction));
-			await beforeRestart();
+			if (!(await beforeRestart())) {
+				this.status = 'available';
+				this.progress = undefined;
+				return;
+			}
 			await update.install();
 		} catch (error) {
 			this.status = 'error';
