@@ -7,6 +7,7 @@ import { freePath, listFiles, readText, statPath, writeText } from '#lib/app/nat
 import { basename, dirname, join } from '#lib/core/paths/paths.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
 import { activeCodeView } from '#lib/modules/text-files/code/views.ts';
+import { linksPanel } from './note-index.svelte';
 import { fillTemplate, formatDate } from './parse';
 import { isMobile } from '#lib/core/platform/platform.ts';
 
@@ -19,6 +20,8 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'notes.dailyFormat': string;
 		'notes.dailyTemplate': string;
 		'notes.templates': string;
+		/** The links panel closes while it has nothing to show. */
+		'notes.linksAutoHide': boolean;
 	}
 }
 
@@ -38,10 +41,12 @@ export const notesModule: ModuleDefinition = {
 				{ key: 'notes.dailyFolder', title: 'Folder of Daily Notes', description: 'In the open folder. Made when it is not there.', category, type: 'string', default: 'Daily' },
 				{ key: 'notes.dailyFormat', title: 'Name of Daily Notes', description: 'YYYY, MM, DD, dddd (weekday), MMMM (month), WW (week). A "/" makes folders.', category, type: 'string', default: 'YYYY-MM-DD' },
 				{ key: 'notes.dailyTemplate', title: 'Template of Daily Notes', description: 'Path of a note to start from. Empty: only a heading.', category, type: 'string', default: '' },
-				{ key: 'notes.templates', title: 'Folder of Templates', description: 'Notes in it can be used as a start. They may contain {{title}}, {{date}}, {{time}} and {{date:D MMMM YYYY}}.', category, type: 'string', default: 'Templates' }
+				{ key: 'notes.templates', title: 'Folder of Templates', description: 'Notes in it can be used as a start. They may contain {{title}}, {{date}}, {{time}} and {{date:D MMMM YYYY}}.', category, type: 'string', default: 'Templates' },
+				{ key: 'notes.linksAutoHide', title: 'Hide Empty Links Panel', description: 'Closes "Links and Tags" when the open file has no links and the folder has no tags. It comes back when there is something to show, unless you closed it.', category, type: 'boolean', default: true }
 			])
 		);
 		subs.add(app.panels.register({ id: LINKS_PANEL, title: 'Links and Tags', icon: Link, defaultLocation: 'right', owner: id, component: () => import('./LinksPanel.svelte') }));
+		subs.add(app.events.on('app:ready', () => void (linksPanel.restored = app.workbench.isPanelOpen(LINKS_PANEL))));
 		const graph = () => ({ typeId: GRAPH_EDITOR, title: 'Graph of Notes', resource: undefined, singletonKey: GRAPH_EDITOR, model: {} });
 		subs.add(app.editors.register({ typeId: GRAPH_EDITOR, label: 'Graph of Notes', icon: Waypoints, owner: id, component: () => import('./GraphEditor.svelte'), session: { save: () => ({}), restore: graph } }));
 		subs.add(

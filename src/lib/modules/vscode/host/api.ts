@@ -1097,15 +1097,24 @@ export function createHost(env: HostEnvironment) {
 		if (full in state.settings) return state.settings[full];
 		if (full in defaults) return defaults[full];
 		// "a" holds the values of "a.b", "a.c" ... as an object.
-		const prefix = `${full}.`;
+		return settingsUnder(`${full}.`);
+	}
+
+	/** All settings that start with `prefix`, as nested objects. */
+	function settingsUnder(prefix: string): Record<string, unknown> | undefined {
 		const keys = [...new Set([...Object.keys(defaults), ...Object.keys(state.settings)])].filter((k) => k.startsWith(prefix));
 		if (!keys.length) return undefined;
 		const out: Record<string, unknown> = {};
-		for (const k of keys) {
+		// Short names first: where "a" has a value of its own, "a.b" has no place in it.
+		for (const k of keys.sort((a, b) => a.length - b.length)) {
 			const parts = k.slice(prefix.length).split('.');
-			let target = out;
-			for (const p of parts.slice(0, -1)) target = (target[p] ??= {}) as Record<string, unknown>;
-			target[parts.at(-1)!] = k in state.settings ? state.settings[k] : defaults[k];
+			let target: Record<string, unknown> | undefined = out;
+			for (const p of parts.slice(0, -1)) {
+				const inner: unknown = Object.hasOwn(target, p) ? target[p] : (target[p] = {});
+				target = inner && typeof inner === 'object' && !Array.isArray(inner) ? (inner as Record<string, unknown>) : undefined;
+				if (!target) break;
+			}
+			if (target) target[parts.at(-1)!] = structuredCopy(k in state.settings ? state.settings[k] : defaults[k]);
 		}
 		return out;
 	}
@@ -1121,13 +1130,25 @@ export function createHost(env: HostEnvironment) {
 			inspect: (key: string) => ({ key: prefix + key, defaultValue: defaults[prefix + key], globalValue: state.settings[prefix + key], workspaceValue: undefined, workspaceFolderValue: undefined }),
 			update: (key: string, value: unknown) => call('updateSetting', prefix + key, value)
 		};
-		return new Proxy(methods, {
+		// The values are there as properties too, which some extensions copy as a
+		// whole. They are filled in when something else than a method is read.
+		let filled = false;
+		const fill = (target: Record<string | symbol, unknown>) => {
+			if (filled) return target;
+			filled = true;
+			const values = section ? readSetting(section) : settingsUnder('');
+			if (values && typeof values === 'object' && !Array.isArray(values)) for (const [k, v] of Object.entries(structuredCopy(values))) if (!(k in methods)) target[k] = v;
+			return target;
+		};
+		return new Proxy<Record<string | symbol, unknown>>({ ...methods }, {
 			get(target, prop) {
 				if (typeof prop === 'symbol') return undefined;
-				if (prop in target) return target[prop as keyof typeof target];
+				if (prop in target || prop in fill(target)) return target[prop];
 				return structuredCopy(readSetting(prefix + prop));
 			},
-			has: (target, prop) => typeof prop === 'string' && (prop in target || readSetting(prefix + prop) !== undefined)
+			has: (target, prop) => prop in fill(target) || (typeof prop === 'string' && readSetting(prefix + prop) !== undefined),
+			ownKeys: (target) => Reflect.ownKeys(fill(target)),
+			getOwnPropertyDescriptor: (target, prop) => Reflect.getOwnPropertyDescriptor(fill(target), prop)
 		});
 	}
 

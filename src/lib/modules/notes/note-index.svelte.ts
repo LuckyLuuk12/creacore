@@ -179,6 +179,9 @@ export class NoteIndex {
 	}
 }
 
+/** Whether the links panel was open when CreaCore started: then nobody asked for it just now. */
+export const linksPanel = { restored: false };
+
 let shared: { app: Application; index: NoteIndex } | undefined;
 /** One index for all modules that read notes. */
 export function noteIndex(app: Application): NoteIndex {

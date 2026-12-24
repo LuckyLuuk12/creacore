@@ -88,6 +88,21 @@ describe('VS Code extension host API', () => {
 		expect(await provide('selectionRanges', [0, 2, 0, 2])).toEqual([[0, 0, 0, 5], [0, 0, 0, 13]]);
 	});
 
+	it('gives settings that can be copied as a whole', async () => {
+		let api: Any;
+		const { host } = await start((vscode: Vscode) => void (api = vscode));
+		await host.receive({ type: 'state', state: { settings: { 'java.home': null, 'java.project.outputPath': 'out', 'java.project.tags': ['a'], 'java.trace': 'off', 'java.trace.server': 'on', 'other.x': 1 } } } as Any);
+		const java = api.workspace.getConfiguration('java');
+		// As the Java extension does it.
+		expect(JSON.parse(JSON.stringify(java))).toEqual({ home: null, project: { outputPath: 'out', tags: ['a'] }, trace: 'off' });
+		expect(java.project.outputPath).toBe('out');
+		expect(java.get('trace.server')).toBe('on');
+		expect(java['project.outputPath']).toBe('out');
+		expect('home' in java && !('nothing' in java)).toBe(true);
+		expect({ ...api.workspace.getConfiguration() }.other).toEqual({ x: 1 });
+		expect(JSON.stringify(api.workspace.getConfiguration('missing'))).toBe('{}');
+	});
+
 	it('gives rows of a tree and runs their commands', async () => {
 		const ran: unknown[] = [];
 		const { ask } = await start((vscode: Vscode) => {
