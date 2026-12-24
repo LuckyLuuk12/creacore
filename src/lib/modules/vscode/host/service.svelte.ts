@@ -1,6 +1,7 @@
 import DOMPurify from 'dompurify';
 import { indentUnit } from '@codemirror/language';
 import type { Application } from '#lib/app/application.svelte.ts';
+import { openFile } from '#lib/app/editor-resolver.ts';
 import { openExternalUrl, pickOpenPath, pickSavePath } from '#lib/app/native.ts';
 import { createPath, deletePaths, listDir, listFiles, nativeErrorMessage, pickFolder, readBytes, readText, renamePath, statPath, writeBytes } from '#lib/app/native-project.ts';
 import { DisposableStore, toDisposable, type Disposable } from '#lib/core/lifecycle/disposable.ts';
@@ -17,7 +18,9 @@ import { fits, parseSnippets, type Snippet } from '#lib/modules/snippets/snippet
 import { fileDocument, TEXT_FILE_TYPE } from '#lib/modules/text-files/index.ts';
 import { TextFileModel } from '#lib/modules/text-files/model.svelte.ts';
 import type { EditorDocument } from '#lib/workspace/documents/document-service.svelte.ts';
+import { languagesChanged, registerLanguages, type CodeLanguage } from '#lib/modules/text-files/code/languages.ts';
 import { matchGlob } from '../glob';
+import { contributedGrammars, GrammarSet, languageDetails, type LanguageConfiguration } from '../grammars';
 import { contributedLanguages, languageIdOf } from '../languages';
 import { compatibility, keybinding, localize, parseJsonc } from '../manifest';
 import * as registry from '../registry';
@@ -27,7 +30,8 @@ import { startNodeHost, startWebHost, type HostConnection, type HostKind } from 
 import { nodeAvailable, pickNode, resolveNode } from './node.svelte';
 import { textChange } from './text-change';
 import { isTrusted } from './trust';
-import type { CodeActionData, CodeLensData, CompletionData, DocumentData, DocumentLinkData, EditData, EditorData, Feature, FromHost, HostState, HoverData, InlayHintData, LocationData, RangeData, SemanticTokensData, SignatureData, SymbolData, ToHost } from './protocol';
+import { splitLabel } from '../codicons';
+import type { CodeActionData, CodeLensData, ColorData, CompletionData, DocumentData, DocumentLinkData, EditData, EditorData, Feature, FromHost, HostState, HoverData, InlayHintData, LocationData, RangeData, SemanticTokensData, SignatureData, SymbolData, ToHost } from './protocol';
 import { ExtensionViews, type HostLink } from './views.svelte';
 import { WhenBridge, type Subject } from './when-bridge';
 
@@ -147,6 +151,7 @@ export class ExtensionService {
 			)
 		);
 		d.add(registerLanguageFeatures(this.#snippetProvider()));
+		d.add(registerLanguages((path, own) => this.#language(path, own)));
 		// Extensions may clean up a file before it is written (format on save, final newline).
 		const before = app.documents.beforeSave;
 		const beforeSave = async (path: string) => {
@@ -183,6 +188,7 @@ export class ExtensionService {
 		d.add(
 			app.settings.onDidChange((e) => {
 				if (e.keys.includes('vscode.settings')) this.#broadcast({ type: 'state', state: { settings: this.#settings() } });
+				if (e.keys.includes('vscode.grammars')) languagesChanged();
 				if (e.keys.includes('vscode.disabledExtensions')) void (this.disabled.some((id) => this.#hostOf(id)) ? this.restart() : this.refresh());
 				if (e.keys.includes('vscode.trustedFolders') || e.keys.includes('vscode.askTrust')) this.#trustChanged();
 				if (e.keys.includes('vscode.nodePath')) {
@@ -233,6 +239,27 @@ export class ExtensionService {
 		return this.installed.filter((e) => this.isEnabled(e.id) && this.runnable(e.manifest));
 	}
 
+	/** Extensions whose manifest counts: also those that have no code, or none that runs here. */
+	#declaring(): InstalledExtension[] {
+		return this.installed.filter((e) => this.isEnabled(e.id));
+	}
+
+	// ---- highlighting ----------------------------------------------------------------
+
+	#grammars = new GrammarSet([], registry.readText);
+
+	/** The language of a file by an extension's grammar, where that is better than the editor's own. */
+	#language(path: string, own: CodeLanguage | undefined): CodeLanguage | undefined {
+		const mode = this.app.settings.get('vscode.grammars');
+		if (mode === 'off' || (own && !own.basic && mode !== 'always')) return undefined;
+		const id = this.#languageId(path);
+		const grammars = this.#grammars;
+		if (!grammars.has(id)) return undefined;
+		const { label, configuration } = languageDetails(this.#declaring(), id);
+		const read = async () => (configuration ? (parseJsonc(await registry.readText(configuration.extension, registry.normalize(configuration.path))) as LanguageConfiguration) : undefined);
+		return { id, label: label ?? own?.label ?? id, load: () => grammars.language(id, read, own?.load) };
+	}
+
 	/** Reads the installed extensions again and updates what they contribute. */
 	async refresh(): Promise<void> {
 		const list = await registry.list().catch((error) => {
@@ -250,6 +277,8 @@ export class ExtensionService {
 			}
 		}
 		for (const ext of localized) if (wanted.has(ext.id) && !this.#contributions.has(ext.id)) await this.#contribute(ext);
+		this.#grammars = new GrammarSet(contributedGrammars(this.#declaring()), registry.readText);
+		languagesChanged();
 		this.loaded = true;
 	}
 
@@ -348,6 +377,7 @@ export class ExtensionService {
 		await this.#loadSnippets(ext, contributes.snippets, store);
 		if (contributes.configuration) contributed.push('Settings');
 		if (Array.isArray(contributes.languages) && contributes.languages.length) contributed.push('Languages');
+		if (Array.isArray(contributes.grammars) && contributes.grammars.length) contributed.push('Highlighting');
 		if (Array.isArray(contributes.snippets) && contributes.snippets.length) contributed.push('Snippets');
 		this.#setStatus(ext.id, { contributed });
 	}
@@ -453,7 +483,7 @@ export class ExtensionService {
 	}
 
 	#declaredDefaults(): Record<string, unknown> {
-		return Object.assign({}, ...this.#enabled().map((e) => this.#defaults(e.manifest))) as Record<string, unknown>;
+		return Object.assign({}, ...this.#declaring().map((e) => this.#defaults(e.manifest)), ...this.#declaring().map((e) => this.#overrides(e.manifest))) as Record<string, unknown>;
 	}
 
 	/** Colors extensions declare, with their values per theme kind. */
@@ -475,13 +505,19 @@ export class ExtensionService {
 		return $state.snapshot(out) as Record<string, unknown>;
 	}
 
+	/** Defaults an extension changes for settings of others. Those for one language only (`[latex]`) are not used. */
+	#overrides(manifest: ExtensionManifest): Record<string, unknown> {
+		const value = manifest.contributes?.configurationDefaults;
+		return value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries($state.snapshot(value) as Record<string, unknown>).filter(([key]) => !key.startsWith('['))) : {};
+	}
+
 	#settings(): Record<string, unknown> {
 		const value = this.app.settings.get('vscode.settings');
 		return value && typeof value === 'object' && !Array.isArray(value) ? ($state.snapshot(value) as Record<string, unknown>) : {};
 	}
 
 	#languageId(path: string): string {
-		return languageIdOf(path, contributedLanguages(this.#enabled().map((e) => e.manifest)));
+		return languageIdOf(path, contributedLanguages(this.#declaring().map((e) => e.manifest)));
 	}
 
 	// ---- trust ----------------------------------------------------------------------
@@ -983,6 +1019,19 @@ export class ExtensionService {
 			lenses: async (path) => (await ask<CodeLensData[]>('codeLenses', path))?.map((l) => ({ ...l, run: l.command === undefined ? undefined : () => runStored(l.command!) })) ?? null,
 			hints: (path, range) => ask<InlayHintData[]>('inlayHints', path, undefined, range),
 			links: async (path) => (await ask<DocumentLinkData[]>('documentLinks', path))?.map((l) => ({ ...l, open: () => void this.#request(host, { type: 'provide', feature: 'openDocumentLink', argument: l.index, requestId: 0 }).catch((error: unknown) => this.app.reportError(error, 'The link could not be opened')) })) ?? null,
+			folds: (path) => ask<[number, number][]>('foldingRanges', path),
+			enclosing: (path, range) => ask<RangeData[]>('selectionRanges', path, undefined, range),
+			colors: async (path) => {
+				const part = (n: number) => Math.round(Math.min(1, Math.max(0, n)) * 255);
+				return (
+					(await ask<ColorData[]>('colors', path))?.map(({ range, color: [r, g, b, a], index }) => ({
+						range,
+						css: `rgb(${part(r)} ${part(g)} ${part(b)} / ${a})`,
+						hex: `#${[r, g, b].map((n) => part(n).toString(16).padStart(2, '0')).join('')}`,
+						change: (hex: string) => ask<EditData[]>('colorEdits', path, undefined, { index, color: [...[1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255), a] })
+					})) ?? null
+				);
+			},
 			highlights: async (path, position) => (await ask<{ range: RangeData }[]>('documentHighlights', path, position))?.map((h) => h.range) ?? null,
 			tokens: (path) => ask<SemanticTokensData>('semanticTokens', path),
 			definition: async (path, position, which) => (await ask<LocationData[]>(which, path, position)) ?? [],
@@ -1146,9 +1195,8 @@ export class ExtensionService {
 				this.#statusItems.get(item.id)?.dispose();
 				this.#statusItems.delete(item.id);
 				if (item.visible) {
-					// "$(icon)" codicons have no CreaCore icon; their names are dropped.
-					const text = item.text.replace(/\$\([^)]+\)\s*/g, '').trim();
-					if (text) this.#statusItems.set(item.id, app.statusBar.register({ id: `vscode.${item.id}`, alignment: item.left ? 'left' : 'right', priority: item.priority, text: () => text, tooltip: item.tooltip ? () => item.tooltip! : undefined, command: item.command, args: item.args }));
+					const { icon, text } = splitLabel(item.text);
+					if (text || icon) this.#statusItems.set(item.id, app.statusBar.register({ id: `vscode.${item.id}`, alignment: item.left ? 'left' : 'right', priority: item.priority, icon, text: () => text, tooltip: item.tooltip ? () => item.tooltip! : undefined, command: item.command, args: item.args }));
 				}
 				return undefined;
 			}
@@ -1171,6 +1219,11 @@ export class ExtensionService {
 					const view = codeView(app.editorArea.activeViewId);
 					const body = (commandArgs?.[0] as { snippet?: string } | undefined)?.snippet;
 					if (view && body) insertSnippet(view, body, app.editorArea.activeDocument?.resource);
+					return undefined;
+				}
+				if (command === 'vscode.open' || command === 'vscode.openWith') {
+					// Its own editor for the file is not available: CreaCore's opens it.
+					await this.#openFor(commandArgs?.[0], commandArgs?.[command === 'vscode.open' ? 1 : 2]);
 					return undefined;
 				}
 				const mapped = BUILTIN_COMMANDS[command] ?? command;
@@ -1278,7 +1331,7 @@ export class ExtensionService {
 					.map((f) => `${root.replace(/[\\/]$/, '')}${sep}${f.replace(/\//g, sep)}`);
 			}
 			case 'languages':
-				return [...new Set(['plaintext', 'typescript', 'typescriptreact', 'javascript', 'javascriptreact', 'json', 'jsonc', 'html', 'css', 'scss', 'less', 'markdown', 'python', 'rust', 'go', 'java', 'c', 'cpp', 'csharp', 'php', 'ruby', 'shellscript', 'yaml', 'xml', 'sql', 'svelte', 'vue', ...contributedLanguages(this.#enabled().map((e) => e.manifest)).map((l) => l.id)])];
+				return [...new Set(['plaintext', 'typescript', 'typescriptreact', 'javascript', 'javascriptreact', 'json', 'jsonc', 'html', 'css', 'scss', 'less', 'markdown', 'python', 'rust', 'go', 'java', 'c', 'cpp', 'csharp', 'php', 'ruby', 'shellscript', 'yaml', 'xml', 'sql', 'svelte', 'vue', ...contributedLanguages(this.#declaring().map((e) => e.manifest)).map((l) => l.id)])];
 			case 'fs.readFile':
 				return Array.from(new Uint8Array(await readBytes(str(0))));
 			case 'fs.writeFile':
@@ -1332,6 +1385,31 @@ export class ExtensionService {
 		const popup = { done, report: (p: { fraction?: number; message?: string }) => report(p) };
 		this.#progressPopups.set(id, popup);
 		return popup;
+	}
+
+	/** `vscode.open`: a web address, or a file, beside the active editor when asked. */
+	async #openFor(target: unknown, options: unknown): Promise<void> {
+		const { scheme, fsPath, external } = (target ?? {}) as { scheme?: string; fsPath?: string; external?: string };
+		if (scheme && scheme !== 'file') {
+			if (external && /^(https?|mailto):/i.test(external)) await openExternalUrl(external);
+			return;
+		}
+		const path = typeof target === 'string' ? target : fsPath;
+		if (!path) return;
+		const area = this.app.editorArea;
+		const { viewColumn, preserveFocus } = (typeof options === 'object' && options ? options : { viewColumn: options }) as { viewColumn?: number; preserveFocus?: boolean };
+		const before = area.activeViewId;
+		const known = new Set(area.viewIds);
+		if (!(await openFile(this.app, path))) return;
+		const view = area.activeViewId;
+		// Next to what was open, once: a tab the user moved stays where it is.
+		if (view && before && !known.has(view) && (viewColumn === -2 || Number(viewColumn) > 1)) {
+			const panel = area.api.getPanel(view);
+			const other = area.api.groups.find((g) => g !== area.api.getPanel(before)?.group);
+			if (panel && other) panel.api.moveTo({ group: other });
+			else area.moveToNewGroup(view);
+		}
+		if (preserveFocus && before && before !== view) area.activate(before);
 	}
 
 	#viewOf(path: string) {
@@ -1459,7 +1537,7 @@ export class ExtensionService {
 const plainArguments = (args: unknown[]): unknown[] => JSON.parse(JSON.stringify(args.map((a) => a ?? null))) as unknown[];
 
 /** Features where a new question makes the one before it pointless. */
-const REPLACED = new Set<Feature>(['completion', 'hover', 'signatureHelp', 'documentHighlights', 'codeLenses', 'inlayHints', 'documentLinks', 'semanticTokens']);
+const REPLACED = new Set<Feature>(['completion', 'hover', 'signatureHelp', 'documentHighlights', 'codeLenses', 'inlayHints', 'documentLinks', 'semanticTokens', 'foldingRanges', 'colors', 'selectionRanges']);
 
 /** File endings for text an extension opens without a name, so it is colored. */
 const EXTENSION_OF: Record<string, string> = { json: '.json', jsonc: '.json', markdown: '.md', typescript: '.ts', javascript: '.js', html: '.html', css: '.css', python: '.py', rust: '.rs', java: '.java', xml: '.xml', yaml: '.yaml', sql: '.sql', shellscript: '.sh', svelte: '.svelte', diff: '.diff', csharp: '.cs', cpp: '.cpp', c: '.c', go: '.go', php: '.php', toml: '.toml', plaintext: '.txt' };
@@ -1491,6 +1569,8 @@ const BUILTIN_COMMANDS: Record<string, string> = {
 	'workbench.action.terminal.new': 'terminal.new',
 	'revealFileInOS': 'file.revealInFileManager',
 	'workbench.actions.view.problems': 'editor.showProblems',
+	'editor.action.smartSelect.expand': 'editor.expandSelection',
+	'editor.action.smartSelect.shrink': 'editor.shrinkSelection',
 	'workbench.action.gotoSymbol': 'editor.goToSymbol',
 	'workbench.action.showAllSymbols': 'editor.goToWorkspaceSymbol',
 	'workbench.action.gotoLine': 'editor.goToLine'

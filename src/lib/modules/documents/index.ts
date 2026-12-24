@@ -6,6 +6,13 @@ import { basename, samePath } from '#lib/core/paths/paths.ts';
 import type { DocumentInit } from '#lib/workspace/documents/document-service.svelte.ts';
 import { DocumentModel, OFFICE_EXTENSIONS, PDF_EXTENSIONS } from './document-model.svelte';
 
+declare module '#lib/core/settings/settings-service.ts' {
+	interface SettingValues {
+		/** Show a PDF again when another program wrote it. */
+		'documents.autoReload': boolean;
+	}
+}
+
 export const PDF_VIEWER = 'documents.pdf';
 export const OFFICE_VIEWER = 'documents.office';
 
@@ -68,6 +75,18 @@ export const documentsModule: ModuleDefinition = {
 	register(ctx) {
 		const { app, subscriptions: subs } = ctx;
 		const viewer = () => import('./DocumentViewer.svelte');
+		subs.add(
+			app.settings.register([
+				{
+					key: 'documents.autoReload',
+					title: 'Reload Changed PDFs',
+					description: 'Shows an open PDF again when another program writes it, such as a LaTeX build. PDFs with unsaved changes stay as they are.',
+					category: 'Documents',
+					type: 'boolean',
+					default: true
+				}
+			])
+		);
 		subs.add(
 			app.events.on('document:closed', () => {
 				const held = new Set(app.documents.all().map((d) => d.model));

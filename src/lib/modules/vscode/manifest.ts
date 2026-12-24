@@ -15,6 +15,8 @@ export const SUPPORTED_CONTRIBUTIONS: Record<string, string> = {
 	configuration: 'Settings (read by the extension, edited as JSON)',
 	menus: 'Menus and buttons for files, the editor and its views',
 	languages: 'Languages (file types for its language features)',
+	grammars: 'Highlighting',
+	configurationDefaults: 'Setting defaults',
 	snippets: 'Snippets',
 	colors: 'Colors of what it draws',
 	views: 'Views',

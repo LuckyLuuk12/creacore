@@ -32,7 +32,7 @@ describe('VS Code extensions', () => {
 		expect(compatibility({ ...base, contributes: { themes: [] } }).support).toBe('full');
 		expect(compatibility({ ...base, main: './out/a.js', contributes: { commands: [] } })).toMatchObject({ support: 'none', code: 'node' });
 		expect(compatibility({ ...base, main: './a.js', contributes: { themes: [] } }).support).toBe('partial');
-		expect(compatibility({ ...base, browser: './web.js', contributes: { commands: [], grammars: [] } })).toMatchObject({ support: 'partial', unsupported: ['grammars'] });
+		expect(compatibility({ ...base, browser: './web.js', contributes: { commands: [], debuggers: [] } })).toMatchObject({ support: 'partial', unsupported: ['debuggers'] });
 		expect(compatibility({ ...base, browser: './web.js' }).support).toBe('full');
 	});
 

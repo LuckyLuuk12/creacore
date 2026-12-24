@@ -13,6 +13,7 @@ import { createUi } from './ui';
 import type {
 	CodeActionData,
 	CodeLensData,
+	ColorData,
 	CompletionData,
 	DecorationItem,
 	DecorationStyle,
@@ -40,6 +41,7 @@ import {
 	CancellationTokenSource,
 	classes,
 	CodeActionKind,
+	Color,
 	CompletionList,
 	Disposable,
 	DocumentSymbol,
@@ -126,6 +128,11 @@ const keyOf = (path: string) => {
 };
 
 const errorText = (error: unknown) => (error instanceof Error ? (error.stack ?? error.message) : String(error));
+
+/** VS Code gives a Buffer for a file, and extensions call `toString()` on it for the text. */
+function asBuffer(bytes: Uint8Array): Uint8Array {
+	return Object.defineProperty(bytes, 'toString', { value: () => new TextDecoder().decode(bytes) });
+}
 
 export function createHost(env: HostEnvironment) {
 	const { post } = env;
@@ -534,8 +541,8 @@ export function createHost(env: HostEnvironment) {
 		});
 	}
 
-	const DRAWN: Record<string, Feature | undefined> = { codeLenses: 'codeLenses', inlayHints: 'inlayHints', documentLinks: 'documentLinks', semanticTokens: 'semanticTokens' };
-	const CHANGE_EVENTS = ['onDidChangeCodeLenses', 'onDidChangeInlayHints', 'onDidChangeSemanticTokens'];
+	const DRAWN: Record<string, Feature | undefined> = { codeLenses: 'codeLenses', inlayHints: 'inlayHints', documentLinks: 'documentLinks', semanticTokens: 'semanticTokens', foldingRanges: 'foldingRanges', colors: 'colors' };
+	const CHANGE_EVENTS = ['onDidChangeFoldingRanges', 'onDidChangeCodeLenses', 'onDidChangeInlayHints', 'onDidChangeSemanticTokens'];
 
 	/** Commands with their original arguments; the app refers to them by number. */
 	const stored = new Map<number, { group: string; command: string; args: unknown[] }>();
@@ -581,6 +588,7 @@ export function createHost(env: HostEnvironment) {
 
 	let lastCompletion: { registration: Registration; item: unknown }[] = [];
 	let lastActions: { registration: Registration; action: unknown }[] = [];
+	let lastColors: { registration: Registration; range: Range }[] = [];
 	let lastLinks: { registration: Registration; link: unknown }[] = [];
 	/** Requests being answered, so the app can say it no longer needs one. */
 	const running = new Map<number, CancellationTokenSource>();
@@ -780,6 +788,38 @@ export function createHost(env: HostEnvironment) {
 				else if (target.scheme === 'file') await call('openFile', target.fsPath);
 				else await call('openExternal', target.toString());
 				return true;
+			}
+			case 'foldingRanges': {
+				const lists = await Promise.all(matching('foldingRanges').map((r) => attempt<{ start: number; end: number }[]>(r, 'provideFoldingRanges', doc, {}, token)));
+				if (token.isCancellationRequested) return null;
+				return lists.flatMap((l) => l ?? []).slice(0, 5000).map((f): [number, number] => [f.start, f.end]);
+			}
+			case 'colors': {
+				const lists = await Promise.all(matching('colors').map(async (r) => ({ r, found: await attempt<{ range: Range; color: Color }[]>(r, 'provideDocumentColors', doc, token) })));
+				if (token.isCancellationRequested) return null;
+				const all = lists.flatMap(({ r, found }) => (found ?? []).map((c) => ({ registration: r, ...c }))).slice(0, 2000);
+				lastColors = all;
+				return all.map(({ range, color }, index): ColorData => ({ range: rangeData(range), color: [color.red, color.green, color.blue, color.alpha], index }));
+			}
+			case 'colorEdits': {
+				const asked = request.argument as { index: number; color: [number, number, number, number] } | undefined;
+				const entry = asked && lastColors[asked.index];
+				if (!entry || !doc) return null;
+				const shown = await attempt<{ label: string; textEdit?: TextEdit; additionalTextEdits?: TextEdit[] }[]>(entry.registration, 'provideColorPresentations', new Color(...asked.color), { document: doc, range: entry.range }, token);
+				const first = shown?.[0];
+				if (!first) return null;
+				return [first.textEdit ?? new TextEdit(entry.range, first.label), ...(first.additionalTextEdits ?? [])].map((e): EditData => ({ path: doc.fileName, range: rangeData(e.range), newText: e.newText }));
+			}
+			case 'selectionRanges': {
+				const asked = request.argument as RangeData;
+				for (const r of matching('selectionRanges')) {
+					type Step = { range: Range; parent?: Step };
+					let step = (await attempt<Step[]>(r, 'provideSelectionRanges', doc, [new Position(asked[2], asked[3])], token))?.[0] as Step | undefined;
+					const out: RangeData[] = [];
+					for (; step && out.length < 200; step = step.parent) out.push(rangeData(step.range));
+					if (out.length) return out;
+				}
+				return null;
 			}
 			case 'semanticTokens': {
 				for (const r of matching('semanticTokens')) {
@@ -1174,7 +1214,7 @@ export function createHost(env: HostEnvironment) {
 	}
 
 	const appFs: HostFileSystem = {
-		readFile: async (path) => new Uint8Array(await call<number[]>('fs.readFile', path)),
+		readFile: async (path) => asBuffer(new Uint8Array(await call<number[]>('fs.readFile', path))),
 		writeFile: (path, data) => call('fs.writeFile', path, Array.from(data)),
 		stat: (path) => call<FileStatData>('fs.stat', path),
 		readDirectory: (path) => call<[string, number][]>('fs.readDirectory', path),
@@ -1607,6 +1647,9 @@ export function createHost(env: HostEnvironment) {
 				registerCodeActionsProvider: (s: unknown, p: unknown) => registerProvider(id, 'codeActions', s, p),
 				registerCodeLensProvider: (s: unknown, p: unknown) => registerProvider(id, 'codeLenses', s, p),
 				registerInlayHintsProvider: (s: unknown, p: unknown) => registerProvider(id, 'inlayHints', s, p),
+				registerFoldingRangeProvider: (s: unknown, p: unknown) => registerProvider(id, 'foldingRanges', s, p),
+				registerColorProvider: (s: unknown, p: unknown) => registerProvider(id, 'colors', s, p),
+				registerSelectionRangeProvider: (s: unknown, p: unknown) => registerProvider(id, 'selectionRanges', s, p),
 				registerDocumentLinkProvider: (s: unknown, p: unknown) => registerProvider(id, 'documentLinks', s, p),
 				registerDocumentSemanticTokensProvider(s: unknown, p: unknown, legend: Registration['legend']) {
 					const registration = registerProvider(id, 'semanticTokens', s, p);
@@ -1758,7 +1801,7 @@ export function createHost(env: HostEnvironment) {
 		const api = soft(
 			'vscode',
 			{
-				version: '1.95.0',
+				version: '1.114.0',
 				window,
 				workspace,
 				languages,

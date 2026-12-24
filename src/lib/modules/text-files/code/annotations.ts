@@ -4,11 +4,12 @@
  * at the cursor. Asked for a moment after typing stops, and again when a
  * provider says it has something new.
  */
+import { foldService } from '@codemirror/language';
 import { RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from '@codemirror/view';
-import { askAll, onProvidersChanged, positionOf, providersFor, rangeOffsets, type CodeHint, type CodeLens, type CodeLink, type CodeRange, type CodeTokens } from './features.svelte';
+import { askAll, onProvidersChanged, positionOf, providersFor, rangeOffsets, type CodeColor, type CodeHint, type CodeLens, type CodeLink, type CodeRange, type CodeTokens } from './features.svelte';
 
-type Layer = 'lenses' | 'hints' | 'links' | 'tokens' | 'highlights';
+type Layer = 'lenses' | 'hints' | 'links' | 'tokens' | 'highlights' | 'colors';
 
 const setLayer = StateEffect.define<{ layer: Layer; value: DecorationSet }>();
 
@@ -25,8 +26,63 @@ function layerField(layer: Layer) {
 	});
 }
 
-const LAYERS: Layer[] = ['lenses', 'hints', 'links', 'tokens', 'highlights'];
+const LAYERS: Layer[] = ['lenses', 'hints', 'links', 'tokens', 'highlights', 'colors'];
 const fields = Object.fromEntries(LAYERS.map((l) => [l, layerField(l)])) as Record<Layer, ReturnType<typeof layerField>>;
+
+// ---- folding ---------------------------------------------------------------------------------
+
+interface Fold {
+	from: number;
+	to: number;
+}
+const setFolds = StateEffect.define<Fold[]>();
+const foldField = StateField.define<Fold[]>({
+	create: () => [],
+	update(value, tr) {
+		for (const e of tr.effects) if (e.is(setFolds)) return e.value;
+		return tr.docChanged && value.length ? value.map((f) => ({ from: tr.changes.mapPos(f.from), to: tr.changes.mapPos(f.to) })) : value;
+	}
+});
+const providedFolds = foldService.of((state, start, end) => state.field(foldField, false)?.find((f) => f.from >= start && f.from <= end && f.to > end) ?? null);
+
+/** For the arrows beside the lines: whether what can be folded changed without the text. */
+export const foldingChanged = (update: ViewUpdate) => update.startState.field(foldField, false) !== update.state.field(foldField, false);
+
+function foldsOf(state: EditorState, lines: [number, number][]): Fold[] {
+	const { doc } = state;
+	return lines.flatMap(([first, last]) => (last > first && first >= 0 && last < doc.lines ? [{ from: doc.line(first + 1).to, to: doc.line(last + 1).to }] : []));
+}
+
+// ---- colors in the text ------------------------------------------------------------------------
+
+class ColorWidget extends WidgetType {
+	constructor(readonly color: CodeColor) {
+		super();
+	}
+	override eq(other: ColorWidget) {
+		return this === other;
+	}
+	toDOM(view: EditorView) {
+		const swatch = document.createElement('input');
+		swatch.type = 'color';
+		swatch.className = 'cc-swatch';
+		swatch.value = this.color.hex;
+		swatch.disabled = view.state.readOnly;
+		swatch.style.setProperty('--color', this.color.css);
+		swatch.setAttribute('aria-label', 'Change the color');
+		const { doc } = view.state;
+		swatch.addEventListener('change', async () => {
+			const edits = await this.color.change(swatch.value).catch(() => null);
+			// The answer is about the text as it was.
+			if (!edits?.length || view.state.doc !== doc || view.state.readOnly) return;
+			view.dispatch({ changes: edits.map((e) => ({ ...rangeOffsets(doc, e.range), insert: e.newText })), userEvent: 'input' });
+		});
+		return swatch;
+	}
+	override ignoreEvent() {
+		return true;
+	}
+}
 
 /** "$(icon) text" without the icon, which CreaCore has no picture for. */
 const plain = (text: string) => text.replace(/\$\([^)]*\)\s*/g, '').trim();
@@ -213,6 +269,7 @@ export function annotations(getPath: () => string | undefined): Extension {
 				const { doc } = this.view.state;
 				if (!providersFor(path).length) {
 					for (const layer of LAYERS) this.#show(layer, Decoration.none);
+					if (this.view.state.field(foldField).length) this.view.dispatch({ effects: setFolds.of([]) });
 					return;
 				}
 				/** Asks for one layer and draws it, unless the text moved on in the meantime. */
@@ -222,7 +279,15 @@ export function annotations(getPath: () => string | undefined): Extension {
 					this.#show(name, draw(found));
 				};
 				const all: CodeRange = [0, 0, doc.lines - 1, doc.line(doc.lines).length];
+				const folds = async () => {
+					const found = (await askAll(path, (p) => p.folds?.(path))).flat();
+					if (mine !== this.#asked || this.view.state.doc !== doc) return;
+					const next = foldsOf(this.view.state, found);
+					if (next.length || this.view.state.field(foldField).length) this.view.dispatch({ effects: setFolds.of(next) });
+				};
 				await Promise.all([
+					folds(),
+					layer<CodeColor>('colors', (p) => p.colors?.(path), (c) => Decoration.set(c.slice(0, 2000).map((x) => Decoration.widget({ widget: new ColorWidget(x), side: -1 }).range(rangeOffsets(this.view.state.doc, x.range).from)), true)),
 					layer<CodeLens>('lenses', (p) => p.lenses?.(path), (l) => lensSet(this.view.state, l)),
 					layer<CodeHint>('hints', (p) => p.hints?.(path, all), (h) => hintSet(this.view.state, h)),
 					layer<CodeLink>('links', (p) => p.links?.(path), (l) => {
@@ -255,6 +320,8 @@ export function annotations(getPath: () => string | undefined): Extension {
 	);
 	return [
 		...LAYERS.map((l) => fields[l]),
+		foldField,
+		providedFolds,
 		plugin,
 		EditorView.domEventHandlers({
 			mousedown(event, view) {
@@ -277,6 +344,8 @@ export function annotations(getPath: () => string | undefined): Extension {
 			'.cc-lens button': { all: 'unset', cursor: 'pointer' },
 			'.cc-lens button:hover, .cc-lens button:focus-visible': { color: 'var(--cc-accent)', textDecoration: 'underline' },
 			'.cc-inlay': { fontSize: '0.85em', color: 'var(--cc-fg-muted)', background: 'var(--cc-bg-hover)', borderRadius: '3px', padding: '0 3px' },
+			'.cc-swatch': { appearance: 'none', width: '0.8em', height: '0.8em', margin: '0 0.25em 0 0', padding: '0', border: '1px solid var(--cc-border-strong, var(--cc-border))', borderRadius: '2px', background: 'var(--color)', verticalAlign: 'baseline', cursor: 'pointer' },
+			'.cc-swatch::-webkit-color-swatch-wrapper, .cc-swatch::-webkit-color-swatch': { display: 'none' },
 			'.cc-code-link': { textDecoration: 'underline', textUnderlineOffset: '2px' },
 			'.cc-occurrence': { background: 'var(--cc-editor-match)', borderRadius: '2px' },
 			...Object.fromEntries([...new Set(Object.values(TOKEN_COLORS))].map((c) => [`.cc-token-${c}, .cc-token-${c} span`, { color: `var(--cc-syntax-${c}) !important` }]))

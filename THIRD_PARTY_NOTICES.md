@@ -20,3 +20,13 @@ LICENSE file for the full text.
 
 Archives are browsed with the [zip](https://github.com/zip-rs/zip2) crate,
 MIT License.
+
+## TextMate grammars
+
+Highlighting from extensions uses
+[vscode-textmate](https://github.com/microsoft/vscode-textmate) and
+[vscode-oniguruma](https://github.com/microsoft/vscode-oniguruma), MIT
+License, Copyright Microsoft Corporation. Grammars that extensions refer to
+come from [tm-grammars](https://github.com/shikijs/textmate-grammars-themes),
+MIT License; the source and license of each grammar are in that package's
+NOTICE file.

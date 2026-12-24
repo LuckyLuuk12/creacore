@@ -131,7 +131,7 @@ an extension that uses something missing must not break the app.
 - `cargo build` alone embeds a stub host script; `bun run dev` and
   `bun run build` (and so `tauri dev` and `tauri build`) build the real
   one first.
-- Not yet: grammars, debugging, tasks, the source control API, notebooks,
+- Grammars came later (0066). Not yet: debugging, tasks, the source control API, notebooks,
   custom editors, terminals an extension draws itself, secrets kept after
   closing, and editors other than the active one. Settings in a folder's
   `.vscode` are left out on purpose: they could point an extension at a

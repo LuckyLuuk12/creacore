@@ -24,6 +24,7 @@
 	import PdfPageOverlay from './pdf/PdfPageOverlay.svelte';
 	import { PdfSelection, pdfTools, type PdfTool } from './pdf/tools.svelte';
 	import './pdf/annotation-layer.css';
+	import { dirname, samePath } from '#lib/core/paths/paths.ts';
 	import { isTauri } from '#lib/core/platform/platform.ts';
 
 	/**
@@ -380,6 +381,31 @@
 		editor.document.dirty = model.dirty;
 		await app.documents.restamp(editor.document);
 	}
+
+	// Another program wrote the PDF again: show that, unless there are changes here.
+	$effect(() => {
+		const { path } = model;
+		const folder = dirname(path);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const look = async (tries = 0) => {
+			const { document } = editor;
+			if (model.dirty || !model.pdf || !app.settings.get('documents.autoReload')) return;
+			const now = await app.documents.stampOf?.(path).catch(() => undefined);
+			if (!now || !document.stamp || now === document.stamp) return;
+			const complete = await model.refresh().catch(() => false);
+			if (complete) await app.documents.restamp(document);
+			else if (tries < 10) timer = setTimeout(() => void look(tries + 1), 500);
+		};
+		const changes = app.project.onDidChangeFiles((folders) => {
+			if (!folders.some((f) => samePath(f, folder))) return;
+			clearTimeout(timer);
+			timer = setTimeout(() => void look(), 400);
+		});
+		return () => {
+			clearTimeout(timer);
+			changes.dispose();
+		};
+	});
 
 	async function openExternally() {
 		try {

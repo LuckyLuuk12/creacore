@@ -97,6 +97,9 @@
 		"tesseract.js": "^7.0.0",
 		"tesseract.js-core": "7.0.0",
 		"three": "^0.187.0",
+		"tm-grammars": "^1.34.1",
+		"vscode-oniguruma": "^2.0.1",
+		"vscode-textmate": "^9.4.1",
 		"yaml": "^2.9.1"
 	},
 	"devDependencies": {

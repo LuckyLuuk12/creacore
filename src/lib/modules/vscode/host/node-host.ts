@@ -88,7 +88,8 @@ Module._load = function (request: string, parent: { filename?: string } | undefi
 };
 
 const fileSystem: HostFileSystem = {
-	readFile: async (p) => new Uint8Array(await fsp.readFile(p)),
+	// A Buffer, as VS Code gives here: extensions call `toString()` on it for the text.
+	readFile: (p) => fsp.readFile(p),
 	writeFile: (p, data) => fsp.writeFile(p, data),
 	async stat(p) {
 		const s = await fsp.stat(p);

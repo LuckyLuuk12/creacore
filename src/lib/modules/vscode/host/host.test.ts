@@ -58,6 +58,36 @@ describe('VS Code extension host API', () => {
 		expect(last.ranges[0].hover).toBe('Latest');
 	});
 
+	it('gives files as something whose text can be read, as VS Code does', async () => {
+		let title = '';
+		await start(
+			async (vscode: Vscode) => {
+				title = JSON.parse((await vscode.workspace.fs.readFile(vscode.Uri.file('/ext/a.json'))).toString()).title;
+			},
+			{ 'fs.readFile': () => [...new TextEncoder().encode('{"title":"é"}')] }
+		);
+		await settle();
+		expect(title).toBe('é');
+	});
+
+	it('asks for folds, colors with their edits, and what is around the cursor', async () => {
+		const { ask } = await start((vscode: Vscode) => {
+			vscode.languages.registerFoldingRangeProvider('toml', { provideFoldingRanges: () => [new vscode.FoldingRange(0, 1)] });
+			vscode.languages.registerColorProvider('toml', {
+				provideDocumentColors: () => [new vscode.ColorInformation(new vscode.Range(0, 9, 0, 12), new vscode.Color(1, 0, 0, 1))],
+				provideColorPresentations: (color: Any) => [new vscode.ColorPresentation(`rgb(${color.red},${color.green},${color.blue})`)]
+			});
+			vscode.languages.registerSelectionRangeProvider('toml', {
+				provideSelectionRanges: () => [new vscode.SelectionRange(new vscode.Range(0, 0, 0, 5), new vscode.SelectionRange(new vscode.Range(0, 0, 0, 13)))]
+			});
+		});
+		const provide = (feature: string, argument?: unknown) => ask({ type: 'provide', feature, path: PATH, argument });
+		expect(await provide('foldingRanges')).toEqual([[0, 1]]);
+		expect(await provide('colors')).toEqual([{ range: [0, 9, 0, 12], color: [1, 0, 0, 1], index: 0 }]);
+		expect(await provide('colorEdits', { index: 0, color: [0, 1, 0, 1] })).toEqual([{ path: PATH, range: [0, 9, 0, 12], newText: 'rgb(0,1,0)' }]);
+		expect(await provide('selectionRanges', [0, 2, 0, 2])).toEqual([[0, 0, 0, 5], [0, 0, 0, 13]]);
+	});
+
 	it('gives rows of a tree and runs their commands', async () => {
 		const ran: unknown[] = [];
 		const { ask } = await start((vscode: Vscode) => {

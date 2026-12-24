@@ -19,6 +19,7 @@
 	import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete';
 	import { getApp } from '#lib/app/app-context.ts';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
+	import { foldingChanged } from './code/annotations';
 	import { languageOf } from './code/languages';
 	import { codeTheme } from './code/theme';
 	import { registerCodeView } from './code/views';
@@ -98,7 +99,7 @@
 	}
 
 	function gutterExtension(): Extension {
-		return [config.lineNumbers ? [lineNumbers(), config.activeLine ? highlightActiveLineGutter() : []] : [], config.folding ? foldGutter() : []];
+		return [config.lineNumbers ? [lineNumbers(), config.activeLine ? highlightActiveLineGutter() : []] : [], config.folding ? foldGutter({ foldingChanged }) : []];
 	}
 
 	function featureExtension(): Extension {
@@ -263,7 +264,7 @@
 			if (cancelled) return;
 			languageExtension = extension;
 			view?.dispatch({ effects: compartments.language.reconfigure(extension) });
-		});
+		}).catch((error: unknown) => app.log.warn(`The colors for ${lang.label} could not be loaded: ${String(error)}`));
 		return () => (cancelled = true);
 	});
 

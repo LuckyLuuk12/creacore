@@ -19,6 +19,7 @@ import { TextFileModel } from '../model.svelte';
 import { activeCodeView, codeView } from './views';
 import { askAll, diagnostics, offsetOf, quickFix, positionOf, providersFor, rangeOffsets, type CodeEdit, type CodeLocation, type CodeSymbol } from './features.svelte';
 import type { EditorView } from '@codemirror/view';
+import type { EditorSelection } from '@codemirror/state';
 
 declare module '#lib/core/settings/settings-service.ts' {
 	interface SettingValues {
@@ -246,6 +247,36 @@ function targetOf(app: Application, viewId?: unknown, position?: unknown) {
 	if (!view) return undefined;
 	const pos = typeof position === 'number' ? position : view.state.selection.main.head;
 	return { view, path, pos, position: positionOf(view.state.doc, pos) };
+}
+
+/** Selections before each Expand Selection, for Shrink Selection. */
+const expanded = new WeakMap<EditorView, { now: EditorSelection; before: EditorSelection[] }>();
+
+/** Selects what is around the selection: by a language extension's rules, else by the syntax. */
+async function expandSelection(app: Application): Promise<void> {
+	const t = targetOf(app);
+	if (!t) return;
+	const { view } = t;
+	const { state } = view;
+	const { from, to } = state.selection.main;
+	const steps = t.path ? (await askAll(t.path, (p) => p.enclosing?.(t.path!, [...positionOf(state.doc, from), ...positionOf(state.doc, to)]))).flat() : [];
+	if (view.state !== state) return;
+	const wider = steps.map((r) => rangeOffsets(state.doc, r)).find((r) => r.from <= from && r.to >= to && (r.from < from || r.to > to));
+	if (wider) view.dispatch({ selection: { anchor: wider.from, head: wider.to } });
+	else (await import('@codemirror/commands')).selectParentSyntax(view);
+	if (view.state.selection.eq(state.selection)) return;
+	const known = expanded.get(view);
+	const before = known?.now.eq(state.selection) ? known.before : [];
+	expanded.set(view, { now: view.state.selection, before: [...before, state.selection] });
+}
+
+function shrinkSelection(app: Application): void {
+	const view = activeCodeView(app);
+	const known = view && expanded.get(view);
+	const last = known?.now.eq(view!.state.selection) ? known.before.pop() : undefined;
+	if (!view || !known || !last) return;
+	view.dispatch({ selection: last });
+	known.now = last;
 }
 
 /** Copies (or cuts) the selected text; without a selection the whole line, as the keys do. */
@@ -564,6 +595,8 @@ export function registerEditorCommands(ctx: ModuleContext, typeIds: string[]): D
 		},
 		{ id: 'editor.refactor', title: 'Refactor…', keybinding: 'Mod+Shift+R', when, handler: () => codeActions(app, undefined, undefined, 'refactor') },
 		{ id: 'editor.organizeImports', title: 'Organize Imports', keybinding: 'Shift+Alt+O', when, handler: () => codeActions(app, undefined, undefined, 'source.organizeImports') },
+		{ id: 'editor.expandSelection', title: 'Expand Selection', keybinding: 'Shift+Alt+ArrowRight', when, handler: () => expandSelection(app) },
+		{ id: 'editor.shrinkSelection', title: 'Shrink Selection', keybinding: 'Shift+Alt+ArrowLeft', when, handler: () => shrinkSelection(app) },
 		{ id: 'editor.cut', title: 'Cut', when, hideFromPalette: true, handler: () => clip(app, true) },
 		{ id: 'editor.copy', title: 'Copy', when, hideFromPalette: true, handler: () => clip(app, false) },
 		{

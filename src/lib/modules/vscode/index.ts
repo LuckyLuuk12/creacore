@@ -17,6 +17,8 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'vscode.askTrust': boolean;
 		/** Folders they may work with, everything in them included. */
 		'vscode.trustedFolders': string[];
+		/** When the highlighting of extensions is used. */
+		'vscode.grammars': 'better' | 'always' | 'off';
 	}
 }
 
@@ -45,7 +47,20 @@ export const vscodeParts: ModuleParts = {
 				{ key: 'vscode.disabledExtensions', title: 'Turned Off Extensions', description: 'Installed extensions that are off, by id.', category, type: 'json', default: [] },
 				{ key: 'vscode.nodePath', title: 'Node.js for Extensions', description: 'The node executable that runs extensions which need Node.js (most language extensions). Empty: the newest Node.js found on this computer. Such extensions get full access to your files.', category, type: 'string', default: '' },
 				{ key: 'vscode.askTrust', title: 'Ask Before Extensions Use a Folder', description: 'Extensions with Node.js can run programs and settings that a folder brings along. With this on, they start in a folder only after you said that you trust it.', category, type: 'boolean', default: true },
-				{ key: 'vscode.trustedFolders', title: 'Trusted Folders', description: 'Folders that extensions with Node.js may work with, everything in them included.', category, type: 'json', default: [] }
+				{ key: 'vscode.trustedFolders', title: 'Trusted Folders', description: 'Folders that extensions with Node.js may work with, everything in them included.', category, type: 'json', default: [] },
+				{
+					key: 'vscode.grammars',
+					title: 'Highlighting From Extensions',
+					description: 'Where the highlighting that extensions bring is used. CreaCore reads some languages fully itself, which also helps folding and going to symbols.',
+					category,
+					type: 'enum',
+					default: 'better',
+					options: [
+						{ value: 'better', label: 'Where CreaCore has none, or only a rough one' },
+						{ value: 'always', label: 'Always' },
+						{ value: 'off', label: 'Never' }
+					]
+				}
 			])
 		);
 		subs.add(

@@ -140,6 +140,19 @@ export class DocumentModel {
 		return this.load();
 	}
 
+	/**
+	 * Shows a PDF that another program wrote again (LaTeX, an export), keeping
+	 * the place. False while it is not complete: it is asked again later.
+	 */
+	async refresh(): Promise<boolean> {
+		if (this.converted || this.dirty || this.busy || !this.pdf) return true;
+		const bytes = new Uint8Array(await readBytes(this.path));
+		if (!new TextDecoder('latin1').decode(bytes.subarray(-1024)).includes('%%EOF')) return false;
+		// Busy: nothing can be edited until the new file is there.
+		await this.#busy(() => (this.#loading = this.#load()));
+		return true;
+	}
+
 	async #load(): Promise<void> {
 		this.error = undefined;
 		this.editError = undefined;

@@ -69,6 +69,10 @@ export type Feature =
 	| 'documentLinks'
 	| 'openDocumentLink'
 	| 'semanticTokens'
+	| 'foldingRanges'
+	| 'colors'
+	| 'colorEdits'
+	| 'selectionRanges'
 	| 'willSave'
 	| 'runStored';
 
@@ -246,6 +250,14 @@ export interface DocumentLinkData {
 	range: RangeData;
 	target?: string;
 	tooltip?: string;
+	index: number;
+}
+
+export interface ColorData {
+	range: RangeData;
+	/** Red, green, blue and alpha, each from 0 to 1. */
+	color: [number, number, number, number];
+	/** For `colorEdits`. */
 	index: number;
 }
 

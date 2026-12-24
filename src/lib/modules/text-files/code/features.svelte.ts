@@ -98,6 +98,12 @@ export interface LanguageFeatureProvider {
 	highlights?(path: string, position: CodePosition): Promise<CodeRange[] | null>;
 	/** Colors that follow from meaning rather than from the grammar. */
 	tokens?(path: string): Promise<CodeTokens | null>;
+	/** Parts that can be folded, as first and last line. */
+	folds?(path: string): Promise<[number, number][] | null>;
+	/** Colors written in the text. */
+	colors?(path: string): Promise<CodeColor[] | null>;
+	/** What holds the cursor or selection, from the inside out. */
+	enclosing?(path: string, range: CodeRange): Promise<CodeRange[] | null>;
 	/** A link in the provider's markdown was clicked. Returns whether it was one of its own. */
 	followLink?(href: string): boolean;
 	/** Calls back when lenses, hints, links or tokens should be asked again. */
@@ -132,6 +138,16 @@ export interface CodeLink {
 	range: CodeRange;
 	tooltip?: string;
 	open(): void;
+}
+
+export interface CodeColor {
+	range: CodeRange;
+	/** For CSS. */
+	css: string;
+	/** `#rrggbb` for the color picker. */
+	hex: string;
+	/** Edits that write another color there, as the language does. */
+	change(hex: string): Promise<CodeEdit[] | null>;
 }
 
 export interface CodeTokens {
