@@ -1,4 +1,4 @@
-# Labels for a pull request, by the files it changes (workflows/labeler.yml).
+# Labels for a pull request, by the files it changes (workflows/checks.yml).
 # The labels themselves are in labels.json.
 documentation:
   - changed-files:

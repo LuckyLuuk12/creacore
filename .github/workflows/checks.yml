@@ -1,0 +1,159 @@
+# Everything around the code that is not a release, in one run:
+#   pull request   tests, security, new packages and labels
+#   every Monday   security, labels, and issues that wait for an answer
+# Pushes to master are checked in release.yml.
+name: Checks
+
+on:
+  pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  interface:
+    name: Interface
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun run test
+
+  # The tests run on Windows, where most users are. Linux only has to compile.
+  rust:
+    name: Rust (${{ matrix.name }})
+    if: github.event_name != 'schedule'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, platform: windows-latest, command: cargo test --locked }
+          - { name: Linux, platform: ubuntu-22.04, command: cargo check --locked }
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libdbus-1-dev pkg-config
+      - run: ${{ matrix.command }}
+        working-directory: src-tauri
+
+  # Looks for security problems in our own code and workflows. The results are
+  # under Security > Code scanning. Updates of packages do not change our code.
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    if: github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript, rust]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}
+
+  # Needs the dependency graph, which is a setting of the repository.
+  packages:
+    name: New packages
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/dependency-review-action@v5.0.1
+        with:
+          fail-on-severity: high
+
+  # By the changed files (.github/labeler.yml). Not for forks: their runs may
+  # only read, and `pull_request_target`, which may write, is refused by GitHub
+  # because it is easily abused. Dependabot labels its own.
+  label:
+    name: Label
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/labeler@v7
+
+  # Creates and updates the labels in .github/labels.json; others stay.
+  labels:
+    name: Labels of the repository
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jq -r '.[] | [.name, .color, .description] | @tsv' .github/labels.json |
+            while IFS=$'\t' read -r name color description; do
+              gh label create "$name" --color "$color" --description "$description" --force
+            done
+
+  # Closes what waits for an answer (label "needs info") and did not get one.
+  # Everything else stays open, however old.
+  unanswered:
+    name: Unanswered issues
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/stale@v11
+        with:
+          any-of-labels: needs info
+          stale-issue-label: no answer
+          stale-pr-label: no answer
+          days-before-stale: 21
+          days-before-close: 14
+          # An answer takes both labels away.
+          labels-to-remove-when-unstale: needs info
+          stale-issue-message: 'This still needs an answer to the question above. Without one it closes in two weeks, and it can be opened again at any time.'
+          stale-pr-message: 'This still needs an answer to the question above. Without one it closes in two weeks, and it can be opened again at any time.'
+          close-issue-reason: not_planned

@@ -8,8 +8,11 @@ with major and minor at most 255 and patch at most 65535.
 
 **Decision.**
 - `.github/workflows/release.yml` runs on every push to main or master
-  (not for changes to docs, Markdown or files for GitHub itself only) and by hand. Jobs: check and
-  test, then version and draft release, then builds (`build.yml`, called
+  (not for changes to docs, Markdown or files for GitHub itself only) and
+  by hand. It is one run for everything that belongs to a push: the Rust
+  tests and the web version (0044) are jobs of it too, and hold no release
+  back. Everything for pull requests and upkeep is one run as well,
+  `checks.yml`. Jobs: check and test, then version and draft release, then builds (`build.yml`, called
   per platform) with `tauri-action` uploading into the release.
   - Windows builds first on its own and the release is published as soon
     as it is in, with a `latest.json` for Windows only: most users are on

@@ -1,4 +1,5 @@
-# Publishes CreaCore to GitHub Releases on every push to main or master.
+# Checks every push to main or master, puts the web version online and
+# publishes CreaCore to GitHub Releases.
 #
 # The version is not committed: `scripts/release.ts next` takes the newest
 # `v*` tag and bumps its patch (or minor/major with [minor] or [major] in the
@@ -21,7 +22,17 @@
 #   [skip ci], [ci skip], [no ci]      GitHub itself then starts no workflow at all
 #   [skip-ci], or skip-ci anywhere     the same, through the `if` of the first jobs
 #   [skip release], [skip-release]     no release, but the web version and checks do run
-# The changes are part of the next release. Running this by hand always releases.
+# The changes are part of the next release. Run by hand, it asks whether to release.
+#
+# The web version (docs/decisions/0044) is static files on Cloudflare
+# (wrangler.jsonc). Without the token it is built, but not put online.
+#   secret   CLOUDFLARE_API_TOKEN        token with "Workers Scripts: Edit" (and
+#                                        "Workers Routes: Edit" for the custom domain)
+#   secret   CLOUDFLARE_ACCOUNT_ID       the Cloudflare account id
+#   variable CREACORE_SPOTIFY_CLIENT_ID  optional: a Spotify app's client id (not a
+#                                        secret, sign-in uses PKCE), so people need
+#                                        not register their own
+#
 # Order: check, version and draft, Windows build, publish (Windows only in
 # latest.json), then macOS, Linux and Android upload into the published
 # release and latest.json is rewritten with every platform. Desktop builds are
@@ -42,13 +53,13 @@ on:
       - '.github/CODEOWNERS'
       - '.github/*.yml'
       - '.github/*.json'
-      - '.github/workflows/ci.yml'
-      - '.github/workflows/security.yml'
-      - '.github/workflows/labeler.yml'
-      - '.github/workflows/labels.yml'
-      - '.github/workflows/stale.yml'
-      - '.github/workflows/web.yml'
+      - '.github/workflows/checks.yml'
   workflow_dispatch:
+    inputs:
+      release:
+        description: Release a new version (otherwise only the web version)
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -62,7 +73,7 @@ jobs:
   check:
     name: Check and test
     # Every other job needs this one, so none of them runs without it.
-    if: ${{ !contains(github.event.head_commit.message, 'skip-ci') && !contains(github.event.head_commit.message, '[skip release]') && !contains(github.event.head_commit.message, '[skip-release]') }}
+    if: ${{ !contains(github.event.head_commit.message, 'skip-ci') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -77,9 +88,53 @@ jobs:
       - run: bun run check
       - run: bun run test
 
+  # Holds nothing back: it takes longer than the other checks.
+  rust:
+    name: Rust tests
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+      - run: cargo test --locked
+        working-directory: src-tauri
+
+  web:
+    name: Web version
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - run: bun install --frozen-lockfile
+      - run: bun run build:web
+        env:
+          CREACORE_SPOTIFY_CLIENT_ID: ${{ vars.CREACORE_SPOTIFY_CLIENT_ID }}
+      - name: Deploy to Cloudflare
+        if: ${{ env.CLOUDFLARE_API_TOKEN != '' }}
+        run: bunx wrangler@4 deploy
+
   prepare:
     name: Version and draft release
     needs: check
+    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.release) && !contains(github.event.head_commit.message, '[skip release]') && !contains(github.event.head_commit.message, '[skip-release]') }}
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
