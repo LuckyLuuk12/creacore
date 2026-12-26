@@ -72,7 +72,7 @@ strip = true
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 # Thumbnails from the Windows shell's cache (thumbnails.rs). Same version as wry uses.
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_Graphics_Imaging_D2D", "Win32_System_Com", "Win32_Storage_FileSystem", "Win32_System_SystemServices", "Win32_UI_Shell"] }
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_Graphics_Imaging_D2D", "Win32_System_Com", "Win32_Storage_FileSystem", "Win32_System_SystemServices", "Win32_UI_Shell"] }
 windows-core = "0.62"
 winreg = "0.55"
 
