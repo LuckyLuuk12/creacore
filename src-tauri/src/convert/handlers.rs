@@ -411,6 +411,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_svg_reads_pictures_of_its_own_folder_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("in");
+        std::fs::create_dir_all(folder.join("sub")).unwrap();
+        for file in [dir.path().join("red.png"), folder.join("sub/red.png")] {
+            image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255])).save(file).unwrap();
+        }
+        let draw = |content: String| {
+            let (svg, png) = (folder.join("a.svg"), folder.join("a.png"));
+            std::fs::write(&svg, format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">{content}</svg>"#)).unwrap();
+            builtin_svg(&svg, "svg", &png).unwrap();
+            image::open(&png).unwrap().to_rgba8().pixels().any(|p| p[3] > 0)
+        };
+        let drawn = |href: &str| draw(format!(r#"<image width="64" height="64" href="{href}"/>"#));
+        assert!(drawn("sub/red.png"));
+        assert!(!drawn("../red.png"));
+        assert!(!drawn(&dir.path().join("red.png").display().to_string()));
+        assert!(!drawn("//localhost/share/red.png"));
+        #[cfg(windows)] // Other test machines may have no fonts.
+        assert!(draw(r#"<text x="4" y="40" font-size="30">Hi</text>"#.into()));
+    }
+
+    #[test]
     fn names_the_format_of_a_picture() {
         assert_eq!(magick_name(Path::new("C:\\a\\msl:x.PNG"), "png"), "png");
         assert_eq!(magick_name(Path::new("a.heif"), "heic"), "heic");
@@ -644,6 +667,24 @@ fn builtin_pdf(input: &Path, from: &str, output: &Path) -> AppResult<()> {
     Ok(())
 }
 
+/// Pictures that an SVG names are read from its own folder and below only.
+/// Any other path could be a file of someone else's choice, or another
+/// computer, where Windows signs in by itself (docs/decisions/0065).
+pub(crate) fn images_beside(folder: Option<&Path>) -> resvg::usvg::ImageHrefResolver<'static> {
+    use resvg::usvg::{ImageHrefResolver, Options};
+    let folder = folder.map(Path::to_path_buf);
+    let read = ImageHrefResolver::default_string_resolver();
+    ImageHrefResolver {
+        resolve_data: ImageHrefResolver::default_data_resolver(),
+        resolve_string: Box::new(move |href, _, resolvers| {
+            use std::path::Component;
+            let inside = Path::new(href).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+            let options = Options { resources_dir: Some(folder.clone()?), ..Options::default() };
+            inside.then(|| read(href, &options, resolvers)).flatten()
+        }),
+    }
+}
+
 /// Renders an SVG to PNG at its own size (at least 512 pixels on the long
 /// side, so icons stay sharp), or wraps a picture in an SVG.
 fn builtin_svg(input: &Path, from: &str, output: &Path) -> AppResult<()> {
@@ -664,10 +705,9 @@ fn builtin_svg(input: &Path, from: &str, output: &Path) -> AppResult<()> {
         std::fs::write(output, svg)?;
         return Ok(());
     }
-    let mut options = usvg::Options::default();
-    options.resources_dir = input.parent().map(Path::to_path_buf);
-    options.fontdb_mut().load_system_fonts();
-    let tree = usvg::Tree::from_data(&std::fs::read(input)?, &options).map_err(|e| AppError::Command(format!("could not read the SVG: {e}")))?;
+    let fonts = usvg::FontdbResolver::system();
+    let resolvers = usvg::Resolvers { font: &fonts, image_href: images_beside(input.parent()) };
+    let tree = usvg::Tree::from_data(&std::fs::read(input)?, &usvg::Options::default(), &resolvers).map_err(|e| AppError::Command(format!("could not read the SVG: {e}")))?;
     let size = tree.size();
     let scale = (512.0 / size.width().max(size.height())).clamp(1.0, 8.0);
     let (w, h) = ((size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32);

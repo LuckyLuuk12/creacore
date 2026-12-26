@@ -86,7 +86,7 @@ pub struct Opener {
 pub fn ico_from_svg(svg: &str) -> Result<Vec<u8>, String> {
     use image::codecs::ico::{IcoEncoder, IcoFrame};
     use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_str(svg, &usvg::Options::default()).map_err(|e| e.to_string())?;
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers { image_href: crate::convert::handlers::images_beside(None), ..Default::default() }).map_err(|e| e.to_string())?;
     let long = tree.size().width().max(tree.size().height());
     let mut frames = Vec::new();
     for size in [16u32, 24, 32, 48, 64, 96, 128, 256] {

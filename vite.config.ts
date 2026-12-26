@@ -145,7 +145,9 @@ export default defineConfig({
 			// The web version builds into build-web/ (scripts/build-web.ts).
 			adapter: leanStatic(),
 			// The web version registers it itself (web-updates.ts); the desktop app never does.
-			serviceWorker: { register: false }
+			serviceWorker: { register: false },
+			// Svelte 5.62 has newer notations for these; these still work.
+			compilerOptions: { warningFilter: (w) => !['class_directive_deprecated', 'const_tag_deprecated', 'action_deprecated'].includes(w.code) }
 		}),
 		p2r3Convert(),
 		{ name: 'creacore-start-files', buildStart: () => void start.reset() }

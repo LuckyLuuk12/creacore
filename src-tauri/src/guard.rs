@@ -186,6 +186,6 @@ mod tests {
         assert_eq!(script.matches("__INVOKE_KEY__").count(), 1);
         assert!(script.find("window.top !== window").unwrap() < script.find("__INVOKE_KEY__").unwrap());
         // The script is a copy of Tauri's: compare it, then change the number here.
-        assert_eq!(tauri::VERSION, "2.13.0");
+        assert_eq!(tauri::VERSION, "2.13.1");
     }
 }

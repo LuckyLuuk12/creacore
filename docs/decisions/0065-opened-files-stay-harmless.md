@@ -23,6 +23,8 @@ be two, and some with none.
   closes. Links to such places are not followed to list a folder.
 - **Playlists dressed as videos** are refused before FFmpeg sees them, as they
   can name any other file.
+- **An SVG that is converted** gets pictures from its own folder only. It can
+  name any path, also on another computer.
 - **ImageMagick** is told the format, so that a "png" is not read as one of
   its script formats.
 - **LibreOffice** runs with a profile of our own: no macros, no active

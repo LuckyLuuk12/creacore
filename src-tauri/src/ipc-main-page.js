@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MIT
 //
 // Tauri's scripts/ipc-protocol.js and scripts/process-ipc-message-fn.js of
-// 2.13.0 with one change, marked below. Compare them when Tauri is updated
+// 2.13.1 with one change, marked below. Compare them when Tauri is updated
 // (docs/decisions/0065); a test fails until that is done.
 
 ;(function () {
