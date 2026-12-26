@@ -47,7 +47,7 @@ async function insideFolder(app: Application, path: unknown): Promise<string> {
 
 async function request(manifest: PluginManifest, address: unknown, options: { method?: unknown; headers?: unknown; body?: unknown }) {
 	if (!isTauri()) throw new Error('Plugins can only use the internet in the desktop app.');
-	const { invoke } = await import('@tauri-apps/api/core');
+	const { invoke } = await import('#lib/core/platform/backend.ts');
 	let url = allowedUrl(address, manifest.permissions);
 	let method = text(options?.method ?? 'GET', 10).toUpperCase();
 	if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD'].includes(method)) throw new Error(`"${method}" cannot be used.`);

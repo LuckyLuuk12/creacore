@@ -1,6 +1,7 @@
 import type { Application } from '#lib/app/application.svelte.ts';
 import { freePath, listFiles, readBytes, readHead, readText, writeBytes, writeText } from '#lib/app/native-project.ts';
 import { pickSavePath } from '#lib/app/native.ts';
+import { Rescan } from '#lib/core/events/rescan.ts';
 import { basename, dirname, join } from '#lib/core/paths/paths.ts';
 import { checkPack, type Report } from './check';
 import { readMeta, writeMeta, type PackMeta } from './formats';
@@ -35,7 +36,7 @@ export class ResourcePacks {
 
 	#app: Application;
 	#run = 0;
-	#timer: ReturnType<typeof setTimeout> | undefined;
+	#scan = new Rescan(() => this.refresh(), 600);
 
 	constructor(app: Application) {
 		this.#app = app;
@@ -87,12 +88,11 @@ export class ResourcePacks {
 
 	/** After a file changed; several changes at once make one check. */
 	changed(): void {
-		clearTimeout(this.#timer);
-		this.#timer = setTimeout(() => void this.refresh(), 600);
+		this.#scan.later();
 	}
 
 	dispose(): void {
-		clearTimeout(this.#timer);
+		this.#scan.cancel();
 		this.#run++;
 	}
 

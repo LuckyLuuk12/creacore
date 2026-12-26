@@ -12,10 +12,10 @@
 	let {}: PanelProps = $props();
 	const app = getApp();
 
-	const levels: LogLevel[] = ['debug', 'info', 'warn', 'error'];
+	const levels = ['debug', 'info', 'warn', 'error'] as const;
 	const rank: Record<LogLevel, number> = { trace: 0, debug: 1, info: 2, warn: 3, error: 4 };
 
-	let minLevel = $state<LogLevel>('info');
+	const minLevel = $derived(app.settings.get('output.level'));
 	let follow = $state(true);
 	let filter = $state('');
 	let scroller: HTMLElement | undefined = $state();
@@ -43,7 +43,7 @@
 	<div class="toolbar">
 		<label>
 			<span class="cc-sr-only">Minimum level</span>
-			<Select small label="Lowest level" bind:value={minLevel} options={choices(levels)} />
+			<Select small label="Lowest level" value={minLevel} onchange={(v) => app.settings.set('output.level', v)} options={choices(levels)} />
 		</label>
 		<input class="filter" bind:value={filter} placeholder="Filter" aria-label="Filter log" spellcheck="false" />
 		<span class="spacer"></span>

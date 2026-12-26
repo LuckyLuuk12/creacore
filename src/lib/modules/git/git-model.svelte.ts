@@ -255,6 +255,8 @@ export class GitModel {
 			if (search !== this.#search) return;
 			this.#found([...(own ? [own] : []), ...inside.filter((r) => !own || !samePath(r, own))], again || (!!before && this.active !== before));
 		} else if (again) this.#found(own ? [own] : [], true);
+		// Resting starts at the end: another search before that would throw this one away.
+		this.#searched = performance.now();
 		this.checked = true;
 		this.#scheduleAutoFetch();
 	}

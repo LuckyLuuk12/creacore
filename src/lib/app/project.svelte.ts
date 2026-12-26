@@ -4,7 +4,7 @@ import type { Logger } from '#lib/core/logging/log-service.ts';
 import { PersistedDocument } from '#lib/core/persistence/persisted-document.ts';
 import type { StateStorage } from '#lib/core/persistence/state-storage.ts';
 import { basename, isUnder, relative, samePath } from '#lib/core/paths/paths.ts';
-import { statPath, watchProject } from './native-project';
+import { statPath, stopListing, watchProject } from './native-project';
 
 interface ProjectData {
 	/** Folder that was open when the app closed. */
@@ -73,6 +73,7 @@ export class ProjectService implements Disposable {
 	async open(folder: string): Promise<void> {
 		this.#unwatch?.();
 		this.#unwatch = undefined;
+		if (this.root && this.root !== folder) stopListing(this.root);
 		this.root = folder;
 		this.recent = [folder, ...this.recent.filter((r) => !samePath(r, folder))].slice(0, MAX_RECENT);
 		this.#store.update((d) => {
@@ -99,6 +100,8 @@ export class ProjectService implements Disposable {
 		if (!this.root) return;
 		this.#unwatch?.();
 		this.#unwatch = undefined;
+		stopListing(this.root);
+		this.log.info(`Closed folder ${this.root}`);
 		this.root = undefined;
 		this.#store.update((d) => {
 			d.current = undefined;

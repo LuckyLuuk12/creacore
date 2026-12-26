@@ -65,7 +65,7 @@ export function buildUsage(name: string, files: readonly { path: string; size: n
 }
 
 async function native<T>(command: string, args: Record<string, unknown>, signal: AbortSignal, onProgress?: (p: ScanProgress) => void): Promise<T> {
-	const { invoke, Channel } = await import('@tauri-apps/api/core');
+	const { invoke, Channel } = await import('#lib/core/platform/backend.ts');
 	const id = crypto.randomUUID();
 	const progress = new Channel<ScanProgress>();
 	progress.onmessage = (p) => onProgress?.(p);

@@ -30,7 +30,7 @@ export type KernelMessage = { run: number | null } & (
 export const canRun = isTauri() && !isMobile;
 
 export async function findPythons(folder: string | undefined): Promise<Python[]> {
-	const { invoke } = await import('@tauri-apps/api/core');
+	const { invoke } = await import('#lib/core/platform/backend.ts');
 	return invoke<Python[]>('kernel_find', { folder: folder ?? null });
 }
 
@@ -42,7 +42,7 @@ export interface Kernel {
 type Event = { kind: 'message'; data: string } | { kind: 'log'; line: string; error: boolean } | { kind: 'exit'; code: number | null };
 
 export async function startKernel(python: string, cwd: string | undefined, on: { message(m: KernelMessage): void; log(line: string): void; exit(code: number | null): void }): Promise<Kernel> {
-	const { invoke, Channel } = await import('@tauri-apps/api/core');
+	const { invoke, Channel } = await import('#lib/core/platform/backend.ts');
 	const channel = new Channel<Event>();
 	let stopped = false;
 	channel.onmessage = (event) => {

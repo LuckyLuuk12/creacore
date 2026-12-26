@@ -7,7 +7,7 @@ import { isMobile, isTauri, os } from '#lib/core/platform/platform.ts';
 
 /** Desktop windows: phones have one window that the system manages, without the window API. */
 export const hasWindows = () => isTauri() && !isMobile;
-import type { LogEntry } from '#lib/core/logging/log-service.ts';
+import type { LogEntry, LogService } from '#lib/core/logging/log-service.ts';
 
 export interface AppInfo {
 	name: string;
@@ -23,7 +23,7 @@ export async function getAppInfo(): Promise<AppInfo> {
 		const version = (import.meta.env.VITE_APP_VERSION as string | undefined) ?? '0.0.0-dev';
 		return { name: 'CreaCore', version, platform: 'web', arch: 'unknown', debug: import.meta.env.DEV, stateDir: 'IndexedDB' };
 	}
-	const { invoke } = await import('@tauri-apps/api/core');
+	const { invoke } = await import('#lib/core/platform/backend.ts');
 	return invoke<AppInfo>('app_info');
 }
 
@@ -54,7 +54,7 @@ export async function toggleFullscreen(): Promise<void> {
 
 export async function openDevtools(): Promise<void> {
 	if (!isTauri()) return;
-	const { invoke } = await import('@tauri-apps/api/core');
+	const { invoke } = await import('#lib/core/platform/backend.ts');
 	await invoke('open_devtools');
 }
 
@@ -93,11 +93,26 @@ export async function closeWindow(): Promise<void> {
 	await getCurrentWindow().close();
 }
 
+const BACKEND = 'backend';
+
+/** Shows what the native side logs in Output too. */
+export async function showBackendLog(logs: LogService): Promise<void> {
+	if (!isTauri()) return;
+	const { attachLogger } = await import('@tauri-apps/plugin-log');
+	await attachLogger(({ level, message }) => {
+		// "[date][time][target][LEVEL] text"; what this app's page logged comes back as well, with "webview" for target.
+		const text = /^\[[^\]]*\]\[[^\]]*\]\[creacore[^\]]*\]\[\w+\] (.*)$/s.exec(message)?.[1];
+		if (text) logs.log((['trace', 'debug', 'info', 'warn', 'error'] as const)[level - 1] ?? 'info', BACKEND, text);
+	});
+}
+
 /** Forwards application log entries to the native log file. */
 export async function createNativeLogSink(): Promise<((entry: LogEntry) => void) | undefined> {
 	if (!isTauri()) return undefined;
 	const log = await import('@tauri-apps/plugin-log');
 	return (entry) => {
+		// Came from the log file's side.
+		if (entry.source === BACKEND) return;
 		const message = `[${entry.source}] ${entry.message}`;
 		const write =
 			entry.level === 'error'
@@ -137,7 +152,7 @@ export interface AvailableUpdate {
 /** True when this build was configured with an update endpoint and key. */
 export async function isUpdaterAvailable(): Promise<boolean> {
 	if (!isTauri()) return false;
-	const { invoke } = await import('@tauri-apps/api/core');
+	const { invoke } = await import('#lib/core/platform/backend.ts');
 	if (os === 'android') return invoke<boolean>('mobile_update_available').catch(() => false);
 	return invoke<boolean>('updater_available').catch(() => false);
 }
@@ -208,7 +223,7 @@ function whenVisibleAgain(): Promise<void> {
  * installer takes over.
  */
 async function checkForAndroidUpdate(): Promise<AvailableUpdate | undefined> {
-	const { invoke, Channel } = await import('@tauri-apps/api/core');
+	const { invoke, Channel } = await import('#lib/core/platform/backend.ts');
 	const info = await invoke<AndroidUpdateInfo | null>('mobile_update_check');
 	if (!info) return undefined;
 	const bridge = (globalThis as { CreaCoreUpdates?: AndroidUpdatesBridge }).CreaCoreUpdates;
@@ -322,7 +337,7 @@ export async function openFolder(path: string): Promise<void> {
 export async function pickFileOrFolder(title: string): Promise<{ path: string; folder: boolean } | undefined> {
 	if (!isTauri()) return undefined;
 	if (os === 'windows') {
-		const { invoke } = await import('@tauri-apps/api/core');
+		const { invoke } = await import('#lib/core/platform/backend.ts');
 		return (await invoke<{ path: string; folder: boolean } | null>('pick_file_or_folder', { title })) ?? undefined;
 	}
 	const path = await pickOpenPath({ title });
@@ -363,12 +378,12 @@ export async function pickSavePath(options: { title: string; defaultPath?: strin
 }
 
 export async function readTextFileAt(path: string): Promise<string> {
-	const { invoke } = await import('@tauri-apps/api/core');
+	const { invoke } = await import('#lib/core/platform/backend.ts');
 	return invoke<string>('file_read_text', { path });
 }
 
 export async function writeTextFileAt(path: string, contents: string): Promise<void> {
-	const { invoke } = await import('@tauri-apps/api/core');
+	const { invoke } = await import('#lib/core/platform/backend.ts');
 	await invoke('file_write_text', { path, contents });
 }
 
@@ -379,7 +394,7 @@ export interface KnownPaths {
 
 export async function getKnownPaths(): Promise<KnownPaths> {
 	if (!isTauri()) return {};
-	const { invoke } = await import('@tauri-apps/api/core');
+	const { invoke } = await import('#lib/core/platform/backend.ts');
 	return invoke<KnownPaths>('known_paths');
 }
 
@@ -470,7 +485,7 @@ export async function spawnTerminal(options: {
 	onEvent: (event: TerminalEvent) => void;
 }): Promise<TerminalProcess> {
 	if (!isTauri()) throw new Error('The terminal needs the desktop app.');
-	const { invoke, Channel } = await import('@tauri-apps/api/core');
+	const { invoke, Channel } = await import('#lib/core/platform/backend.ts');
 	const channel = new Channel<TerminalEvent>();
 	channel.onmessage = options.onEvent;
 	const info = await invoke<{ id: number; shell: string; cwd: string }>('terminal_spawn', {
@@ -490,7 +505,7 @@ export async function spawnTerminal(options: {
 
 export async function defaultShell(): Promise<string> {
 	if (!isTauri()) return '';
-	const { invoke } = await import('@tauri-apps/api/core');
+	const { invoke } = await import('#lib/core/platform/backend.ts');
 	return invoke<string>('terminal_default_shell');
 }
 
@@ -568,7 +583,7 @@ export async function openNewWindow(folder?: string, options: NewWindowOptions =
 		window.open(`${window.location.pathname}?${params}`, '_blank', features);
 		return;
 	}
-	const { invoke } = await import('@tauri-apps/api/core');
+	const { invoke } = await import('#lib/core/platform/backend.ts');
 	await invoke('window_open', {
 		folder: folder ?? null,
 		documents: options.documents ?? null,

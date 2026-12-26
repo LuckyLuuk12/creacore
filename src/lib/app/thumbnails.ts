@@ -37,7 +37,7 @@ export function thumbnailKind(path: string): ThumbnailKind | undefined {
 export async function pictureSize(path: string): Promise<[number, number] | undefined> {
 	if (isTauri() && !WEBVIEW_ONLY.has(extname(path)) && !isRemotePath(path)) {
 		try {
-			const { invoke } = await import('@tauri-apps/api/core');
+			const { invoke } = await import('#lib/core/platform/backend.ts');
 			return await invoke<[number, number]>('picture_size', { path });
 		} catch {
 			// Not a format read natively: load it below.
@@ -103,7 +103,7 @@ async function make(path: string): Promise<string | undefined> {
 	if (!kind) return undefined;
 	if (isTauri() && !WEBVIEW_ONLY.has(extname(path))) {
 		try {
-			const { invoke } = await import('@tauri-apps/api/core');
+			const { invoke } = await import('#lib/core/platform/backend.ts');
 			const bytes = await invoke<ArrayBuffer>('thumbnail', { path });
 			return URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
 		} catch {

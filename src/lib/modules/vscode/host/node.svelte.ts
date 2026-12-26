@@ -23,7 +23,7 @@ export const MIN_NODE_MAJOR = 18;
 export const majorOf = (version: string) => Number(/^v?(\d+)/.exec(version)?.[1] ?? 0);
 
 async function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-	const { invoke } = await import('@tauri-apps/api/core');
+	const { invoke } = await import('#lib/core/platform/backend.ts');
 	return invoke<T>(command, args);
 }
 
@@ -38,7 +38,7 @@ export function checkNode(path: string): Promise<string | null> {
 }
 
 export async function installNodeLts(onProgress: (received: number, total?: number) => void): Promise<NodeRuntime> {
-	const { Channel } = await import('@tauri-apps/api/core');
+	const { Channel } = await import('#lib/core/platform/backend.ts');
 	const channel = new Channel<{ received: number; total: number | null }>();
 	channel.onmessage = (p) => onProgress(p.received, p.total ?? undefined);
 	return invoke<NodeRuntime>('node_install_lts', { onProgress: channel });

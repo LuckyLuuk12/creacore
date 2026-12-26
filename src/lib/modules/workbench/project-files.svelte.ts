@@ -1,5 +1,6 @@
 import type { Application } from '#lib/app/application.svelte.ts';
 import { listFiles, nativeErrorMessage } from '#lib/app/native-project.ts';
+import { Rescan } from '#lib/core/events/rescan.ts';
 import type { Disposable } from '#lib/core/lifecycle/disposable.ts';
 
 declare module '#lib/core/settings/settings-service.ts' {
@@ -21,7 +22,7 @@ export class ProjectFileIndex implements Disposable {
 	loading = $state(false);
 
 	#stale = true;
-	#timer: ReturnType<typeof setTimeout> | undefined;
+	#scan = new Rescan(() => this.refresh(), 1000);
 	#subscriptions: Disposable[];
 
 	constructor(private readonly app: Application) {
@@ -33,7 +34,7 @@ export class ProjectFileIndex implements Disposable {
 			app.project.onDidChangeFiles(() => {
 				this.#stale = true;
 				// Only keep the list fresh when someone already used it.
-				if (this.files && !this.#timer) this.#timer = setTimeout(() => ((this.#timer = undefined), void this.refresh()), 1000);
+				if (this.files) this.#scan.later();
 			}),
 			app.settings.watch('search.exclude', () => (this.#stale = true))
 		];
@@ -46,7 +47,9 @@ export class ProjectFileIndex implements Disposable {
 			this.#queued = true;
 			queueMicrotask(() => {
 				this.#queued = false;
-				if (this.#stale && !this.loading) void this.refresh();
+				if (!this.#stale) return;
+				if (this.files) this.#scan.later();
+				else this.#scan.now();
 			});
 		}
 		return this.files;
@@ -73,7 +76,7 @@ export class ProjectFileIndex implements Disposable {
 	}
 
 	dispose(): void {
-		if (this.#timer) clearTimeout(this.#timer);
+		this.#scan.cancel();
 		for (const s of this.#subscriptions) s.dispose();
 	}
 }

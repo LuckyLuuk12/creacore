@@ -40,7 +40,7 @@
 			srcdoc = page;
 			return;
 		}
-		const { invoke, convertFileSrc } = await import('@tauri-apps/api/core');
+		const { invoke, convertFileSrc } = await import('#lib/core/platform/backend.ts');
 		// The page and its extension's files under one address, further folders under their own.
 		await Promise.all(roots.map((root, i) => invoke('html_preview_set', { id: i ? `${webview.id}-${i}` : webview.id, path: join(root, PAGE), html: i ? '' : page })));
 		if (mine !== version) return;
@@ -83,7 +83,7 @@
 	}
 
 	onDestroy(() => {
-		if (served.length) void import('@tauri-apps/api/core').then(({ invoke }) => served.forEach((id) => void invoke('html_preview_close', { id }).catch(() => undefined)));
+		if (served.length) void import('#lib/core/platform/backend.ts').then(({ invoke }) => served.forEach((id) => void invoke('html_preview_close', { id }).catch(() => undefined)));
 	});
 </script>
 

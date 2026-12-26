@@ -167,10 +167,17 @@ export class ExplorerModel {
 			this.#refreshTimer = undefined;
 			const changed = [...this.#pending];
 			this.#pending.clear();
-			// Compact rows depend on deeper content, so loaded ancestors reload too.
-			const reload = [...this.children.keys()].filter((loaded) => changed.some((c) => isUnder(c, loaded)));
+			const reload = [...this.children].filter(([loaded, entries]) => changed.some((c) => isUnder(c, loaded) && this.#shows(loaded, entries, c))).map(([loaded]) => loaded);
 			for (const folder of reload) void this.load(folder);
 		}, 120);
+	}
+
+	/** Whether a change in `folder` can be seen in the listing of `loaded`: in it, or in a compact row. */
+	#shows(loaded: string, entries: FsEntry[], folder: string): boolean {
+		if (samePath(folder, loaded)) return true;
+		const entry = entries.find((e) => isUnder(folder, e.path));
+		// A folder with several things in it shows as itself, whatever happens deeper down.
+		return !entry || !!entry.onlyChild || !!entry.empty || samePath(folder, entry.path);
 	}
 
 	#saveExpanded(): void {

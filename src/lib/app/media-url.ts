@@ -55,7 +55,7 @@ export function mediaUrl(path: string): Promise<string> {
 		url = (async () => {
 			// Files on another device arrive over sync, so they play from memory.
 			if (isTauri() && !isRemotePath(path)) {
-				const { invoke, convertFileSrc } = await import('@tauri-apps/api/core');
+				const { invoke, convertFileSrc } = await import('#lib/core/platform/backend.ts');
 				await invoke('media_allow', { paths: [path] });
 				return convertFileSrc(path, 'media');
 			}

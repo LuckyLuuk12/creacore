@@ -15,7 +15,7 @@ async function fetchText(url: string): Promise<string> {
 		if (!answer.ok) throw new Error(`${url} answered ${answer.status}`);
 		return answer.text();
 	}
-	const { invoke } = await import('@tauri-apps/api/core');
+	const { invoke } = await import('#lib/core/platform/backend.ts');
 	const answer = await Promise.race([
 		invoke<{ status: number; body: string }>('http_send', { request: { method: 'GET', url, headers: [] } }),
 		new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${url} did not answer`)), 10_000))

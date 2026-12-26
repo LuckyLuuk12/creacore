@@ -45,7 +45,7 @@ const pending = new Map<number, { resolve: (value: unknown) => void; reject: (er
 /** Where the build is served: the `p2r3` URL scheme in the app, /__p2r3/ on the dev server. */
 async function baseUrl(): Promise<string> {
 	if (!isTauri()) return '/__p2r3/';
-	const { convertFileSrc } = await import('@tauri-apps/api/core');
+	const { convertFileSrc } = await import('#lib/core/platform/backend.ts');
 	return convertFileSrc('', 'p2r3').replace(/\/?$/, '/');
 }
 

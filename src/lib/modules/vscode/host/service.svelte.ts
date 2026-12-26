@@ -774,7 +774,7 @@ export class ExtensionService {
 		};
 		host.provider = registerLanguageFeatures(this.#provider(host));
 		this.#hosts[kind] = host;
-		const webviewBase = isTauri() ? (await import('@tauri-apps/api/core')).convertFileSrc('', 'preview') : undefined;
+		const webviewBase = isTauri() ? (await import('#lib/core/platform/backend.ts')).convertFileSrc('', 'preview') : undefined;
 		const state: HostState = { workspaceFolder: this.app.project.root, settings: this.#settings(), colorScheme: this.app.theme.current.kind, storageRoot: connection.storageRoot, webviewBase, commandScheme: this.#commandScheme, colors: this.#colors() };
 		connection.post({ type: 'init', state });
 		for (const document of this.app.documents.all()) this.#syncDocument(host, document);

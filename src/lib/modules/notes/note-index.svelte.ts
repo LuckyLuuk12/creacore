@@ -1,5 +1,6 @@
 import type { Application } from '#lib/app/application.svelte.ts';
 import { listFiles, readText } from '#lib/app/native-project.ts';
+import { Rescan } from '#lib/core/events/rescan.ts';
 import { join } from '#lib/core/paths/paths.ts';
 import { LinkResolver, parseNote, type ParsedNote } from './parse';
 
@@ -26,7 +27,7 @@ export class NoteIndex {
 	#resolver = new LinkResolver([]);
 	#stale: Set<string> | 'all' = 'all';
 	#working: Promise<void> | undefined;
-	#timer: ReturnType<typeof setTimeout> | undefined;
+	#scan = new Rescan(() => this.update(), 300);
 	#users = 0;
 	#subscriptions: { dispose(): void }[] = [];
 
@@ -41,20 +42,20 @@ export class NoteIndex {
 			this.#subscriptions = [
 				this.#app.project.onDidChangeFiles((folders) => {
 					if (this.#stale !== 'all') for (const folder of folders) this.#stale.add(this.#relative(folder));
-					this.#later();
+					this.#scan.later();
 				}),
 				this.#app.project.onDidChange(() => {
 					this.notes = new Map();
 					this.ready = false;
 					this.#stale = 'all';
-					this.#later();
+					this.#scan.now();
 				})
 			];
 			void this.update();
 		}
 		return () => {
 			if (--this.#users > 0) return;
-			clearTimeout(this.#timer);
+			this.#scan.cancel();
 			this.#subscriptions.forEach((s) => s.dispose());
 		};
 	}
@@ -63,11 +64,6 @@ export class NoteIndex {
 		// The folder itself comes back unchanged.
 		const file = this.#app.project.relative(path);
 		return file === path ? '' : file.replace(/\\/g, '/').replace(/^\.$/, '');
-	}
-
-	#later(): void {
-		clearTimeout(this.#timer);
-		this.#timer = setTimeout(() => void this.update(), 300);
 	}
 
 	async update(): Promise<void> {
@@ -116,7 +112,7 @@ export class NoteIndex {
 
 	/** Takes over a note's text that is being written, so that nobody waits for the watcher. */
 	replace(file: string, text: string): void {
-		if (!this.notes.has(file)) return void this.#later();
+		if (!this.notes.has(file)) return void this.#scan.later();
 		this.notes = new Map(this.notes).set(file, parseNote(text));
 	}
 

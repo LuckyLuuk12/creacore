@@ -23,7 +23,7 @@
 			srcdoc = html;
 			return;
 		}
-		const { invoke, convertFileSrc } = await import('@tauri-apps/api/core');
+		const { invoke, convertFileSrc } = await import('#lib/core/platform/backend.ts');
 		await invoke('html_preview_set', { id, path, html });
 		// Built by hand: convertFileSrc would encode the slashes, and relative links need real folders.
 		const base = convertFileSrc('', 'preview');
@@ -41,7 +41,7 @@
 
 	onDestroy(() => {
 		clearTimeout(timer);
-		if (isTauri()) void import('@tauri-apps/api/core').then(({ invoke }) => invoke('html_preview_close', { id }).catch(() => undefined));
+		if (isTauri()) void import('#lib/core/platform/backend.ts').then(({ invoke }) => invoke('html_preview_close', { id }).catch(() => undefined));
 	});
 </script>
 

@@ -49,7 +49,7 @@ export function startWebHost(callbacks: HostCallbacks): HostConnection {
 type NodeEvent = { kind: 'message'; data: string } | { kind: 'log'; line: string; error: boolean } | { kind: 'exit'; code: number | null };
 
 export async function startNodeHost(nodePath: string, cwd: string | undefined, callbacks: HostCallbacks): Promise<HostConnection> {
-	const { invoke, Channel } = await import('@tauri-apps/api/core');
+	const { invoke, Channel } = await import('#lib/core/platform/backend.ts');
 	const channel = new Channel<NodeEvent>();
 	let stopped = false;
 	channel.onmessage = (event) => {

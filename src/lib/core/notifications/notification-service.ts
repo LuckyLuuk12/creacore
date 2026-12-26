@@ -38,6 +38,8 @@ export interface NotifyOptions {
 	actions?: NotificationAction[];
 	/** Toast lifetime in ms; 0 keeps it until dismissed. Defaults by severity. */
 	timeout?: number;
+	/** Already in the log, so that Output does not tell it twice. */
+	logged?: boolean;
 	/** Record in the notification center only. */
 	silent?: boolean;
 	/** Runs once when it is dismissed (also right after one of its actions). */
@@ -92,6 +94,8 @@ export class NotificationService {
 	#onDidAdd = new Emitter<Notification>();
 
 	readonly onDidAdd = this.#onDidAdd.event;
+	/** Gets every warning and error that is not in the log yet. */
+	log?: (severity: 'warning' | 'error', text: string) => void;
 
 	/** All notifications, newest first. */
 	all(): readonly Notification[] {
@@ -127,6 +131,7 @@ export class NotificationService {
 		const timeout = options.timeout ?? DEFAULT_TIMEOUTS[severity];
 		if (notification.toast && timeout > 0) this.#scheduleHide(notification.id, timeout);
 		this.#changed();
+		if ((severity === 'warning' || severity === 'error') && !options.logged) this.log?.(severity, options.message ? `${options.title}: ${options.message}` : options.title);
 		this.#onDidAdd.fire(notification);
 		return this.#handle(notification.id);
 	}

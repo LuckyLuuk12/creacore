@@ -87,7 +87,7 @@ export class HttpClient {
 		this.error = undefined;
 		try {
 			const ready = await this.prepare(text, request);
-			const { invoke } = await import('@tauri-apps/api/core');
+			const { invoke } = await import('#lib/core/platform/backend.ts');
 			const started = performance.now();
 			const body = ready.bytes ?? (ready.body === undefined ? undefined : new TextEncoder().encode(ready.body));
 			const { body: encoded, ...rest } = await invoke<{ status: number; statusText: string; headers: [string, string][]; url: string; body: string; cut: boolean }>('http_send', {

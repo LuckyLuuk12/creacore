@@ -67,7 +67,7 @@ export interface InstalledExtension {
 }
 
 async function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-	const { invoke } = await import('@tauri-apps/api/core');
+	const { invoke } = await import('#lib/core/platform/backend.ts');
 	return invoke<T>(command, args);
 }
 

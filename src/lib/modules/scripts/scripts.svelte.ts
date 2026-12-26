@@ -1,5 +1,6 @@
 import type { Application } from '#lib/app/application.svelte.ts';
 import { listDir, listFiles, readText } from '#lib/app/native-project.ts';
+import { Rescan } from '#lib/core/events/rescan.ts';
 import { basename, dirname, join } from '#lib/core/paths/paths.ts';
 import { TERMINAL_PANEL, terminalService } from '#lib/modules/terminal/index.ts';
 import { parseScripts, SCRIPT_FILES, type Script } from './scripts';
@@ -17,18 +18,15 @@ export class ProjectScripts {
 	groups = $state.raw<ScriptGroup[]>([]);
 	loading = $state(false);
 	#run = 0;
-	#timer: ReturnType<typeof setTimeout> | undefined;
+	#scan = new Rescan(() => this.load());
 	#subs: { dispose(): void }[];
 
 	constructor(private readonly app: Application) {
 		this.#subs = [
-			app.project.onDidChange(() => void this.load()),
-			app.project.onDidChangeFiles(() => {
-				clearTimeout(this.#timer);
-				this.#timer = setTimeout(() => void this.load(), 1500);
-			})
+			app.project.onDidChange(() => this.#scan.now()),
+			app.project.onDidChangeFiles(() => this.#scan.later())
 		];
-		void this.load();
+		this.#scan.now();
 	}
 
 	async load(): Promise<void> {
@@ -67,7 +65,7 @@ export class ProjectScripts {
 	}
 
 	dispose(): void {
-		clearTimeout(this.#timer);
+		this.#scan.cancel();
 		for (const s of this.#subs) s.dispose();
 	}
 }

@@ -74,7 +74,7 @@ export interface ListOptions {
 }
 
 async function invoke<T>(command: string, args?: Record<string, unknown> | Uint8Array, options?: { headers: Record<string, string> }): Promise<T> {
-	const { invoke } = await import('@tauri-apps/api/core');
+	const { invoke } = await import('#lib/core/platform/backend.ts');
 	return invoke<T>(command, args, options);
 }
 
@@ -101,7 +101,22 @@ export function listDir(path: string, options: ListOptions = {}): Promise<FsEntr
 export function listFiles(root: string, options: ListOptions = {}, limit = 50_000): Promise<{ files: string[]; truncated: boolean }> {
 	if (isRemotePath(root)) return Promise.resolve({ files: [], truncated: false });
 	if (!isTauri()) return isDemo(root) ? demoFs().then((d) => d.listFiles(root, options)) : web.listFiles(root, options, limit);
-	return invoke('fs_list_files', { root, options, limit });
+	const id = ++searches;
+	const same = listings.get(root) ?? new Set();
+	listings.set(root, same.add(id));
+	return invoke<{ files: string[]; truncated: boolean }>('fs_list_files', { root, options, limit, id }).finally(() => {
+		same.delete(id);
+		if (!same.size) listings.delete(root);
+	});
+}
+
+let searches = 0;
+/** Running `listFiles` by folder. */
+const listings = new Map<string, Set<number>>();
+
+/** Ends every `listFiles` of a folder that is being closed; they answer with what they have. */
+export function stopListing(root: string): void {
+	for (const id of listings.get(root) ?? []) void invoke('fs_find_stop', { id }).catch(() => undefined);
 }
 
 export interface FoundFile {
@@ -110,8 +125,6 @@ export interface FoundFile {
 	size: number;
 	modified?: number;
 }
-
-let searches = 0;
 
 /**
  * Looks for files with one of `extensions` under `root` and hands them over
@@ -143,7 +156,7 @@ export function findFiles(
 		return { done, stop };
 	}
 	const id = ++searches;
-	const done = import('@tauri-apps/api/core').then(({ invoke, Channel }) => {
+	const done = import('#lib/core/platform/backend.ts').then(({ invoke, Channel }) => {
 		const found = new Channel<{ files: FoundFile[]; folders: number }>((batch) => void hand(batch.files, batch.folders));
 		return invoke<boolean>('fs_find_files', { root, options: list, extensions, skipSystem, limit, id, found });
 	});

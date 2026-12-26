@@ -28,7 +28,7 @@ const colors = new Map<string, Promise<FrameColors | undefined>>();
 async function native(command: string, path: string): Promise<Uint8Array | undefined> {
 	if (!isTauri()) return undefined;
 	try {
-		const { invoke } = await import('@tauri-apps/api/core');
+		const { invoke } = await import('#lib/core/platform/backend.ts');
 		return new Uint8Array(await invoke<ArrayBuffer>(command, { path }));
 	} catch {
 		return undefined;

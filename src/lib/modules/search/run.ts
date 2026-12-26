@@ -38,7 +38,7 @@ export async function runSearch(query: SearchQuery, scope: SearchScope, signal: 
 }
 
 async function runNative(query: SearchQuery, scope: SearchScope, signal: AbortSignal, found: (file: FileMatches) => void): Promise<SearchSummary> {
-	const { invoke, Channel } = await import('@tauri-apps/api/core');
+	const { invoke, Channel } = await import('#lib/core/platform/backend.ts');
 	// Windows are separate webviews with their own counters.
 	const id = `${Date.now()}-${nextId++}-${Math.random()}`;
 	const channel = new Channel<FileMatches>();

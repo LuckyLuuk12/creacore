@@ -75,7 +75,7 @@ export async function probe(path: string): Promise<Asset> {
 	if (!kind) throw new Error(`${basename(path)} is not a video, audio or image file`);
 	let info: ProbeResult | undefined;
 	if (isTauri() && kind !== 'image') {
-		const { invoke } = await import('@tauri-apps/api/core');
+		const { invoke } = await import('#lib/core/platform/backend.ts');
 		info = await invoke<ProbeResult>('video_probe', { path }).catch(() => undefined);
 	}
 	info ??= await probeInWebview(path, kind);
@@ -125,13 +125,13 @@ export const exportFormats = () => (isTauri() ? EXPORT_FORMATS : EXPORT_FORMATS.
 /** The small copy the preview plays for a video, if there is one (desktop). */
 export async function previewCopy(path: string): Promise<string | undefined> {
 	if (!isTauri()) return undefined;
-	const { invoke } = await import('@tauri-apps/api/core');
+	const { invoke } = await import('#lib/core/platform/backend.ts');
 	return (await invoke<string | null>('video_preview_copy', { path, make: false, id: newId('x') }).catch(() => null)) ?? undefined;
 }
 
 /** Makes that copy; `signal` stops it. */
 export async function makePreviewCopy(path: string, onProgress: (progress: number) => void, signal: AbortSignal): Promise<string> {
-	const { invoke } = await import('@tauri-apps/api/core');
+	const { invoke } = await import('#lib/core/platform/backend.ts');
 	const { listen } = await import('@tauri-apps/api/event');
 	const id = newId('x');
 	const unlisten = await listen<{ id: string; progress: number }>('video://export-progress', (event) => {
@@ -150,7 +150,7 @@ export async function makePreviewCopy(path: string, onProgress: (progress: numbe
 /** Renders with FFmpeg (in the browser: WebCodecs); resolves when the file is written. */
 export async function exportVideo(project: Parameters<typeof import('./web-export').exportInBrowser>[0], output: string, onProgress: (progress: number) => void): Promise<{ cancel: () => void; done: Promise<void> }> {
 	if (!isTauri()) return (await import('./web-export')).exportInBrowser(project, output, onProgress);
-	const { invoke } = await import('@tauri-apps/api/core');
+	const { invoke } = await import('#lib/core/platform/backend.ts');
 	const { listen } = await import('@tauri-apps/api/event');
 	const id = newId('x');
 	const unlisten = await listen<{ id: string; progress: number }>('video://export-progress', (event) => {

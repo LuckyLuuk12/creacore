@@ -91,15 +91,15 @@ export class IndexedDbStateStorage implements StateStorage {
 
 export class TauriStateStorage implements StateStorage {
 	async read(key: string): Promise<string | null> {
-		const { invoke } = await import('@tauri-apps/api/core');
+		const { invoke } = await import('#lib/core/platform/backend.ts');
 		return invoke<string | null>('state_read', { key });
 	}
 	async write(key: string, contents: string): Promise<void> {
-		const { invoke } = await import('@tauri-apps/api/core');
+		const { invoke } = await import('#lib/core/platform/backend.ts');
 		await invoke('state_write', { key, contents });
 	}
 	async delete(key: string): Promise<void> {
-		const { invoke } = await import('@tauri-apps/api/core');
+		const { invoke } = await import('#lib/core/platform/backend.ts');
 		await invoke('state_delete', { key });
 	}
 }

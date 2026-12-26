@@ -26,10 +26,11 @@ pub struct FileList {
     truncated: bool,
 }
 
+/// `fs_find_stop` with the same `id` ends it early.
 #[tauri::command]
-pub async fn fs_list_files(root: String, options: Option<ListOptions>, limit: Option<usize>) -> AppResult<FileList> {
-    blocking(move || {
-        let (files, truncated) = project::list_files(Path::new(&root), &options.unwrap_or_default(), limit.unwrap_or(50_000))?;
+pub async fn fs_list_files(window: WebviewWindow, root: String, options: Option<ListOptions>, limit: Option<usize>, id: u32) -> AppResult<FileList> {
+    walking(window, id, move |going| {
+        let (files, truncated) = project::list_files(Path::new(&root), &options.unwrap_or_default(), limit.unwrap_or(50_000), || going.load(Ordering::Relaxed))?;
         Ok(FileList { files, truncated })
     })
     .await
@@ -37,6 +38,22 @@ pub async fn fs_list_files(root: String, options: Option<ListOptions>, limit: Op
 
 /// Running searches by the number the window gave them; false stops one.
 static SEARCHES: Mutex<BTreeMap<(String, u32), Arc<AtomicBool>>> = Mutex::new(BTreeMap::new());
+
+/// Going through a whole disk takes long. More of these wait for their turn, so
+/// that they never take every thread and leave none to open a folder or a file with.
+static WALKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
+
+/// Runs `walk` as search `id` of the window; its argument turns false when it has to stop.
+async fn walking<T: Send + 'static>(window: WebviewWindow, id: u32, walk: impl FnOnce(&AtomicBool) -> AppResult<T> + Send + 'static) -> AppResult<T> {
+    let key = (window.label().to_string(), id);
+    let going = Arc::new(AtomicBool::new(true));
+    SEARCHES.lock().unwrap().insert(key.clone(), going.clone());
+    let turn = WALKS.acquire().await;
+    let result = blocking(move || walk(&going)).await;
+    drop(turn);
+    SEARCHES.lock().unwrap().remove(&key);
+    result
+}
 
 /// Streams files with one of `extensions` as they are found (`project::find_files`). True when there were more than `limit`.
 #[tauri::command]
@@ -50,17 +67,12 @@ pub async fn fs_find_files(
     id: u32,
     found: Channel<project::FoundBatch>,
 ) -> AppResult<bool> {
-    let key = (window.label().to_string(), id);
-    let going = Arc::new(AtomicBool::new(true));
-    SEARCHES.lock().unwrap().insert(key.clone(), going.clone());
-    let result = blocking(move || {
+    walking(window, id, move |going| {
         project::find_files(Path::new(&root), &options.unwrap_or_default(), &extensions, skip_system, limit, |batch| {
             found.send(batch).is_ok() && going.load(Ordering::Relaxed)
         })
     })
-    .await;
-    SEARCHES.lock().unwrap().remove(&key);
-    result
+    .await
 }
 
 #[tauri::command]

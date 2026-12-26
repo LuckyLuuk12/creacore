@@ -13,7 +13,7 @@ use globset::{Glob, GlobSet, GlobSetBuilder};
 use notify_debouncer_full::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{new_debouncer_opt, Config, DebounceEventResult, Debouncer, NoCache};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 use crate::error::{AppError, AppResult};
 
@@ -170,20 +170,29 @@ pub fn list_dir(path: &Path, options: &ListOptions) -> AppResult<Vec<Entry>> {
 }
 
 /// Root-relative paths (with `/`) of the files under `root`, for quick open.
-/// Folders that match the filter are skipped whole; stops after `limit` files.
-pub fn list_files(root: &Path, options: &ListOptions, limit: usize) -> AppResult<(Vec<String>, bool)> {
+/// Folders that match the filter are skipped whole. The nearest folders come
+/// first, so that what is left out of a whole disk after `limit` files lies
+/// deep. `going` returns false to stop; what was found by then is the answer.
+pub fn list_files(root: &Path, options: &ListOptions, limit: usize, going: impl Fn() -> bool) -> AppResult<(Vec<String>, bool)> {
     let mut options = options.clone();
     options.root.get_or_insert_with(|| root.display().to_string());
     let filter = Filter::new(&options)?;
     let mut files = Vec::new();
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(children) = read_visible(&dir, &filter) else { continue };
-        for path in children {
-            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
-            if meta.is_dir() {
-                stack.push(path);
-            } else if meta.is_file() || meta.file_type().is_symlink() {
+    let mut queue = std::collections::VecDeque::from([root.to_path_buf()]);
+    while let Some(dir) = queue.pop_front() {
+        if !going() {
+            return Ok((files, true));
+        }
+        for item in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            // The kind comes with the listing; asking for each file's details is many times slower.
+            let Ok(kind) = item.file_type() else { continue };
+            let path = item.path();
+            if !filter.visible(&path, &item.file_name().to_string_lossy()) {
+                continue;
+            }
+            if kind.is_dir() {
+                queue.push_back(path);
+            } else if kind.is_file() || kind.is_symlink() {
                 if files.len() >= limit {
                     return Ok((files, true));
                 }
@@ -557,14 +566,25 @@ impl ProjectWatcher {
         // Drop the window's previous watcher first (outside the lock it is cheap anyway).
         self.stop(&window);
         let event_root = root.clone();
+        // Someone who opens a whole disk also has CreaCore's own files in it. Those change
+        // because of what CreaCore does, which would then go on forever.
+        let paths = app.path();
+        let own: Vec<PathBuf> = [paths.app_data_dir(), paths.app_local_data_dir(), paths.app_log_dir(), paths.app_cache_dir()]
+            .into_iter()
+            .flatten()
+            .filter(|own| !Path::new(&root).starts_with(own))
+            .collect();
         // No file-id cache: building one walks every file under the root first,
         // which took over a minute on large folders. Only folder changes are reported.
         let config = Config::default().with_timeout(Duration::from_millis(250));
         let handler = move |result: DebounceEventResult| {
-            let Ok(events) = result else { return };
+            let events = match result {
+                Ok(events) => events,
+                Err(errors) => return errors.iter().for_each(|e| log::warn!("watching {event_root}: {e}")),
+            };
             let mut folders: std::collections::BTreeSet<String> = Default::default();
             for event in events {
-                for path in &event.paths {
+                for path in event.paths.iter().filter(|p| !own.iter().any(|own| p.starts_with(own))) {
                     // The parent's listing changes; a changed folder may also have new children.
                     for candidate in [path.parent(), Some(path.as_path())].into_iter().flatten() {
                         folders.insert(candidate.display().to_string());
@@ -605,10 +625,11 @@ mod tests {
         std::fs::write(root.join("README.md"), "").unwrap();
         std::fs::write(root.join("node_modules/pkg/index.js"), "").unwrap();
         let options = ListOptions { show_hidden: true, exclude: vec!["node_modules".into()], root: None, lookahead: false, archives: vec![] };
-        let (files, truncated) = list_files(root, &options, 100).unwrap();
+        let (files, truncated) = list_files(root, &options, 100, || true).unwrap();
         assert_eq!(files, vec!["README.md".to_string(), "src/lib/a.ts".to_string()]);
         assert!(!truncated);
-        assert_eq!(list_files(root, &options, 1).unwrap().1, true);
+        assert_eq!(list_files(root, &options, 1, || true).unwrap(), (vec!["README.md".to_string()], true));
+        assert_eq!(list_files(root, &options, 100, || false).unwrap(), (vec![], true));
     }
 
     #[test]

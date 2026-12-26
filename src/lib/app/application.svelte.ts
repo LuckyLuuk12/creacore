@@ -24,10 +24,11 @@ import { PanelRegistry } from '#lib/workspace/registry/panel-registry.ts';
 import { WorkspaceRegistry } from '#lib/workspace/registry/workspace-registry.ts';
 import { DEFAULT_WORKSPACE_ID, WorkbenchService } from '#lib/workspace/workbench.svelte.ts';
 import { appContextMap } from './app-context';
+import { backendLog } from '#lib/core/platform/backend-log.ts';
 import type { ModuleDefinition } from './module';
 import { ModuleHost } from './module-host';
 import { UndoHistoryStore } from './undo-history';
-import { createNativeLogSink, getAppInfo, onCloseRequested, openNewWindow, setWebSaveDialog, type AppInfo, type HandedDocument, type WindowInfo } from './native';
+import { createNativeLogSink, showBackendLog, getAppInfo, onCloseRequested, openNewWindow, setWebSaveDialog, type AppInfo, type HandedDocument, type WindowInfo } from './native';
 import { answerRestartQuestions, lossesInOtherWindows } from './window-restart';
 import { Services } from './services';
 import { FolderContents } from './folder-contents';
@@ -129,7 +130,7 @@ export class Application {
 		this.#registerShellZones();
 		this.documents = new DocumentService(this.events);
 		this.project = new ProjectService(this.storage, this.logs.scoped('project'));
-		this.contents = new FolderContents(this.project, this.context);
+		this.contents = new FolderContents(this.project, this.context, this.logs.scoped('project'));
 		this.files = new FileOperationService(this.documents, this.project);
 		this.documents.beforeSave = (path) => this.files.beforeWrite(path, 'save');
 		this.documents.stampOf = async (path) => {
@@ -255,6 +256,7 @@ export class Application {
 			this.#installErrorHandlers();
 			const sink = await createNativeLogSink().catch(() => undefined);
 			if (sink) this.logs.addSink(sink);
+			void showBackendLog(this.logs).catch((error) => this.log.warn(`What the native side logs does not show here: ${String(error)}`));
 			this.info = await getAppInfo().catch(() => undefined);
 			this.log.info(`Starting ${this.info?.name ?? 'CreaCore'} ${this.info?.version ?? ''} (${this.info?.platform ?? 'unknown'})`);
 
@@ -408,7 +410,7 @@ export class Application {
 	reportError(error: unknown, title = 'An unexpected error occurred'): void {
 		if (error instanceof OperationCancelledError) return;
 		this.log.error(title, error);
-		this.notifications.notify({ severity: 'error', title, message: describeError(error) });
+		this.notifications.notify({ severity: 'error', title, message: describeError(error), logged: true });
 	}
 
 	/** Persists all state. Safe to call repeatedly. */
@@ -598,6 +600,24 @@ export class Application {
 	}
 
 	#installErrorHandlers(): void {
+		backendLog.logger = this.logs.scoped('native');
+		this.notifications.log = (severity, text) => this.logs.log(severity === 'error' ? 'error' : 'warn', 'notification', text);
+		// Libraries and isolated listeners tell their problems to the console only.
+		const { error, warn } = console;
+		const text = (args: unknown[]) => args.map((a) => (typeof a === 'string' ? a : describeError(a))).join(' ').slice(0, 2000);
+		let logging = false;
+		const log = (level: 'error' | 'warn', args: unknown[]) => {
+			// Something that fails because of a log entry must not make another one.
+			if (logging) return;
+			logging = true;
+			try {
+				this.logs.log(level, 'console', text(args));
+			} finally {
+				logging = false;
+			}
+		};
+		console.error = (...args: unknown[]) => (error.apply(console, args), log('error', args));
+		console.warn = (...args: unknown[]) => (warn.apply(console, args), log('warn', args));
 		const onError = (event: ErrorEvent) => {
 			// Browsers say this when a size changes again while they are telling about sizes: they go on with it the next frame.
 			if (!event.error && event.message?.startsWith('ResizeObserver loop')) return;
@@ -608,6 +628,8 @@ export class Application {
 		window.addEventListener('unhandledrejection', onRejection);
 		this.#disposables.add({
 			dispose: () => {
+				Object.assign(console, { error, warn });
+				backendLog.logger = undefined;
 				window.removeEventListener('error', onError);
 				window.removeEventListener('unhandledrejection', onRejection);
 			}

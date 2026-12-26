@@ -47,7 +47,7 @@ export const LANGUAGES: [string, string][] = [
 /** Mono samples at 16 kHz of part of a file. */
 async function samplesOf(path: string, start: number, seconds: number): Promise<Float32Array> {
 	if (isTauri() && !isRemotePath(path)) {
-		const { invoke } = await import('@tauri-apps/api/core');
+		const { invoke } = await import('#lib/core/platform/backend.ts');
 		const pcm = new Int16Array(await invoke<ArrayBuffer>('video_speech_samples', { path, start, seconds }));
 		return Float32Array.from(pcm, (v) => v / 32768);
 	}

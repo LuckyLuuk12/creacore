@@ -41,7 +41,7 @@ export async function loadPlaces(): Promise<Places> {
 			]
 		};
 	} else {
-		const { invoke } = await import('@tauri-apps/api/core');
+		const { invoke } = await import('#lib/core/platform/backend.ts');
 		result = await invoke<Places>('fs_places');
 	}
 	// Folder windows of a drive or phone storage show its name, not "C:" or "0".
