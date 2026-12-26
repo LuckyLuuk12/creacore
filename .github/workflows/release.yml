@@ -32,6 +32,17 @@ on:
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
+      # Files for GitHub itself; a change to release.yml or build.yml does release.
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/CODEOWNERS'
+      - '.github/*.yml'
+      - '.github/*.json'
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/security.yml'
+      - '.github/workflows/labeler.yml'
+      - '.github/workflows/labels.yml'
+      - '.github/workflows/stale.yml'
+      - '.github/workflows/web.yml'
   workflow_dispatch:
 
 permissions:

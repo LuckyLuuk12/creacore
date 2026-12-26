@@ -104,6 +104,58 @@ export function listFiles(root: string, options: ListOptions = {}, limit = 50_00
 	return invoke('fs_list_files', { root, options, limit });
 }
 
+export interface FoundFile {
+	/** Relative to the folder, with "/". */
+	path: string;
+	size: number;
+	modified?: number;
+}
+
+let searches = 0;
+
+/**
+ * Looks for files with one of `extensions` under `root` and hands them over
+ * as they are found, so that even a whole disk shows something at once.
+ * `done` tells whether there were more than `limit`.
+ */
+export function findFiles(
+	root: string,
+	extensions: string[],
+	options: ListOptions & { skipSystem?: boolean; limit?: number },
+	onFound: (files: FoundFile[], folders: number) => void
+): { done: Promise<boolean>; stop: () => void } {
+	const { skipSystem = true, limit = 200_000, ...list } = options;
+	let going = true;
+	const hand = (files: FoundFile[], folders: number) => {
+		if (going) onFound(files, folders);
+		return going;
+	};
+	const stop = () => void (going = false);
+	if (isRemotePath(root)) return { done: Promise.resolve(false), stop };
+	if (!isTauri()) {
+		const done = isDemo(root)
+			? demoFs().then((d) => {
+					const files = d.listFiles(root, list).files.filter((f) => extensions.includes(f.slice(f.lastIndexOf('.') + 1).toLowerCase()));
+					hand(files.map((path) => ({ path, size: d.readBytes(`${root}/${path}`).byteLength })), 1);
+					return false;
+				})
+			: web.findFiles(root, extensions, list, limit, hand);
+		return { done, stop };
+	}
+	const id = ++searches;
+	const done = import('@tauri-apps/api/core').then(({ invoke, Channel }) => {
+		const found = new Channel<{ files: FoundFile[]; folders: number }>((batch) => void hand(batch.files, batch.folders));
+		return invoke<boolean>('fs_find_files', { root, options: list, extensions, skipSystem, limit, id, found });
+	});
+	return {
+		done,
+		stop: () => {
+			stop();
+			void invoke('fs_find_stop', { id }).catch(() => undefined);
+		}
+	};
+}
+
 /** As the desktop app reads text: anything else than UTF-8 is refused, as saving it again would damage the file. */
 function decodeText(bytes: ArrayBuffer | Uint8Array): string {
 	try {

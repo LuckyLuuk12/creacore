@@ -1,0 +1,41 @@
+# Labels for a pull request, by the files it changes (workflows/labeler.yml).
+# The labels themselves are in labels.json.
+documentation:
+  - changed-files:
+      - any-glob-to-any-file: ['docs/**', '**/*.md', 'src/routes/site/**']
+ci:
+  - changed-files:
+      - any-glob-to-any-file: ['.github/**', 'scripts/release/**', 'scripts/release.ts']
+backend:
+  - changed-files:
+      - any-glob-to-any-file: ['src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/Cargo.toml', 'src-tauri/build.rs']
+android:
+  - changed-files:
+      - any-glob-to-any-file: ['src-tauri/gen/android/**', 'src-tauri/src/commands/mobile_update.rs']
+'area: graphics':
+  - changed-files:
+      - any-glob-to-any-file: 'src/lib/modules/{graphics,vector,icons-fonts}/**'
+'area: video and audio':
+  - changed-files:
+      - any-glob-to-any-file: ['src/lib/modules/{video,recorder,midi,media-library}/**', 'src-tauri/src/video*.rs']
+'area: text and code':
+  - changed-files:
+      - any-glob-to-any-file: 'src/lib/modules/{text-files,scratch,snippets,notebooks,terminal,tasks,scripts,log-viewer,hex,data-tree,templates,api-client}/**'
+'area: documents':
+  - changed-files:
+      - any-glob-to-any-file: 'src/lib/modules/{documents,ebooks,markdown,notes,tables,boards,diagrams,calendar,mail}/**'
+'area: 3d and games':
+  - changed-files:
+      - any-glob-to-any-file: 'src/lib/modules/{viewer3d,blockbench,datapacks,nbt,resource-pack}/**'
+'area: files':
+  - changed-files:
+      - any-glob-to-any-file: ['src/lib/modules/{explorer,files,file-tools,file-types,external-files,open-editors,search,git,local-history,converter}/**', 'src-tauri/src/{project,git,convert}/**']
+'area: extensions':
+  - changed-files:
+      - any-glob-to-any-file: ['src/lib/modules/{vscode,plugin-host}/**', 'src-tauri/src/extensions.rs']
+'area: integrations':
+  - changed-files:
+      - any-glob-to-any-file: ['src/lib/modules/{accounts,sync,spotify,discord,automations}/**', 'src-tauri/src/{accounts,net}/**']
+'area: workspace':
+  - changed-files:
+      - any-glob-to-any-file: ['src/lib/{shell,workspace}/**', 'src/lib/modules/{theme-editor,workbench,welcome,notifications,output}/**']

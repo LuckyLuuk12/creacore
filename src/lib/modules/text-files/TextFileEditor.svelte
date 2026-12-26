@@ -31,12 +31,15 @@
 	import { ContextMenu } from 'bits-ui';
 	import ContextMenuEntries from '#lib/shell/ContextMenuEntries.svelte';
 	import EditorActions from './EditorActions.svelte';
+	import TouchBar from './TouchBar.svelte';
 
 	/** Code and text editor (CodeMirror 6): highlighting, folding, search, multiple cursors. */
 	let { editor }: EditorProps = $props();
 	const app = getApp();
 	const model = $derived(editor.document.model as TextFileModel);
 	const language = $derived(languageOf(editor.document.resource ?? editor.document.title));
+
+	const touch = $derived(!!app.context.get('isMobile'));
 
 	let host = $state<HTMLDivElement>();
 	let view: EditorView | undefined;
@@ -341,7 +344,8 @@
 
 	/** Commands of the right-click menu act on the cursor: it goes where was clicked, unless that is selected text. */
 	function onContextMenu(event: MouseEvent) {
-		if (!view) return;
+		// A long press has just selected the word under the finger.
+		if (!view || touch || (event as PointerEvent).pointerType === 'touch') return;
 		const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
 		if (pos === null || view.state.selection.ranges.some((r) => r.from <= pos && pos <= r.to)) return;
 		view.dispatch({ selection: { anchor: pos } });
@@ -360,7 +364,7 @@
 	{/if}
 	<ContextMenu.Root>
 		<!-- On phones a long press selects text. -->
-		<ContextMenu.Trigger class="cc-code-trigger" disabled={!!app.context.get('isMobile')}>
+		<ContextMenu.Trigger class="cc-code-trigger" disabled={touch}>
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 			<div class="code" bind:this={host} onmousedown={onClick} oncontextmenu={onContextMenu}></div>
 		</ContextMenu.Trigger>
@@ -377,6 +381,7 @@
 			</ContextMenu.Content>
 		</ContextMenu.Portal>
 	</ContextMenu.Root>
+	{#if touch && app.settings.get('editor.touchBar')}<TouchBar view={() => view} />{/if}
 	<div class="footer">
 		<span class="path" title={editor.document.resource}>{editor.document.resource ?? 'Not saved to a file yet'}</span>
 		<span class="info">

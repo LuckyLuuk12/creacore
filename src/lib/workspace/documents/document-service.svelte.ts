@@ -1,6 +1,7 @@
 import type { EventBus } from '#lib/core/events/event-bus.ts';
 import { Emitter } from '#lib/core/events/emitter.ts';
 import { ChangeTracker } from '#lib/core/events/reactive.ts';
+import { SavedText } from './saved-text';
 import '../events';
 
 /** How a module asks the workbench to open a document. */
@@ -21,6 +22,16 @@ export interface DocumentInit {
 	/** Saving does not go over a file that something else can have changed, or looks at that itself. */
 	checksFile?: boolean | (() => boolean);
 }
+
+/**
+ * What a text model can offer so that undoing all edits makes its document
+ * saved again. Models with a history of steps report `dirty` themselves.
+ */
+interface ComparesText {
+	readonly text: string;
+	readonly saved: SavedText;
+}
+const comparable = (model: unknown): ComparesText | undefined => ((model as Partial<ComparesText> | undefined)?.saved instanceof SavedText ? (model as ComparesText) : undefined);
 
 let nextDocumentId = 1;
 
@@ -63,7 +74,17 @@ export class EditorDocument {
 	}
 	set dirty(value: boolean) {
 		if (value) this.#edits++;
+		else {
+			const own = comparable(this.model);
+			own?.saved.mark(own.text);
+		}
 		this.#dirty = value;
+	}
+
+	/** Edits that were undone leave nothing to save. */
+	settle(): void {
+		const own = comparable(this.model);
+		if (this.#dirty && own?.saved.matches(own.text)) this.#dirty = false;
 	}
 
 	get canSave(): boolean {
@@ -73,10 +94,13 @@ export class EditorDocument {
 	async save(): Promise<void> {
 		if (!this.#save) throw new Error(`"${this.title}" cannot be saved`);
 		const edits = this.#edits;
+		const text = comparable(this.model);
 		await this.#save(this);
 		// What was changed while the file was written is not in it.
 		const own = (this.model as { dirty?: unknown } | undefined)?.dirty;
+		if (edits === this.#edits) text?.saved.mark(text.text);
 		this.#dirty = typeof own === 'boolean' ? own : edits !== this.#edits;
+		this.settle();
 	}
 }
 
@@ -107,6 +131,7 @@ export class DocumentService {
 
 	/** Editors call this after modifying their document model. */
 	notifyContentChanged(document: EditorDocument): void {
+		document.settle();
 		this.#onDidChangeContent.fire(document);
 	}
 

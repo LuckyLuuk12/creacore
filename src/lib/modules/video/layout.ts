@@ -8,6 +8,7 @@
  * the picture. Rotation and flips turn the visible (cropped) part around its
  * own centre.
  */
+import { NO_TONE, toneMatrix, type ColorKey, type Tone } from '#lib/core/color/tone.ts';
 
 export interface Crop {
 	left: number;
@@ -29,7 +30,7 @@ export interface Transform {
 	crop: Crop;
 }
 
-export interface Effects {
+export interface Effects extends Tone {
 	/** 1 is unchanged; 0 black, 2 twice as bright. */
 	brightness: number;
 	/** 1 is unchanged; 0 flat grey. */
@@ -38,13 +39,20 @@ export interface Effects {
 	saturation: number;
 	/** Blur radius in frame pixels. */
 	blur: number;
+	/** 0 to 2: crisper edges. */
+	sharpen: number;
+	/** 0 to 1: darker corners. */
+	vignette: number;
+	/** A colour that is made transparent, such as a green screen. */
+	key?: ColorKey;
 	/** Seconds the picture fades in at its start and out at its end. */
 	fadeIn: number;
 	fadeOut: number;
 }
 
 export const IDENTITY: Transform = { x: 0, y: 0, scale: 1, rotation: 0, opacity: 1, flipH: false, flipV: false, crop: { left: 0, top: 0, right: 0, bottom: 0 } };
-export const NO_EFFECTS: Effects = { brightness: 1, contrast: 1, saturation: 1, blur: 0, fadeIn: 0, fadeOut: 0 };
+export const NO_EFFECTS: Effects = { brightness: 1, contrast: 1, saturation: 1, blur: 0, sharpen: 0, vignette: 0, ...NO_TONE, fadeIn: 0, fadeOut: 0 };
+export const DEFAULT_KEY: ColorKey = { color: '#00b140', strength: 0.4, softness: 0.15 };
 /** Smallest part of a picture cropping leaves. */
 export const MIN_VISIBLE = 0.02;
 export const MAX_SCALE = 50;
@@ -178,12 +186,21 @@ export function fadeAt(e: Effects, t: number, length: number): number {
 	return o;
 }
 
-/** CSS filter for the effects; `pixel` is the size of one frame pixel on screen. */
-export function cssFilter(e: Effects, pixel: number): string {
+/** Whether the effects need the filter that `EffectFilters.svelte` draws under the name `id` + `-fx`. */
+export const needsFilter = (e: Effects): boolean => !!toneMatrix(e) || e.sharpen > 0 || e.vignette > 0;
+
+/**
+ * CSS filter for the effects; `pixel` is the size of one frame pixel on
+ * screen, `id` the name of the clip's own SVG filters. The exports follow
+ * the same order.
+ */
+export function cssFilter(e: Effects, pixel: number, id = ''): string {
 	const parts: string[] = [];
+	if (e.key && id) parts.push(`url(#${id}-key)`);
 	if (e.brightness !== 1) parts.push(`brightness(${e.brightness})`);
 	if (e.contrast !== 1) parts.push(`contrast(${e.contrast})`);
 	if (e.saturation !== 1) parts.push(`saturate(${e.saturation})`);
+	if (id && needsFilter(e)) parts.push(`url(#${id}-fx)`);
 	if (e.blur > 0) parts.push(`blur(${(e.blur * pixel).toFixed(2)}px)`);
 	return parts.join(' ');
 }

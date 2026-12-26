@@ -398,6 +398,9 @@ export type EffectId =
 	| 'posterize'
 	| 'pixelate'
 	| 'outline'
+	| 'edges'
+	| 'emboss'
+	| 'blackWhite'
 	| 'removeColor';
 
 export const EFFECTS: { id: EffectId; label: string; description: string }[] = [
@@ -413,6 +416,9 @@ export const EFFECTS: { id: EffectId; label: string; description: string }[] = [
 	{ id: 'posterize', label: 'Posterize', description: 'Four levels per channel' },
 	{ id: 'pixelate', label: 'Pixelate', description: 'Blocks of 4 pixels' },
 	{ id: 'outline', label: 'Outline', description: 'Primary colour around shapes' },
+	{ id: 'edges', label: 'Line Drawing', description: 'Dark lines where the colour changes' },
+	{ id: 'emboss', label: 'Emboss', description: 'As if pressed into grey paper' },
+	{ id: 'blackWhite', label: 'Pure Black and White', description: 'No greys, split where the picture divides best' },
 	{ id: 'removeColor', label: 'Make Secondary Colour Transparent', description: 'Pixels of the secondary colour become transparent' }
 ];
 
@@ -425,6 +431,10 @@ function mapColors(target: Pixels, f: (r: number, g: number, b: number) => [numb
 		d[i + 1] = g;
 		d[i + 2] = b;
 	}
+}
+
+function lightness(d: Uint8ClampedArray): Float32Array {
+	return Float32Array.from({ length: d.length / 4 }, (_, i) => 0.299 * d[i * 4]! + 0.587 * d[i * 4 + 1]! + 0.114 * d[i * 4 + 2]!);
 }
 
 function convolve(target: Pixels, kernel: number[], divisor: number): void {
@@ -499,6 +509,37 @@ export function applyEffect(target: Pixels, effect: EffectId, primary: Rgba, sec
 			for (let y = 0; y < height; y++)
 				for (let x = 0; x < width; x++)
 					if (!solid(x, y) && (solid(x - 1, y) || solid(x + 1, y) || solid(x, y - 1) || solid(x, y + 1))) d.set(primary, (y * width + x) * 4);
+			return;
+		}
+		case 'edges':
+		case 'emboss': {
+			const light = lightness(d);
+			for (let y = 0; y < height; y++)
+				for (let x = 0; x < width; x++) {
+					const at = (dx: number, dy: number) => light[Math.min(height - 1, Math.max(0, y + dy)) * width + Math.min(width - 1, Math.max(0, x + dx))]!;
+					const right = at(1, -1) + 2 * at(1, 0) + at(1, 1) - at(-1, -1) - 2 * at(-1, 0) - at(-1, 1);
+					const down = at(-1, 1) + 2 * at(0, 1) + at(1, 1) - at(-1, -1) - 2 * at(0, -1) - at(1, -1);
+					const i = (y * width + x) * 4;
+					d[i] = d[i + 1] = d[i + 2] = effect === 'edges' ? 255 - Math.hypot(right, down) : 128 + (right + down) / 4;
+				}
+			return;
+		}
+		case 'blackWhite': {
+			// Where light and dark are furthest apart (Otsu).
+			const light = lightness(d);
+			const count = new Float64Array(256);
+			for (let i = 0; i < light.length; i++) if (d[i * 4 + 3]) count[Math.round(light[i]!)]!++;
+			const total = count.reduce((n, v) => n + v, 0);
+			const sum = count.reduce((n, v, i) => n + v * i, 0);
+			let [below, belowSum, best, cut] = [0, 0, -1, 127];
+			for (let i = 0; i < 255; i++) {
+				below += count[i]!;
+				belowSum += count[i]! * i;
+				if (!below || below === total) continue;
+				const apart = below * (total - below) * (belowSum / below - (sum - belowSum) / (total - below)) ** 2;
+				if (apart > best) [best, cut] = [apart, i];
+			}
+			for (let i = 0; i < light.length; i++) d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = Math.round(light[i]!) > cut ? 255 : 0;
 			return;
 		}
 		case 'removeColor':

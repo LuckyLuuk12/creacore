@@ -197,6 +197,89 @@ pub fn list_files(root: &Path, options: &ListOptions, limit: usize) -> AppResult
     Ok((files, false))
 }
 
+/// A file found by `find_files`, with its path relative to the folder searched.
+#[derive(serde::Serialize, Debug, Clone)]
+pub struct Found {
+    pub path: String,
+    pub size: u64,
+    pub modified: Option<u64>,
+}
+
+/// What came to light since the previous batch, and how many folders were looked at in all.
+#[derive(serde::Serialize, Debug, Clone, Default)]
+pub struct FoundBatch {
+    pub files: Vec<Found>,
+    pub folders: usize,
+}
+
+/// Folders of the system and of installed programs: their pictures and sounds are nobody's collection.
+fn is_system(rel: &str, whole_disk: bool) -> bool {
+    let rel = rel.to_lowercase();
+    let name = rel.rsplit('/').next().unwrap_or_default();
+    if matches!(name, "appdata" | "$recycle.bin" | "system volume information") {
+        return true;
+    }
+    #[cfg(windows)]
+    const FOLDERS: &[&str] = &["windows", "windows.old", "program files", "program files (x86)", "programdata", "recovery", "perflogs"];
+    #[cfg(not(windows))]
+    const FOLDERS: &[&str] = &["proc", "sys", "dev", "run", "usr", "lib", "lib64", "bin", "sbin", "boot", "etc", "snap", "system", "library", "applications", "private"];
+    whole_disk && FOLDERS.contains(&rel.as_str())
+}
+
+/// Looks for files with one of `extensions` (lower case) in `root`, nearest
+/// folders first, and hands them over in batches as it goes, so that a whole
+/// disk shows something at once. `batch` returns false to stop. True when
+/// there were more than `limit`.
+pub fn find_files(root: &Path, options: &ListOptions, extensions: &[String], skip_system: bool, limit: usize, mut batch: impl FnMut(FoundBatch) -> bool) -> AppResult<bool> {
+    let mut options = options.clone();
+    options.root.get_or_insert_with(|| root.display().to_string());
+    let filter = Filter::new(&options)?;
+    let whole_disk = root.parent().is_none();
+    let mut queue = std::collections::VecDeque::from([root.to_path_buf()]);
+    let mut found = FoundBatch::default();
+    let mut total = 0;
+    let mut last = std::time::Instant::now();
+    let relative = |path: &Path| path.strip_prefix(root).ok().map(|r| r.to_string_lossy().replace('\\', "/"));
+    // Only the folder itself has to be readable; others may be private to someone else.
+    std::fs::read_dir(root)?;
+    while let Some(dir) = queue.pop_front() {
+        found.folders += 1;
+        for item in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let Ok(kind) = item.file_type() else { continue };
+            let path = item.path();
+            let name = item.file_name().to_string_lossy().into_owned();
+            if kind.is_dir() {
+                if filter.visible(&path, &name) && !(skip_system && relative(&path).is_some_and(|r| is_system(&r, whole_disk))) {
+                    queue.push_back(path);
+                }
+            } else if path.extension().is_some_and(|e| extensions.contains(&e.to_string_lossy().to_lowercase())) && filter.visible(&path, &name) {
+                let Some(path) = relative(&path) else { continue };
+                if total >= limit {
+                    batch(found);
+                    return Ok(true);
+                }
+                total += 1;
+                // Not followed when it is a link, as in `to_entry`.
+                let meta = item.metadata().ok();
+                found.files.push(Found {
+                    path,
+                    size: meta.as_ref().map_or(0, |m| m.len()),
+                    modified: meta.and_then(|m| m.modified().ok()).and_then(|m| m.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64),
+                });
+            }
+        }
+        if last.elapsed().as_millis() >= 200 {
+            last = std::time::Instant::now();
+            let folders = found.folders;
+            if !batch(std::mem::replace(&mut found, FoundBatch { files: Vec::new(), folders })) {
+                return Ok(false);
+            }
+        }
+    }
+    batch(found);
+    Ok(false)
+}
+
 /// Whether the name is in use, by a broken link too.
 fn taken(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok()
@@ -526,6 +609,32 @@ mod tests {
         assert_eq!(files, vec!["README.md".to_string(), "src/lib/a.ts".to_string()]);
         assert!(!truncated);
         assert_eq!(list_files(root, &options, 1).unwrap().1, true);
+    }
+
+    #[test]
+    fn finds_media_near_first_and_can_stop() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("a/deep/er")).unwrap();
+        std::fs::create_dir_all(root.join("AppData/x")).unwrap();
+        for file in ["a/deep/er/z.PNG", "top.mp3", "a/b.jpg", "a/notes.txt", "AppData/x/icon.png"] {
+            std::fs::write(root.join(file), "abc").unwrap();
+        }
+        let kinds = ["png", "jpg", "mp3"].map(String::from);
+        let search = |skip: bool, limit: usize| {
+            let mut paths = Vec::new();
+            let more = find_files(root, &options(false), &kinds, skip, limit, |b| {
+                paths.extend(b.files.into_iter().map(|f| (f.path, f.size)));
+                true
+            })
+            .unwrap();
+            (paths.into_iter().map(|(p, size)| { assert_eq!(size, 3); p }).collect::<Vec<_>>(), more)
+        };
+        assert_eq!(search(true, 100), (vec!["top.mp3".to_string(), "a/b.jpg".into(), "a/deep/er/z.PNG".into()], false));
+        assert_eq!(search(false, 100).0.len(), 4);
+        assert_eq!(search(true, 1), (vec!["top.mp3".to_string()], true));
+        assert!(find_files(&root.join("gone"), &options(false), &kinds, true, 9, |_| true).is_err());
+        assert!(is_system("Users/me/AppData", true) && !is_system("Users/me/Windows", true));
     }
 
     fn options(lookahead: bool) -> ListOptions {

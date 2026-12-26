@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security problem
+    url: https://github.com/LuckyLuuk12/creacore/security/advisories/new
+    about: Privately, so that it can be fixed before others know about it.
+  - name: Try the web version
+    url: https://creacore.kablan.nl
+    about: The newest state of CreaCore. Your problem may already be solved there.
+  - name: Releases
+    url: https://github.com/LuckyLuuk12/creacore/releases
+    about: Downloads, and what changed in each version.

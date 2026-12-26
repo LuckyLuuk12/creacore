@@ -18,6 +18,7 @@
 	const toolbarVisible = $derived(app.settings.get('workbench.toolbar.visible'));
 	/** The phone layout puts the toolbar at the bottom, as a tab bar within thumb reach. */
 	const compact = $derived(compactLayout.active);
+	const typing = $derived(compact && compactLayout.keyboard);
 	const toolbarPosition = $derived(compact ? 'bottom' : app.settings.get('workbench.toolbar.position'));
 	/** Phones in "pages" mode: the title bar names the open file, the tab bar goes. */
 	const pages = $derived(compact && app.settings.get('workbench.phoneTabs') !== 'tabs');
@@ -42,10 +43,10 @@
 			<Workbench />
 		</main>
 	</div>
-	{#if toolbarVisible && toolbarPosition === 'bottom'}
+	{#if toolbarVisible && toolbarPosition === 'bottom' && !typing}
 		<nav class="toolbar-row bottom" aria-label="Toolbar"><Toolbar /></nav>
 	{/if}
-	{#if statusBarVisible}
+	{#if statusBarVisible && !typing}
 		<div class="statusbar-row"><StatusBar /></div>
 	{/if}
 </div>

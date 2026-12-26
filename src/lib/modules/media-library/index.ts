@@ -5,6 +5,13 @@ import { basename, dirname } from '#lib/core/paths/paths.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
 import { isMobile } from '#lib/core/platform/platform.ts';
 
+declare module '#lib/core/settings/settings-service.ts' {
+	interface SettingValues {
+		'mediaLibrary.skipSystem': boolean;
+		'mediaLibrary.limit': number;
+	}
+}
+
 export const LIBRARY_EDITOR = 'mediaLibrary';
 
 const libraryDocument = (root: string) => ({ typeId: LIBRARY_EDITOR, title: `Media: ${basename(root) || root}`, singletonKey: `${LIBRARY_EDITOR}:${root}`, model: { root } });
@@ -46,6 +53,12 @@ export const mediaLibraryParts: ModuleParts = {
 			app.menus.registerItems([
 				{ menu: 'view', command: 'mediaLibrary.show', title: 'Media Library', group: '3_files', order: 2 },
 				{ menu: 'explorer/context', command: 'mediaLibrary.show', title: 'Media Library', group: '5_tools', order: 0, when: 'explorerIsFolder && !explorerMulti && !explorerInArchive' }
+			])
+		);
+		subs.add(
+			app.settings.register([
+				{ key: 'mediaLibrary.skipSystem', title: 'Skip System Folders', description: 'Leaves out Windows, installed programs and their data when looking through a disk for pictures, videos and sounds.', category: 'Media Library', type: 'boolean', default: true },
+				{ key: 'mediaLibrary.limit', title: 'Most Files to Show', description: 'The search stops at this many.', category: 'Media Library', type: 'number', default: 200_000, min: 1000, max: 1_000_000 }
 			])
 		);
 		subs.add(app.contents.register('media', (path) => /\.(png|jpe?g|gif|webp|avif|bmp|svg|mp4|m4v|webm|mov|mkv|avi|mp3|wav|ogg|opus|flac|m4a|aac)$/.test(path)));

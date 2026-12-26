@@ -119,6 +119,7 @@ async function reloadChanged(app: Application, which: (path: string) => boolean)
 		document.stamp = stamp;
 		if (text === model.text) continue;
 		model.text = text;
+		model.saved.mark(text);
 		app.documents.notifyContentChanged(document);
 	}
 }
@@ -150,11 +151,14 @@ export function textSession(app: Application, typeId: string) {
 				readTextFileAt(path)
 					.then((text) => {
 						model.text = text;
+						model.saved.mark(text);
 						model.loaded = true;
 					})
 					// Stays locked: typing and saving would put an empty text in place of what could not be read.
 					.catch((error) => app.reportError(error, `Could not read "${path}"`));
 			}
+			// The edits of the last session can be undone too: what they started from is in the file.
+			else if (path && s.dirty === true) readTextFileAt(path).then((text) => model.saved.mark(text)).catch(() => undefined);
 			return { ...fileDocument(app, path, model, typeof s.title === 'string' ? s.title : undefined, s.dirty === true, typeId), stamp: typeof s.stamp === 'string' ? s.stamp : undefined };
 		}
 	};
@@ -180,7 +184,9 @@ export function fileDocument(app: Application, path: string | undefined, model: 
 			if (!model.loaded) throw new Error('The file has not been read, so there is nothing to save');
 			if (model.readOnly) throw new Error('This file cannot be changed');
 			model.flush?.();
-			await writeTextFileAt(document.resource, model.text);
+			const { text } = model;
+			await writeTextFileAt(document.resource, text);
+			model.saved.mark(text);
 		}
 	};
 }
@@ -257,7 +263,11 @@ async function saveAs(app: Application, document: EditorDocument | undefined): P
 	if (CODE_EDITOR_TYPES.includes(document.typeId) || !document.resource) {
 		document.resource = path;
 		document.title = basename(path);
-		document.dirty = model.text !== text;
+		document.dirty = false;
+		if (model.text !== text) {
+			(document.model as TextFileModel).saved?.mark(text);
+			document.dirty = true;
+		}
 		await app.documents.restamp(document);
 		app.documents.notifyContentChanged(document);
 	} else {

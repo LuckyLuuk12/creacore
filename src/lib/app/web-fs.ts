@@ -340,6 +340,54 @@ export function listFiles(root: string, options: ListOptions = {}, limit = 50_00
 	});
 }
 
+/** Files with one of `extensions`, nearest folders first, handed over a few times a second. Resolves to true when there were more than `limit`. */
+export function findFiles(
+	root: string,
+	extensions: string[],
+	options: ListOptions,
+	limit: number,
+	found: (files: { path: string; size: number; modified?: number }[], folders: number) => boolean
+): Promise<boolean> {
+	return guard(root, async () => {
+		const loc = await locate(root);
+		await ensureAccess(loc);
+		const queue: [Dir, string][] = [[await dirAt(loc.root, loc.parts), '']];
+		let files: { path: string; size: number; modified?: number }[] = [];
+		let total = 0;
+		let folders = 0;
+		let last = performance.now();
+		for (let next = queue.shift(); next; next = queue.shift()) {
+			const [dir, prefix] = next;
+			folders++;
+			try {
+				for await (const handle of children(dir)) {
+					if (!visible(handle.name, options)) continue;
+					const rel = prefix ? `${prefix}/${handle.name}` : handle.name;
+					if (handle.kind === 'directory') queue.push([handle, rel]);
+					else if (extensions.includes(handle.name.slice(handle.name.lastIndexOf('.') + 1).toLowerCase())) {
+						if (total >= limit) {
+							found(files, folders);
+							return true;
+						}
+						const file = await handle.getFile().catch(() => undefined);
+						files.push({ path: rel, size: file?.size ?? 0, modified: file?.lastModified });
+						total++;
+					}
+					if (performance.now() - last < 200) continue;
+					if (!found(files, folders)) return false;
+					files = [];
+					last = performance.now();
+				}
+			} catch (error) {
+				// Only the folder itself has to be readable.
+				if (folders === 1) throw error;
+			}
+		}
+		found(files, folders);
+		return false;
+	});
+}
+
 export function stat(path: string): Promise<FsEntry | null> {
 	return guard(path, async () => {
 		const clean = strip(path);

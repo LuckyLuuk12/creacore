@@ -47,15 +47,16 @@
 	const shown = $derived(library ? filterMedia(library.files, marks, { text, kinds, rating, tag, color, sort }, library.colors) : []);
 	const tags = $derived.by(() => {
 		const count = new Map<string, number>();
+		if (!marks.size) return [];
 		for (const f of library?.files ?? []) for (const t of marks.get(f.path)?.tags ?? []) count.set(t, (count.get(t) ?? 0) + 1);
 		return [...count].sort((a, b) => a[0].localeCompare(b[0]));
 	});
-	const selected = $derived(library?.files.filter((f) => selection.has(f.path)) ?? []);
+	const selected = $derived(selection.size ? (library?.files.filter((f) => selection.has(f.path)) ?? []) : []);
 	const one = $derived(selected.length === 1 ? selected[0] : undefined);
 	const shared = $derived(selected.length ? selected.map((f) => marks.get(f.path)?.tags ?? []).reduce((a, b) => a.filter((t) => b.includes(t))) : []);
 	const stars = $derived(selected.length ? Math.min(...selected.map((f) => marks.get(f.path)?.rating ?? 0)) : 0);
 	$effect(() => {
-		if (color) void library?.findColors();
+		if (color && !library?.loading) void library?.findColors(() => !!color);
 	});
 
 	// ---- the wall: only the rows in view exist ------------------------------------------
@@ -126,7 +127,13 @@
 			{#each COLORS as [name, hex] (hex)}<button type="button" class="swatch" style:background={hex} title={name} aria-label={name} aria-pressed={color === hex} onclick={() => (color = color === hex ? undefined : hex)}></button>{/each}
 		</span>
 		<input type="range" min="80" max="320" step="20" aria-label="Size of the previews" bind:value={size} />
-		<span class="count">{library?.loading ? 'Looking…' : library?.coloring !== undefined ? `Finding colours: ${Math.round(library.coloring * 100)}%` : `${shown.length} of ${library?.files.length ?? 0}${library?.truncated ? ' (not all files)' : ''}`}</span>
+		{#if library?.loading}
+			<span class="count" aria-live="off">{library.found.toLocaleString()} found, {library.folders.toLocaleString()} folders…</span>
+			<Button size="sm" onclick={() => library?.stop()}>Stop</Button>
+		{:else if library?.stopped}
+			<Button size="sm" onclick={() => void library?.scan()}>Look Again</Button>
+		{/if}
+		<span class="count">{library?.loading ? '' : library?.coloring !== undefined ? `Finding colours: ${Math.round(library.coloring * 100)}%` : `${shown.length} of ${library?.files.length ?? 0}${library?.stopped ? ' (stopped early)' : library?.truncated ? ' (more than the limit in Settings)' : ''}`}</span>
 	</header>
 	{#if library?.broken}<p class="warn">The ratings and tags in .creacore/media.json cannot be read, so they are not shown and not changed: {library.broken}</p>{/if}
 	<div class="main">

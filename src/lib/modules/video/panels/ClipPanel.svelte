@@ -1,11 +1,14 @@
 <script lang="ts">
 	import { getApp } from '#lib/app/app-context.ts';
 	import { isTauri } from '#lib/core/platform/platform.ts';
+	import { LOOKS, NO_TONE, type ColorKey, type Look, type Tone } from '#lib/core/color/tone.ts';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import type { PanelProps } from '#lib/workspace/registry/panel-registry.ts';
 	import { speedSelection, unlinkSelection, volumeSelection } from '../actions';
-	import { effectsOf, framed, MAX_SCALE, NO_EFFECTS, transformOf, withCenter, withCrop, withScale, type Crop, type Effects, type Transform } from '../layout';
+	import { DEFAULT_KEY, effectsOf, framed, MAX_SCALE, NO_EFFECTS, transformOf, withCenter, withCrop, withScale, type Crop, type Effects, type Transform } from '../layout';
 	import { ANIMATIONS, EASES, KEY_GAP, keyedAt, type AnimationKind, type Ease } from '../motion';
+	import { backdropColor, frameOf } from '../key-color';
+	import { mediaUrl } from '../media';
 	import { FONTS, textImage, type TextStyle } from '../text';
 	import {
 		BANDS,
@@ -23,6 +26,7 @@
 		clipLength,
 		clipName,
 		formatTime,
+		sourceTime,
 		gainToLevel,
 		isPicture,
 		levelToGain,
@@ -131,6 +135,33 @@
 
 	function effects(label: string, done: boolean, changes: Partial<Effects>) {
 		if (model) live(setEffects(model.project, ids(), changes), label, done);
+	}
+
+	/** What a ready-made look sets; everything else stays. */
+	const PLAIN = { brightness: 1, contrast: 1, saturation: 1, vignette: 0, ...NO_TONE };
+	const isLook = (look: Look) => (Object.keys(PLAIN) as (keyof typeof PLAIN)[]).every((k) => fx[k] === (look.values[k] ?? PLAIN[k]));
+	const TONES: readonly { key: keyof Tone | 'sharpen' | 'vignette'; name: string; min: number; max: number; scale: number; unit: string; title: string }[] = [
+		{ key: 'temperature', name: 'Warmth', min: -100, max: 100, scale: 100, unit: '', title: 'Towards blue or towards orange' },
+		{ key: 'tint', name: 'Tint', min: -100, max: 100, scale: 100, unit: '', title: 'Towards pink or towards green' },
+		{ key: 'hue', name: 'Hue', min: -180, max: 180, scale: 1, unit: '°', title: 'Turns all colours around the colour wheel' },
+		{ key: 'sepia', name: 'Sepia', min: 0, max: 100, scale: 100, unit: '%', title: 'The brown of old photos' },
+		{ key: 'fade', name: 'Faded', min: 0, max: 100, scale: 100, unit: '%', title: 'Greyer black and white, as an old print' },
+		{ key: 'invert', name: 'Negative', min: 0, max: 100, scale: 100, unit: '%', title: 'Turns colours into their opposite' },
+		{ key: 'sharpen', name: 'Sharpen', min: 0, max: 200, scale: 100, unit: '%', title: 'Crisper edges' },
+		{ key: 'vignette', name: 'Vignette', min: 0, max: 100, scale: 100, unit: '%', title: 'Darker corners' }
+	];
+
+	const setKey = (changes: Partial<ColorKey>, done = true) => effects('Make Colour Transparent', done, { key: { ...DEFAULT_KEY, ...fx.key, ...changes } });
+	/** Takes the colour that is most of the picture's edges. */
+	async function findKey() {
+		const asset = picture && model && assetOf(model.project, picture);
+		if (!asset || !picture || !model) return;
+		try {
+			const url = await mediaUrl(model.copies[asset.path] ?? asset.path);
+			setKey({ color: backdropColor(await frameOf(url, asset.kind === 'image' ? 'image' : 'video', sourceTime(picture, picture.start + inClip))) });
+		} catch (error) {
+			app.reportError(error, 'Could not read the colour');
+		}
 	}
 
 	function style(changes: Partial<TextStyle>, done = true) {
@@ -393,6 +424,13 @@
 				<button type="button" onclick={() => transform('Reset Crop', true, (c, base) => withCrop(frame, base, c, { left: 0, top: 0, right: 0, bottom: 0 }))}>Reset Crop</button>
 			</div>
 
+			<h3>Looks</h3>
+			<div class="chips">
+				{#each LOOKS as look (look.id)}
+					<button type="button" aria-pressed={isLook(look)} onclick={() => effects(`Look: ${look.label}`, true, { ...PLAIN, ...(isLook(look) ? {} : look.values) })}>{look.label}</button>
+				{/each}
+			</div>
+
 			<h3>Effects</h3>
 			{#each [['brightness', 'Brightness', 300], ['contrast', 'Contrast', 300], ['saturation', 'Saturation', 300]] as const as [key, name, max] (key)}
 				<div class="row">
@@ -406,13 +444,43 @@
 				<input type="range" min="0" max="100" step="0.5" value={fx.blur} oninput={(e) => effects('Change Blur', false, { blur: num(e) })} onchange={(e) => effects('Change Blur', true, { blur: num(e) })} />
 				<span class="value">{fx.blur}px</span>
 			</div>
+			{#each TONES as { key, name, min, max, scale, unit, title } (key)}
+				<div class="row" {title}>
+					<span class="label">{name}</span>
+					<input type="range" {min} {max} step="1" aria-label={name} value={Math.round(fx[key] * scale)} oninput={(e) => effects(`Change ${name}`, false, { [key]: num(e) / scale })} onchange={(e) => effects(`Change ${name}`, true, { [key]: num(e) / scale })} />
+					<span class="value">{Math.round(fx[key] * scale)}{unit}</span>
+				</div>
+			{/each}
 			<div class="grid">
 				<label>Fade in <input class="number" type="number" min="0" step="0.1" value={fx.fadeIn} onchange={(e) => effects('Change Fade', true, { fadeIn: Math.max(0, num(e)) })} />s</label>
 				<label>Fade out <input class="number" type="number" min="0" step="0.1" value={fx.fadeOut} onchange={(e) => effects('Change Fade', true, { fadeOut: Math.max(0, num(e)) })} />s</label>
 			</div>
 			<div class="chips">
-				<button type="button" onclick={() => effects('Reset Effects', true, NO_EFFECTS)}>Reset Effects</button>
+				<button type="button" onclick={() => effects('Reset Effects', true, { ...NO_EFFECTS, key: undefined })}>Reset Effects</button>
 			</div>
+
+			{#if !text}
+				<h3>Transparent Colour</h3>
+				<p class="hint">Makes one colour see-through, such as a green screen, so that what is on the tracks below shows.</p>
+				<div class="chips">
+					<button type="button" aria-pressed={model!.picking} title="Then click the colour in the preview" onclick={() => (model!.picking = !model!.picking)}>{model!.picking ? 'Click in the Picture' : 'Pick in Picture'}</button>
+					<button type="button" title="Takes the colour around the edges" onclick={findKey}>Find Backdrop</button>
+					{#if fx.key}<button type="button" onclick={() => effects('Keep All Colours', true, { key: undefined })}>Off</button>{/if}
+				</div>
+				{#if fx.key}
+					<div class="row">
+						<span class="label">Colour</span>
+						<input type="color" aria-label="Transparent colour" value={fx.key.color} onchange={(e) => setKey({ color: e.currentTarget.value })} />
+					</div>
+					{#each [['strength', 'Strength'], ['softness', 'Soft edge']] as const as [key, name] (key)}
+						<div class="row">
+							<span class="label">{name}</span>
+							<input type="range" min="0" max="100" aria-label={name} value={Math.round(fx.key[key] * 100)} oninput={(e) => setKey({ [key]: num(e) / 100 }, false)} onchange={(e) => setKey({ [key]: num(e) / 100 })} />
+							<span class="value">{Math.round(fx.key[key] * 100)}%</span>
+						</div>
+					{/each}
+				{/if}
+			{/if}
 			<p class="hint">Drag the picture in the preview to move it; corners scale, the round knob turns, the side bars crop. Alt turns snapping off, Shift turns in 15° steps.</p>
 		{/if}
 
@@ -558,7 +626,8 @@
 		background: var(--cc-bg-hover);
 	}
 
-	.chips button.active {
+	.chips button.active,
+	.chips button[aria-pressed='true'] {
 		border-color: var(--cc-accent);
 		color: var(--cc-accent);
 	}

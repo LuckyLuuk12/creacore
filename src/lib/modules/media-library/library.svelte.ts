@@ -1,7 +1,8 @@
 import type { Application } from '#lib/app/application.svelte.ts';
-import { createPath, listDir, listFiles, nativeErrorMessage, readText, statPath, writeText } from '#lib/app/native-project.ts';
+import { createPath, findFiles, listDir, nativeErrorMessage, readText, statPath, writeText } from '#lib/app/native-project.ts';
 import { thumbnailUrl } from '#lib/app/thumbnails.ts';
 import { dirname, isUnder, join, relative } from '#lib/core/paths/paths.ts';
+import { VIEWER_MEDIA } from '#lib/modules/files/media.ts';
 import { MARKS_FILE, mainColors, mediaOf, moveMarks, parseMarks, writeMarks, type Marks, type MediaFile, type Rgb } from './library';
 
 /** The pictures, videos and sounds of one folder, with the user's ratings and tags. */
@@ -13,6 +14,11 @@ export class MediaLibrary {
 	coloring = $state<number>();
 	loading = $state(true);
 	truncated = $state(false);
+	/** The user stopped the search before its end. */
+	stopped = $state(false);
+	/** How far the search is. */
+	folders = $state(0);
+	found = $state(0);
 	error = $state<string>();
 	/** The marks file is there but cannot be read: it is never overwritten then. */
 	broken = $state<string>();
@@ -21,6 +27,8 @@ export class MediaLibrary {
 	#writing: Promise<unknown> = Promise.resolve();
 	#disposables: { dispose(): void }[];
 	#gone = false;
+	#search: ReturnType<typeof findFiles> | undefined;
+	#changed = new Set<string>();
 
 	constructor(
 		private readonly app: Application,
@@ -28,9 +36,11 @@ export class MediaLibrary {
 	) {
 		this.#disposables = [
 			app.project.onDidChangeFiles((folders) => {
-				if (!folders.some((f) => f === root || isUnder(f, root))) return;
+				const mine = folders.filter((f) => f === root || isUnder(f, root));
+				if (!mine.length) return;
+				for (const f of mine) this.#changed.add(f);
 				clearTimeout(this.#timer);
-				this.#timer = setTimeout(() => void this.scan(), 400);
+				this.#timer = setTimeout(() => this.#update(), 400);
 			}),
 			app.files.onDidRename(({ from, to }) => {
 				const [a, b] = [this.name(from), this.name(to)];
@@ -41,6 +51,14 @@ export class MediaLibrary {
 			})
 		];
 		void this.#open();
+	}
+
+	#update(): void {
+		// Changes during a search wait for its end.
+		if (this.#search) return void (this.#timer = setTimeout(() => this.#update(), 1000));
+		const folders = [...this.#changed];
+		this.#changed.clear();
+		void this.#refresh(folders);
 	}
 
 	full(file: string): string {
@@ -66,25 +84,106 @@ export class MediaLibrary {
 		}
 	}
 
+	/** Looks through the whole folder; files show as they are found. */
 	async scan(): Promise<void> {
-		try {
-			const { files, truncated } = await listFiles(this.root, { exclude: ['node_modules', ...this.app.settings.get('explorer.exclude')] });
-			const media = files.flatMap((f) => mediaOf(f) ?? []);
-			// Sizes and dates come from listing the folders that hold media.
-			const folders = [...new Set(media.map((f) => dirname(this.full(f.path))))];
-			const info = new Map<string, { size: number; modified?: number }>();
-			for (let i = 0; i < folders.length; i += 16) {
-				const lists = await Promise.all(folders.slice(i, i + 16).map((f) => listDir(f).catch(() => [])));
-				for (const entry of lists.flat()) info.set(this.name(entry.path) ?? '', entry);
+		this.stop();
+		const { settings } = this.app;
+		const found: MediaFile[] = [];
+		// Files from before stay until the new list is there, so nothing jumps on a second look.
+		const again = this.files.length > 0;
+		let shown = 0;
+		let pause = 250;
+		const show = () => {
+			const before = performance.now();
+			this.files = [...found];
+			shown = found.length;
+			// The more there is to sort, the less often.
+			requestAnimationFrame(() => (pause = Math.max(250, (performance.now() - before) * 8)));
+		};
+		let last = performance.now();
+		this.loading = true;
+		this.folders = 0;
+		const search = findFiles(this.root, VIEWER_MEDIA, { ...this.#options(), skipSystem: settings.get('mediaLibrary.skipSystem'), limit: settings.get('mediaLibrary.limit') }, (files, folders) => {
+			for (const f of files) {
+				const media = mediaOf(f.path, f.size, f.modified);
+				if (media) found.push(media);
 			}
-			if (this.#gone) return;
-			this.files = media.map((f) => ({ ...f, size: info.get(f.path)?.size ?? 0, modified: info.get(f.path)?.modified ?? 0 }));
+			this.folders = folders;
+			this.found = found.length;
+			if (again || found.length === shown || (shown && performance.now() - last < pause)) return;
+			last = performance.now();
+			show();
+		});
+		this.#search = search;
+		try {
+			const truncated = await search.done;
+			if (this.#search !== search) return;
 			this.truncated = truncated;
+			this.stopped = false;
 			this.error = undefined;
 		} catch (error) {
+			if (this.#search !== search) return;
 			this.error = nativeErrorMessage(error);
 		}
+		this.#search = undefined;
+		if (this.#gone) return;
+		if (again || shown !== found.length) show();
 		this.loading = false;
+	}
+
+	/** Stops looking; what was found stays. */
+	stop(): void {
+		if (!this.#search) return;
+		this.#search.stop();
+		this.#search = undefined;
+		this.loading = false;
+		this.stopped = true;
+	}
+
+	#options() {
+		return { exclude: ['node_modules', ...this.app.settings.get('explorer.exclude')] };
+	}
+
+	/** Looks again only in the folders where something changed: a whole disk takes too long for every change. */
+	async #refresh(folders: string[]): Promise<void> {
+		if (this.#search || !this.files.length || folders.length > 40) return this.scan();
+		let files = this.files;
+		for (const folder of folders) {
+			const name = this.name(folder) ?? '';
+			const prefix = name ? `${name}/` : '';
+			const entries = await listDir(folder, this.#options()).catch(() => undefined);
+			if (this.#gone) return;
+			// A folder that is gone takes its files along.
+			const there = new Set(entries?.filter((e) => e.isDir).map((e) => e.name));
+			const own: MediaFile[] = [];
+			for (const e of entries ?? []) {
+				const media = e.isDir ? undefined : mediaOf(prefix + e.name, e.size, e.modified);
+				if (media) own.push(media);
+			}
+			const known = new Set<string>();
+			files = files.filter((f) => {
+				if (!f.path.startsWith(prefix)) return true;
+				const slash = f.path.indexOf('/', prefix.length);
+				if (slash < 0) return false;
+				const sub = f.path.slice(prefix.length, slash);
+				known.add(sub);
+				return there.has(sub);
+			});
+			files.push(...own);
+			// Folders that just came, with what is in them.
+			const fresh = (entries ?? []).filter((e) => e.isDir && !e.isSymlink && !known.has(e.name) && (e.modified ?? 0) > Date.now() - 60_000);
+			for (const e of fresh) {
+				await findFiles(e.path, VIEWER_MEDIA, this.#options(), (more) => {
+					for (const f of more) {
+						const media = mediaOf(`${prefix}${e.name}/${f.path}`, f.size, f.modified);
+						if (media) files.push(media);
+					}
+				}).done.catch(() => false);
+			}
+		}
+		if (this.#gone || this.#search) return;
+		// Two changed folders may lie in each other.
+		this.files = [...new Map(files.map((f) => [f.path, f])).values()];
 	}
 
 	mark(paths: Iterable<string>, change: (marks: Marks) => Marks): void {
@@ -108,7 +207,7 @@ export class MediaLibrary {
 	}
 
 	/** Finds the main colours of all pictures that have none yet, from their thumbnails. */
-	async findColors(): Promise<void> {
+	async findColors(wanted: () => boolean = () => true): Promise<void> {
 		if (this.coloring !== undefined) return;
 		const todo = this.files.filter((f) => f.kind !== 'audio' && !this.colors.has(f.path));
 		if (!todo.length) return;
@@ -117,7 +216,7 @@ export class MediaLibrary {
 		canvas.width = canvas.height = 32;
 		const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
 		const found = new Map(this.colors);
-		for (let i = 0; i < todo.length && !this.#gone; i += 8) {
+		for (let i = 0; i < todo.length && !this.#gone && wanted(); i += 8) {
 			await Promise.all(
 				todo.slice(i, i + 8).map(async (f) => {
 					try {
@@ -142,6 +241,7 @@ export class MediaLibrary {
 
 	dispose(): void {
 		this.#gone = true;
+		this.stop();
 		clearTimeout(this.#timer);
 		for (const d of this.#disposables) d.dispose();
 	}

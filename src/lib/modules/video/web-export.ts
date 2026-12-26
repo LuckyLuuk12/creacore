@@ -13,6 +13,7 @@
  * stretching in browsers), and GIF and MP3 need the desktop app.
  */
 import { mediaUrl } from '#lib/app/media-url.ts';
+import { applyKey, applyMatrix, basicMatrix, sharpen, vignette } from '#lib/core/color/tone.ts';
 import { writeBytes } from '#lib/app/native-project.ts';
 import type { CaptionStrip } from './captions';
 import { pointAt } from './motion';
@@ -220,6 +221,29 @@ function seek(video: HTMLVideoElement, time: number): Promise<void> {
 	});
 }
 
+let workshop: HTMLCanvasElement | undefined;
+
+/** The visible part of a frame with the effects that a canvas filter does not have, in the order of `cssFilter`. */
+function finished(d: Drawable, g: ExportGeometry): HTMLCanvasElement {
+	const canvas = (workshop ??= document.createElement('canvas'));
+	canvas.width = g.width;
+	canvas.height = g.height;
+	const c = canvas.getContext('2d', { willReadFrequently: true })!;
+	const basic = canvasFilter({ ...g, blur: 0 });
+	if (!g.key) c.filter = basic;
+	c.drawImage(d.element, g.cropX * d.width, g.cropY * d.height, g.cropW * d.width, g.cropH * d.height, 0, 0, g.width, g.height);
+	const image = c.getImageData(0, 0, g.width, g.height);
+	if (g.key) {
+		applyKey(image.data, g.key);
+		applyMatrix(image.data, basicMatrix(g.brightness, g.contrast, g.saturation));
+	}
+	if (g.tone) applyMatrix(image.data, g.tone);
+	if (g.sharpen) sharpen(image, g.sharpen);
+	if (g.vignette) vignette(image, g.vignette);
+	c.putImageData(image, 0, 0);
+	return canvas;
+}
+
 function draw(context: CanvasRenderingContext2D, d: Drawable, clip: ExportClip, local: number, frame: { width: number; height: number }): void {
 	const g = clip.geometry;
 	context.save();
@@ -234,11 +258,13 @@ function draw(context: CanvasRenderingContext2D, d: Drawable, clip: ExportClip, 
 	}
 	const m = g.motion?.length ? pointAt(g.motion, local) : { cx: g.cx, cy: g.cy, rotation: g.rotation, opacity: g.opacity, scale: 1 };
 	context.globalAlpha = Math.max(0, Math.min(1, m.opacity)) * fadeFactor(g, local, clipLength(clip));
-	context.filter = canvasFilter(g);
+	const special = g.key || g.tone || g.sharpen || g.vignette ? finished(d, g) : undefined;
+	context.filter = special ? (g.blur > 0 ? `blur(${g.blur}px)` : 'none') : canvasFilter(g);
 	context.translate(m.cx, m.cy);
 	context.rotate((m.rotation * Math.PI) / 180);
 	context.scale((g.flipH ? -1 : 1) * m.scale, (g.flipV ? -1 : 1) * m.scale);
-	context.drawImage(d.element, g.cropX * d.width, g.cropY * d.height, g.cropW * d.width, g.cropH * d.height, -g.width / 2, -g.height / 2, g.width, g.height);
+	if (special) context.drawImage(special, -g.width / 2, -g.height / 2);
+	else context.drawImage(d.element, g.cropX * d.width, g.cropY * d.height, g.cropW * d.width, g.cropH * d.height, -g.width / 2, -g.height / 2, g.width, g.height);
 	context.restore();
 }
 

@@ -9,6 +9,7 @@
  * the sound on an audio track, moved, cut and deleted together.
  */
 
+import { keyVector, toneMatrix } from '#lib/core/color/tone.ts';
 import { baseSize, effectsOf, place, transformOf, type Effects, type Transform } from './layout';
 import type { Captions } from './captions';
 import type { TextStyle } from './text';
@@ -784,6 +785,12 @@ export interface ExportGeometry {
 	contrast: number;
 	saturation: number;
 	blur: number;
+	/** What stays of a pixel when a colour is made transparent (`keyVector`). */
+	key?: number[];
+	/** Colour matrix of the other colour effects (`toneMatrix`). */
+	tone?: number[];
+	sharpen?: number;
+	vignette?: number;
 	fadeIn: number;
 	fadeOut: number;
 	/** Movement in the clip's own time; `width` and `height` are then its largest size. */
@@ -838,6 +845,7 @@ export function flatten(
 		if (track.kind === 'video' && known) {
 			let t = transformOf(c.transform);
 			const e = effectsOf(c.effects);
+			const tone = toneMatrix(e);
 			const size = drawn ? { width: drawn.width, height: drawn.height } : { width: asset!.width, height: asset!.height };
 			const base = baseSize(frame, size, !drawn);
 			const motion = motionPoints(c, clipLength(c), frame, base);
@@ -857,7 +865,16 @@ export function flatten(
 				opacity: t.opacity,
 				flipH: t.flipH,
 				flipV: t.flipV,
-				...e,
+				brightness: e.brightness,
+				contrast: e.contrast,
+				saturation: e.saturation,
+				blur: e.blur,
+				...(e.key ? { key: keyVector(e.key) } : {}),
+				...(tone ? { tone } : {}),
+				...(e.sharpen > 0 ? { sharpen: e.sharpen } : {}),
+				...(e.vignette > 0 ? { vignette: e.vignette } : {}),
+				fadeIn: e.fadeIn,
+				fadeOut: e.fadeOut,
 				...(motion ? { motion: motion.points } : {})
 			};
 		}

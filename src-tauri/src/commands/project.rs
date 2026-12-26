@@ -1,8 +1,12 @@
 //! Commands for the opened project folder (explorer and file operations).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
-use tauri::{AppHandle, Manager, State};
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::error::{AppError, AppResult};
 use crate::project::{self, Entry, ListOptions, ProjectWatcher};
@@ -29,6 +33,41 @@ pub async fn fs_list_files(root: String, options: Option<ListOptions>, limit: Op
         Ok(FileList { files, truncated })
     })
     .await
+}
+
+/// Running searches by the number the window gave them; false stops one.
+static SEARCHES: Mutex<BTreeMap<(String, u32), Arc<AtomicBool>>> = Mutex::new(BTreeMap::new());
+
+/// Streams files with one of `extensions` as they are found (`project::find_files`). True when there were more than `limit`.
+#[tauri::command]
+pub async fn fs_find_files(
+    window: WebviewWindow,
+    root: String,
+    options: Option<ListOptions>,
+    extensions: Vec<String>,
+    skip_system: bool,
+    limit: usize,
+    id: u32,
+    found: Channel<project::FoundBatch>,
+) -> AppResult<bool> {
+    let key = (window.label().to_string(), id);
+    let going = Arc::new(AtomicBool::new(true));
+    SEARCHES.lock().unwrap().insert(key.clone(), going.clone());
+    let result = blocking(move || {
+        project::find_files(Path::new(&root), &options.unwrap_or_default(), &extensions, skip_system, limit, |batch| {
+            found.send(batch).is_ok() && going.load(Ordering::Relaxed)
+        })
+    })
+    .await;
+    SEARCHES.lock().unwrap().remove(&key);
+    result
+}
+
+#[tauri::command]
+pub fn fs_find_stop(window: WebviewWindow, id: u32) {
+    if let Some(going) = SEARCHES.lock().unwrap().get(&(window.label().to_string(), id)) {
+        going.store(false, Ordering::Relaxed);
+    }
 }
 
 #[tauri::command]

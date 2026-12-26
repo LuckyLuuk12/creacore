@@ -130,7 +130,7 @@
 		onpointerup={() => (scrubbing = false)}
 		onpointercancel={() => (scrubbing = false)}
 		onpointerleave={() => (hover = undefined)}
-		onwheel={(e) => wheel(model, e, e.clientX - canvas!.getBoundingClientRect().left) && e.preventDefault()}
+		onwheel={(e) => wheel(model, e, e.clientX - canvas!.getBoundingClientRect().left, app.settings.get('audio.wheelZoom')) && e.preventDefault()}
 	>
 		<canvas bind:this={canvas} style:width="{width}px" style:height="{height}px"></canvas>
 		<div class="playhead" style:left="{xOf(model, model.time)}px"></div>

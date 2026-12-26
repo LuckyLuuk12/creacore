@@ -3,6 +3,7 @@
 	import SquareDashed from '@lucide/svelte/icons/square-dashed';
 	import Lasso from '@lucide/svelte/icons/lasso';
 	import Wand from '@lucide/svelte/icons/wand';
+	import SquareMousePointer from '@lucide/svelte/icons/square-dashed-mouse-pointer';
 	import Crop from '@lucide/svelte/icons/crop';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Brush from '@lucide/svelte/icons/brush';
@@ -28,6 +29,7 @@
 		{ id: 'select', label: 'Select', key: 'S', icon: SquareDashed },
 		{ id: 'lasso', label: 'Free-form Select', key: 'L', icon: Lasso },
 		{ id: 'wand', label: 'Magic Wand (select a colour)', key: 'W', icon: Wand },
+		{ id: 'magic', label: 'Magic Select (select an object)', key: 'Q', icon: SquareMousePointer },
 		{ id: 'crop', label: 'Crop', key: 'C', icon: Crop },
 		{ id: 'pencil', label: 'Pencil (hard pixels)', key: 'P', icon: Pencil },
 		{ id: 'brush', label: 'Brush', key: 'B', icon: Brush },

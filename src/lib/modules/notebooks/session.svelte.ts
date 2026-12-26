@@ -146,7 +146,7 @@ export class NotebookSession {
 		}
 		this.#notebook.cells = this.cells.map((c) => c.raw);
 		const text = writeNotebook(this.#notebook, this.#layout);
-		if (text === this.model.text) return;
+		if (text === this.model.text) return this.document.settle();
 		this.#written = text;
 		this.model.text = text;
 		this.document.dirty = true;

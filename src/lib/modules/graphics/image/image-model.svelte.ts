@@ -4,6 +4,7 @@ import { fnv1a, packHistory, unpackHistory } from '#lib/app/undo-history.ts';
 import type { Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { extname } from '#lib/core/paths/paths.ts';
 import { embedLayers, extractLayers } from './layered-png';
+import { adjust, type Adjustments } from './adjust';
 import { clampSelection, erase, keepOutside, type Selection } from './selection';
 import { anchorOffset, applyEffect, clampRect, extractPalette, parseHex, type EffectId, type Palette, type Rect } from './raster';
 
@@ -197,6 +198,8 @@ export class ImageModel {
 	cropAspect = $state<number | undefined>(undefined);
 	/** The Remove Background view is open over the canvas (view state). */
 	removingBackground = $state(false);
+	/** The Adjust panel is open: the layer shows its preview, `before` is how the area was. */
+	adjusting = $state.raw<{ layer: number; rect: Selection; before: ImageData } | undefined>(undefined);
 
 	#entries: HistoryEntry[] = [];
 	index = $state(0);
@@ -368,7 +371,7 @@ export class ImageModel {
 	/** Makes a layer the one tools paint on (not an undo step). */
 	selectLayer(id: number): void {
 		if (id === this.activeId || !this.#layer(id)) return;
-		if (this.floating) this.commitFloating();
+		this.#settle();
 		this.activeId = id;
 		this.#changed(false);
 	}
@@ -376,7 +379,7 @@ export class ImageModel {
 	/** Adds an empty layer above the active one and selects it. */
 	addLayer(): void {
 		if (!this.loaded) return;
-		if (this.floating) this.commitFloating();
+		this.#settle();
 		const before = this.#state();
 		const layer: Layer = { id: this.#nextId++, name: this.#freeName(), visible: true, opacity: 1, canvas: canvasOf(this.width, this.height) };
 		const at = this.layers.indexOf(this.activeLayer!) + 1;
@@ -388,7 +391,7 @@ export class ImageModel {
 	duplicateLayer(id = this.activeId): void {
 		const source = this.#layer(id);
 		if (!source) return;
-		if (this.floating) this.commitFloating();
+		this.#settle();
 		const before = this.#state();
 		const canvas = canvasOf(this.width, this.height);
 		context(canvas).drawImage(source.canvas, 0, 0);
@@ -403,7 +406,7 @@ export class ImageModel {
 	deleteLayer(id = this.activeId): void {
 		const layer = this.#layer(id);
 		if (!layer || this.layers.length < 2) return;
-		if (this.floating) this.commitFloating();
+		this.#settle();
 		const before = this.#state([id]);
 		const at = this.layers.indexOf(layer);
 		this.layers = this.layers.filter((l) => l !== layer);
@@ -418,7 +421,7 @@ export class ImageModel {
 		const to = Math.max(0, Math.min(this.layers.length - 1, index));
 		const from = this.layers.indexOf(layer);
 		if (from === to) return;
-		if (this.floating) this.commitFloating();
+		this.#settle();
 		const before = this.#state();
 		const rest = this.layers.filter((l) => l !== layer);
 		this.layers = [...rest.slice(0, to), layer, ...rest.slice(to)];
@@ -429,7 +432,7 @@ export class ImageModel {
 	setLayerVisible(id: number, visible: boolean): void {
 		const layer = this.#layer(id);
 		if (!layer || layer.visible === visible) return;
-		if (this.floating) this.commitFloating();
+		this.#settle();
 		const before = this.#state();
 		this.layers = this.layers.map((l) => (l === layer ? { ...l, visible } : l));
 		if (!visible && id === this.activeId) {
@@ -482,7 +485,7 @@ export class ImageModel {
 		if (!this.canMergeDown(id)) return;
 		const layer = this.#layer(id)!;
 		const below = this.layers[this.layers.indexOf(layer) - 1]!;
-		if (this.floating) this.commitFloating();
+		this.#settle();
 		const before = this.#state([id, below.id]);
 		const canvas = canvasOf(this.width, this.height);
 		const ctx = context(canvas);
@@ -498,7 +501,7 @@ export class ImageModel {
 	/** Merges the visible layers into one; hidden layers are dropped. */
 	flatten(): void {
 		if (this.layers.length < 2 && !this.layered) return;
-		if (this.floating) this.commitFloating();
+		this.#settle();
 		const before = this.#state('all');
 		const bottom = this.layers[0]!;
 		const canvas = canvasOf(this.width, this.height);
@@ -510,7 +513,7 @@ export class ImageModel {
 
 	/** Replaces the image by an enlarged picture of its merged layers. The transparency is stretched smoothly. */
 	enlarge(picture: ImageData): void {
-		if (this.floating) this.commitFloating();
+		this.#settle();
 		const before = this.#state('all');
 		const canvas = canvasOf(picture.width, picture.height);
 		const ctx = context(canvas);
@@ -700,7 +703,7 @@ export class ImageModel {
 
 	/** Redraws every layer at a new size as one step; `draw` paints a layer's old pixels into its new canvas. */
 	#transformAll(label: string, w: number, h: number, draw: (ctx: CanvasRenderingContext2D, source: HTMLCanvasElement, bottom: boolean) => void): void {
-		if (this.floating) this.commitFloating();
+		this.#settle();
 		const before = this.#state('all');
 		this.layers = this.layers.map((l, i) => {
 			const canvas = canvasOf(w, h);
@@ -722,6 +725,7 @@ export class ImageModel {
 	}
 
 	undo(): void {
+		if (this.adjusting) return this.finishAdjust(false);
 		if (this.floating) return this.cancelFloating();
 		if (this.index === 0) return;
 		this.index--;
@@ -731,7 +735,7 @@ export class ImageModel {
 	}
 
 	redo(): void {
-		if (this.floating) this.commitFloating();
+		this.#settle();
 		if (this.index >= this.#entries.length) return;
 		this.#apply(this.#entries[this.index]!, 'redo');
 		this.index++;
@@ -747,7 +751,7 @@ export class ImageModel {
 
 	/** Notes the image as it is now; what it returns marks that as saved, also after further edits. */
 	savePoint(): () => void {
-		if (this.floating) this.commitFloating();
+		this.#settle();
 		const step = this.#entries[this.index - 1];
 		const { transparent } = this;
 		const layers = this.layers.map((l) => l.id);
@@ -826,8 +830,45 @@ export class ImageModel {
 		return (this.selection && clampSelection(this.selection, this.width, this.height)) ?? { x: 0, y: 0, w: this.width, h: this.height };
 	}
 
+	/** Ends what is only a preview or a floating piece, before another change. */
+	#settle(): void {
+		this.finishAdjust(true);
+		if (this.floating) this.commitFloating();
+	}
+
+	startAdjust(): void {
+		this.#settle();
+		const rect = this.#area();
+		this.adjusting = { layer: this.activeId, rect, before: this.imageData(rect) };
+	}
+
+	/** Shows the adjusted pixels without a step in the history. */
+	previewAdjust(values: Adjustments): void {
+		const now = this.adjusting;
+		const layer = now && this.#layer(now.layer);
+		if (!now || !layer) return;
+		const { before, rect } = now;
+		const data = new ImageData(new Uint8ClampedArray(before.data), before.width, before.height);
+		adjust(data, values);
+		keepOutside(data, before, rect);
+		context(layer.canvas).putImageData(data, rect.x, rect.y);
+		this.revision++;
+	}
+
+	/** Keeps the preview as one step, or puts the pixels back. */
+	finishAdjust(keep: boolean): void {
+		const now = this.adjusting;
+		this.adjusting = undefined;
+		const layer = now && this.#layer(now.layer);
+		if (!now || !layer) return;
+		if (keep && this.activeId === now.layer) return this.record('Adjust', now.rect, now.before);
+		context(layer.canvas).putImageData(now.before, now.rect.x, now.rect.y);
+		this.revision++;
+	}
+
 	/** Applies an effect to the selection, or the whole active layer. */
 	effect(id: EffectId, label: string, primary: string, secondary: string): void {
+		this.finishAdjust(true);
 		const rect = this.#area();
 		const before = this.imageData(rect);
 		const data = this.imageData(rect);
@@ -843,7 +884,7 @@ export class ImageModel {
 	 * the transparent canvas so the removed background shows as transparent.
 	 */
 	applyCutout(data: ImageData, asLayer: boolean): void {
-		if (this.floating) this.commitFloating();
+		this.#settle();
 		if (!this.transparent) this.setTransparent(true);
 		if (asLayer) {
 			const name = this.activeLayer?.name;
@@ -858,6 +899,7 @@ export class ImageModel {
 
 	/** Clears the selection on the active layer to transparent, or white on the bottom of a white canvas. */
 	clearSelection(label = 'Delete'): void {
+		this.finishAdjust(true);
 		const rect = this.selection && clampSelection(this.selection, this.width, this.height);
 		if (!rect) return;
 		const before = this.imageData(rect);
@@ -896,6 +938,7 @@ export class ImageModel {
 
 	/** Lifts the selected pixels of the active layer so they can be moved. */
 	liftSelection(): void {
+		this.finishAdjust(true);
 		const rect = this.selection && clampSelection(this.selection, this.width, this.height);
 		if (!rect || this.floating) return;
 		const base = this.imageData();
@@ -908,7 +951,7 @@ export class ImageModel {
 
 	/** Pastes an image as a floating selection at (x, y); grows the canvas when the image is larger. */
 	paste(image: CanvasImageSource & { width: number; height: number }, x: number, y: number): void {
-		if (this.floating) this.commitFloating();
+		this.#settle();
 		if (image.width > this.width || image.height > this.height) {
 			this.resize(Math.max(this.width, image.width), Math.max(this.height, image.height), { scale: false, smooth: false, anchor: 'top-left' });
 			x = Math.min(x, 0);
@@ -971,7 +1014,7 @@ export class ImageModel {
 
 	/** The merged image as PNG bytes, flattened onto white without a transparent canvas. */
 	async encodePng(): Promise<Uint8Array> {
-		if (this.floating) this.commitFloating();
+		this.#settle();
 		const out = canvasOf(this.width, this.height);
 		const ctx = context(out);
 		if (!this.transparent) {

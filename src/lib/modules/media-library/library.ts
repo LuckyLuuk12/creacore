@@ -61,6 +61,7 @@ export function mediaOf(path: string, size = 0, modified = 0): MediaFile | undef
 }
 
 export function filterMedia(files: readonly MediaFile[], marks: MarkMap, filter: Filter, colors?: ReadonlyMap<string, readonly Rgb[]>): MediaFile[] {
+	const collator = new Intl.Collator(undefined, { numeric: true });
 	const words = filter.text.toLowerCase().split(/\s+/).filter(Boolean);
 	const wanted = filter.color ? hexToRgb(filter.color) : undefined;
 	const list = files.filter((f) => {
@@ -69,10 +70,11 @@ export function filterMedia(files: readonly MediaFile[], marks: MarkMap, filter:
 		if (m.rating < filter.rating) return false;
 		if (filter.tag && !m.tags.includes(filter.tag)) return false;
 		if (wanted && !(colors?.get(f.path) ?? []).some((c) => colorDistance(c, wanted) < 0.12)) return false;
+		if (!words.length) return true;
 		const text = `${f.path} ${m.tags.map((t) => `#${t}`).join(' ')}`.toLowerCase();
 		return words.every((w) => text.includes(w));
 	});
-	const name = (a: MediaFile, b: MediaFile) => a.path.localeCompare(b.path, undefined, { numeric: true });
+	const name = (a: MediaFile, b: MediaFile) => collator.compare(a.path, b.path);
 	const by: Record<SortBy, (a: MediaFile, b: MediaFile) => number> = {
 		name,
 		newest: (a, b) => b.modified - a.modified || name(a, b),

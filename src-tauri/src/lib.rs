@@ -268,6 +268,8 @@ pub fn run() {
             commands::project::fs_list_dir,
             commands::project::fs_stat,
             commands::project::fs_list_files,
+            commands::project::fs_find_files,
+            commands::project::fs_find_stop,
             commands::project::fs_create,
             commands::project::fs_rename,
             commands::project::fs_copy,

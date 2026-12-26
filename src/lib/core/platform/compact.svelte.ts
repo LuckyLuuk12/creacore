@@ -10,10 +10,13 @@ export const COMPACT_QUERY = '(max-width: 700px)';
  */
 class CompactLayout {
 	active = $state(isMobile);
+	/** The on-screen keyboard is open, so what is not needed for typing makes room. */
+	keyboard = $state(false);
 	#listeners = new Set<(active: boolean) => void>();
 
 	constructor() {
 		if (typeof window === 'undefined' || !window.matchMedia) return;
+		if (isMobile || window.matchMedia('(pointer: coarse)').matches) this.#watchKeyboard();
 		const query = window.matchMedia(COMPACT_QUERY);
 		this.active = isMobile || query.matches;
 		query.addEventListener('change', (e) => {
@@ -22,6 +25,24 @@ class CompactLayout {
 			this.active = next;
 			for (const listener of this.#listeners) listener(next);
 		});
+	}
+
+	/** There is no event for the keyboard: it is open when a text field has focus and the view is much lower than it was at this width. */
+	#watchKeyboard() {
+		const tallest = new Map<number, number>();
+		const look = () => {
+			const width = window.innerWidth;
+			const height = window.visualViewport ? window.visualViewport.height * window.visualViewport.scale : window.innerHeight;
+			const full = Math.max(tallest.get(width) ?? 0, window.innerHeight, height);
+			tallest.set(width, full);
+			const field = document.activeElement?.closest('input, textarea, [contenteditable="true"], .cm-content, .monaco-editor');
+			this.keyboard = !!field && full - height > 150;
+		};
+		look();
+		window.addEventListener('resize', look);
+		window.visualViewport?.addEventListener('resize', look);
+		document.addEventListener('focusin', look);
+		document.addEventListener('focusout', () => setTimeout(look));
 	}
 
 	onChange(listener: (active: boolean) => void): () => void {

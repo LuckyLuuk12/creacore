@@ -8,7 +8,7 @@ with major and minor at most 255 and patch at most 65535.
 
 **Decision.**
 - `.github/workflows/release.yml` runs on every push to main or master
-  (not for changes to docs or Markdown only) and by hand. Jobs: check and
+  (not for changes to docs, Markdown or files for GitHub itself only) and by hand. Jobs: check and
   test, then version and draft release, then builds (`build.yml`, called
   per platform) with `tauri-action` uploading into the release.
   - Windows builds first on its own and the release is published as soon

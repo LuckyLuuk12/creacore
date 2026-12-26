@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { getApp } from '#lib/app/app-context.ts';
+	import { wheelFactor } from './audio/axis';
 	import Eye from '@lucide/svelte/icons/eye';
 	import EyeOff from '@lucide/svelte/icons/eye-off';
 	import Volume2 from '@lucide/svelte/icons/volume-2';
@@ -326,11 +327,12 @@
 	}
 
 	function onwheel(event: WheelEvent) {
-		if (!event.ctrlKey && !event.metaKey) return;
+		const plain = app.settings.get('audio.wheelZoom') && model.soundOnly && !event.shiftKey && Math.abs(event.deltaY) > Math.abs(event.deltaX) && scroller!.scrollHeight <= scroller!.clientHeight;
+		if (!event.ctrlKey && !event.metaKey && !plain) return;
 		event.preventDefault();
 		const t = timeAt(event.clientX);
 		const offset = event.clientX - scroller!.getBoundingClientRect().left - header;
-		model.scale = Math.min(800, Math.max(2, model.scale * (event.deltaY < 0 ? 1.2 : 1 / 1.2)));
+		model.scale = Math.min(800, Math.max(2, model.scale * wheelFactor(event)));
 		queueMicrotask(() => scroller && (scroller.scrollLeft = t * model.scale - offset));
 	}
 

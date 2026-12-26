@@ -1,0 +1,42 @@
+name: Idea or improvement
+description: Something new, or something that could be better.
+labels: [enhancement, triage]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: What do you want to do?
+      description: The goal is more useful than the solution. What do you do now instead?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+      description: Sketches, or another program that does this well, are welcome.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where in CreaCore?
+      options:
+        - Images and drawing
+        - Video and audio
+        - Text and code
+        - Documents, notes and tables
+        - 3D and Minecraft tools
+        - Files, search and Git
+        - VS Code extensions
+        - Accounts, sync and integrations
+        - Windows, layout, themes and settings
+        - Installing and updating
+        - Somewhere else
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I looked for an existing issue about this
+          required: true
+        - label: I would like to help build it

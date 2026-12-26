@@ -37,7 +37,7 @@ function videoDocument(app: Application, path: string | undefined, sound = false
 			app.documents.notifyContentChanged(document);
 		}
 	});
-	void model.load();
+	void model.load(app.settings.get('video.selectOnly'));
 	return {
 		typeId: VIDEO_EDITOR,
 		title: model.title,
@@ -82,6 +82,7 @@ export const videoModule: ModuleDefinition = {
 	register(ctx) {
 		const { app, subscriptions: subs } = ctx;
 		subs.add(registerAudioSettings(app.settings));
+		subs.add(app.settings.register([{ key: 'video.selectOnly', title: 'Select the Only Clip', description: 'Opening a video or sound shows its volume and other settings at once.', category: 'Video Editor', type: 'boolean', default: true }]));
 		const component = () => import('./VideoEditor.svelte');
 		const session = {
 			save: (document: { resource?: string }) => ({ path: document.resource }),

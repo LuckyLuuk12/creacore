@@ -21,6 +21,9 @@
 	import Contrast from '@lucide/svelte/icons/contrast';
 	import ScanText from '@lucide/svelte/icons/scan-text';
 	import ImageUpscale from '@lucide/svelte/icons/image-upscale';
+	import FoldHorizontal from '@lucide/svelte/icons/fold-horizontal';
+	import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
+	import UnfoldHorizontal from '@lucide/svelte/icons/unfold-horizontal';
 	import Crop from '@lucide/svelte/icons/crop';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Scissors from '@lucide/svelte/icons/scissors';
@@ -42,7 +45,8 @@
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import { paintState, type ShapeKind } from '../paint-state.svelte';
 	import type { ImageModel } from './image-model.svelte';
-	import { invert } from './selection';
+	import { growMask } from './magic/mask-tools';
+	import { fullMask, invert, selectionFrom } from './selection';
 	import { EFFECTS } from './raster';
 	import Hideable from '#lib/shell/customize/Hideable.svelte';
 	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
@@ -134,6 +138,14 @@
 		onchanged();
 	}
 
+	function grow(by: number) {
+		act(() => {
+			if (model.floating) model.commitFloating();
+			const { width, height } = model;
+			model.selection = selectionFrom(growMask({ width, height, data: fullMask(model.selection, width, height) }, by), width, height);
+		});
+	}
+
 	function closeOnOutside(node: HTMLElement) {
 		const listener = (e: PointerEvent) => {
 			if (!node.contains(e.target as Node)) open = undefined;
@@ -213,19 +225,24 @@
 				<Hideable id="graphics.option.cropReset" label="Reset Crop Button"><button type="button" class="text-button" title="Reset the frame to the whole image (Esc)" onclick={() => (model.cropRect = { x: 0, y: 0, w: model.width, h: model.height })}>Reset</button></Hideable>
 				<Hideable id="graphics.option.cropHint" label="Crop Tips"><span class="note">Drag the edges, or drag a new frame. Shift keeps the shape.</span></Hideable>
 			{/if}
-			{#if s.tool === 'select' || s.tool === 'lasso' || s.tool === 'wand'}
+			{#if s.tool === 'select' || s.tool === 'lasso' || s.tool === 'wand' || s.tool === 'magic'}
 				<Hideable id="graphics.option.selectMode" label="New, Add or Subtract"><div class="group" role="radiogroup" aria-label="What a new selection does">
 					<IconButton icon={SquareDashed} size={14} label="New Selection" active={s.selectMode === 'new'} onclick={() => paint.update({ selectMode: 'new' })} />
 					<IconButton icon={SquarePlus} size={14} label="Add to the Selection (hold Shift)" active={s.selectMode === 'add'} onclick={() => paint.update({ selectMode: 'add' })} />
 					<IconButton icon={SquareMinus} size={14} label="Take Away from the Selection (hold Alt)" active={s.selectMode === 'subtract'} onclick={() => paint.update({ selectMode: 'subtract' })} />
 				</div></Hideable>
 				<Hideable id="graphics.option.invertSelection" label="Invert Selection"><IconButton icon={Contrast} size={15} label="Invert Selection (Ctrl+Shift+I)" disabled={!model.selection} onclick={() => act(() => { if (model.floating) model.commitFloating(); model.selection = invert(model.selection, model.width, model.height); })} /></Hideable>
+				<Hideable id="graphics.option.selectSubject" label="Select Subject"><button type="button" class="text-button" title="Selects what the picture is of" disabled={!model.loaded} onclick={() => app.run('graphics.selectSubject')}>Select Subject</button></Hideable>
+				<Hideable id="graphics.option.growSelection" label="Grow and Shrink Selection">
+					<IconButton icon={UnfoldHorizontal} size={15} label="Grow the Selection by 1 Pixel (with Shift by 5)" disabled={!model.selection} onclick={(e: MouseEvent) => grow(e.shiftKey ? 5 : 1)} />
+					<IconButton icon={FoldHorizontal} size={15} label="Shrink the Selection by 1 Pixel (with Shift by 5)" disabled={!model.selection} onclick={(e: MouseEvent) => grow(e.shiftKey ? -5 : -1)} />
+				</Hideable>
 				<Hideable id="graphics.option.cropToSelection" label="Crop to Selection"><IconButton icon={Crop} size={15} label="Crop to Selection" disabled={!model.selection} onclick={() => act(() => model.selection && model.crop(model.selection))} /></Hideable>
 				<Hideable id="graphics.option.copy" label="Copy"><IconButton icon={Copy} size={15} label="Copy (Ctrl+C)" onclick={oncopy} /></Hideable>
 				<Hideable id="graphics.option.cut" label="Cut"><IconButton icon={Scissors} size={15} label="Cut (Ctrl+X)" disabled={!model.selection} onclick={oncut} /></Hideable>
 				<Hideable id="graphics.option.paste" label="Paste"><IconButton icon={ClipboardPaste} size={15} label="Paste (Ctrl+V)" onclick={onpaste} /></Hideable>
 				<Hideable id="graphics.option.delete" label="Delete"><IconButton icon={Trash} size={15} label="Delete (Del)" disabled={!model.selection} onclick={() => act(() => (model.floating ? model.deleteFloating() : model.clearSelection()))} /></Hideable>
-				<Hideable id="graphics.option.selectHint" label="Selection Tips"><span class="note">{model.floating ? 'Drag or use arrow keys to move, Enter to place' : s.tool === 'wand' ? 'Click a colour to select it' : s.tool === 'lasso' ? 'Draw around what you want' : 'Drag to select, Ctrl+A for all'}</span></Hideable>
+				<Hideable id="graphics.option.selectHint" label="Selection Tips"><span class="note">{model.floating ? 'Drag or use arrow keys to move, Enter to place' : s.tool === 'magic' ? 'Drag a box around an object, or click it' : s.tool === 'wand' ? 'Click a colour to select it' : s.tool === 'lasso' ? 'Draw around what you want' : 'Drag to select, Ctrl+A for all'}</span></Hideable>
 			{/if}
 		{/if}
 	</div>
@@ -253,6 +270,7 @@
 			<Hideable id="graphics.option.rotateRight" label="Rotate Right"><IconButton icon={RotateCw} size={15} label="Rotate Right" onclick={() => act(() => model.rotate(1))} /></Hideable>
 			<Hideable id="graphics.option.flipHorizontal" label="Flip Horizontally"><IconButton icon={FlipHorizontal} size={15} label="Flip Horizontally" onclick={() => act(() => model.flip('horizontal'))} /></Hideable>
 			<Hideable id="graphics.option.flipVertical" label="Flip Vertically"><IconButton icon={FlipVertical} size={15} label="Flip Vertically" onclick={() => act(() => model.flip('vertical'))} /></Hideable>
+			<Hideable id="graphics.option.adjust" label="Adjust"><IconButton icon={SlidersHorizontal} size={15} label={model.selection ? 'Adjust Light, Colour and Detail (on the selection)' : 'Adjust Light, Colour and Detail'} active={!!model.adjusting} disabled={!model.loaded} onclick={() => act(() => (model.adjusting ? model.finishAdjust(false) : model.startAdjust()))} /></Hideable>
 			<Hideable id="graphics.option.effects" label="Effects"><div class="anchor">
 				<IconButton icon={Sparkles} size={15} label={model.selection ? 'Effects (on the selection)' : 'Effects'} active={open === 'effects'} onclick={() => (open = open === 'effects' ? undefined : 'effects')} />
 				{#if open === 'effects'}

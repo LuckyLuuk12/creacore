@@ -35,6 +35,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'editor.folding': boolean;
 		'editor.autocomplete': boolean;
 		'editor.highlightSelectionMatches': boolean;
+		'editor.touchBar': boolean;
 	}
 }
 
@@ -54,7 +55,8 @@ export const editorSettings: AnySettingDefinition[] = [
 	{ key: 'editor.autoClosingBrackets', title: 'Auto Close Brackets and Quotes', category: C, type: 'boolean', default: true },
 	{ key: 'editor.folding', title: 'Code Folding', category: C, type: 'boolean', default: true },
 	{ key: 'editor.autocomplete', title: 'Suggestions', description: 'Suggest words and keywords while typing.', category: C, type: 'boolean', default: true },
-	{ key: 'editor.highlightSelectionMatches', title: 'Highlight Matches of the Selection', category: C, type: 'boolean', default: true }
+	{ key: 'editor.highlightSelectionMatches', title: 'Highlight Matches of the Selection', category: C, type: 'boolean', default: true },
+	{ key: 'editor.touchBar', title: 'Text Buttons on Phones', description: 'Undo, redo, select, indent and move the cursor with buttons under the text.', category: C, type: 'boolean', default: true }
 ];
 
 const KIND_ICONS: Record<SymbolKind, Component> = {

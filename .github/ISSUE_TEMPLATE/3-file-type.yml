@@ -1,0 +1,36 @@
+name: File type
+description: A kind of file that CreaCore cannot open, or shows badly.
+title: 'File type: '
+labels: [file type, triage]
+body:
+  - type: input
+    id: extension
+    attributes:
+      label: Extension
+      placeholder: .psd
+    validations:
+      required: true
+  - type: dropdown
+    id: need
+    attributes:
+      label: What should it be able to do?
+      multiple: true
+      options:
+        - View
+        - Edit and save
+        - Convert to or from another type
+        - Show a thumbnail
+    validations:
+      required: true
+  - type: textarea
+    id: about
+    attributes:
+      label: About this type
+      description: Which programs make it, and is its format described somewhere?
+    validations:
+      required: true
+  - type: textarea
+    id: sample
+    attributes:
+      label: Example file
+      description: A small file that you may share, in a .zip if GitHub refuses it.

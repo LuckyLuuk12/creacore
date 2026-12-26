@@ -1,0 +1,30 @@
+# Closes issues and pull requests that wait for an answer (label "needs info")
+# and did not get one. Everything else stays open, however old.
+name: Unanswered
+
+on:
+  schedule:
+    - cron: '41 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  close:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/stale@v11
+        with:
+          any-of-labels: needs info
+          stale-issue-label: no answer
+          stale-pr-label: no answer
+          days-before-stale: 21
+          days-before-close: 14
+          # An answer takes both labels away.
+          labels-to-remove-when-unstale: needs info
+          stale-issue-message: 'This still needs an answer to the question above. Without one it closes in two weeks, and it can be opened again at any time.'
+          stale-pr-message: 'This still needs an answer to the question above. Without one it closes in two weeks, and it can be opened again at any time.'
+          close-issue-reason: not_planned

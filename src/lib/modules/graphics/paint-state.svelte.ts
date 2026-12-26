@@ -2,7 +2,7 @@ import { PersistedDocument } from '#lib/core/persistence/persisted-document.ts';
 import type { StateStorage } from '#lib/core/persistence/state-storage.ts';
 import { MAX_PALETTE, uniqueName, type SavedPalette } from './palettes';
 
-export type ToolId = 'select' | 'lasso' | 'wand' | 'crop' | 'pencil' | 'brush' | 'soft' | 'spray' | 'marker' | 'eraser' | 'fill' | 'picker' | 'shape' | 'text' | 'pan';
+export type ToolId = 'select' | 'lasso' | 'wand' | 'magic' | 'crop' | 'pencil' | 'brush' | 'soft' | 'spray' | 'marker' | 'eraser' | 'fill' | 'picker' | 'shape' | 'text' | 'pan';
 export type ShapeKind = 'line' | 'arrow' | 'rectangle' | 'rounded' | 'ellipse' | 'triangle' | 'diamond' | 'star' | 'hexagon';
 
 export interface PaintSettings {

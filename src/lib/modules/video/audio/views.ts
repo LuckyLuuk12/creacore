@@ -3,6 +3,8 @@ import type { SettingsService } from '#lib/core/settings/settings-service.ts';
 declare module '#lib/core/settings/settings-service.ts' {
 	interface SettingValues {
 		'audio.layout': boolean;
+		'audio.wheelZoom': boolean;
+		'video.selectOnly': boolean;
 		'audio.view.waveform': boolean;
 		'audio.view.notes': boolean;
 		'audio.view.spectrogram': boolean;
@@ -44,6 +46,7 @@ export function registerAudioSettings(settings: SettingsService) {
 	const category = 'Audio Editor';
 	return settings.register([
 		{ key: 'audio.layout', title: 'Own Layout for Sound', description: 'Files with only sound open without the picture, with views of the sound instead.', category, type: 'boolean', default: true },
+		{ key: 'audio.wheelZoom', title: 'Zoom Sound Views by Scrolling', description: 'The wheel zooms the wave, notes, spectrum and loudness at the pointer; Shift scrolls sideways. Off: only with Ctrl.', category, type: 'boolean', default: true },
 		...VIEWS.map((v) => ({ key: `audio.view.${v.id}` as const, title: `Show ${v.label}`, description: v.description, category, type: 'boolean' as const, default: v.on })),
 		{
 			key: 'audio.waveColors',

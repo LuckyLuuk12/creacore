@@ -1,0 +1,4 @@
+# Who is asked to review a pull request. Later lines win over earlier ones:
+# add one per folder when someone else looks after a part.
+# https://docs.github.com/articles/about-code-owners
+* @LuckyLuuk12

@@ -50,14 +50,14 @@
 					<img src="/favicon.png" alt="" width="56" height="56" />
 					<div class="logo" aria-hidden="true">CreaCore</div>
 				</div>
-				<Hideable id="watermark.shortcuts" label="Shortcuts">
+				{#if !app.context.get('isMobile')}<Hideable id="watermark.shortcuts" label="Shortcuts">
 					<dl>
 						{#each hints.filter((h) => app.commands.isAvailable(h.command)) as hint (hint.command)}
 							<dt>{hint.label}</dt>
 							<dd><kbd>{app.keybindings.labelFor(hint.command) ?? 'unbound'}</kbd></dd>
 						{/each}
 					</dl>
-				</Hideable>
+				</Hideable>{/if}
 			</div>
 			<Hideable id="watermark.newText" label="NEW TXT">
 				{@render start(starts[1])}

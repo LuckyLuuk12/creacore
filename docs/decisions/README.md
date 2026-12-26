@@ -71,3 +71,4 @@ old one.
 | [0064](0064-project-templates.md) | Project templates: a form, own files, repositories, versions from their makers, and no command without a yes | Accepted |
 | [0065](0065-opened-files-stay-harmless.md) | Opened files stay harmless: the backend key for the main page only, questions before network computers and untrusted folders, stricter converters | Accepted |
 | [0066](0066-grammars-of-extensions.md) | Highlighting from extensions with VS Code's own engine; folding, colors and selection steps; open PDFs follow the file | Accepted |
+| [0067](0067-effects-selection-media.md) | One color matrix for preview, exports and pictures; Magic Select without a model; media of a whole disk in batches; unsaved means different from disk | Accepted |

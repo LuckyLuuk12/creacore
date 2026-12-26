@@ -1,0 +1,16 @@
+name: Question
+description: How something works, or how to do something.
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: What are you trying to do, and what have you tried?
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: System and version
+      placeholder: Windows, 0.1.31

@@ -13,6 +13,7 @@ import {
 	projectLength,
 	PROJECT_EXTENSION,
 	setTransform,
+	withLinked,
 	type Asset,
 	type Project
 } from './timeline';
@@ -61,6 +62,8 @@ export class VideoModel {
 	monitor = $state.raw<Monitor>();
 	/** A running export: progress from 0 to 1. */
 	exporting = $state<{ progress: number; cancel: () => void; target: string }>();
+	/** The next click in the preview chooses the colour to make transparent. */
+	picking = $state(false);
 	/** Ids of media files that are not where they were. */
 	missing = $state<string[]>([]);
 	/** Small copies the preview plays instead, by the original's path. */
@@ -116,7 +119,7 @@ export class VideoModel {
 		for (const listener of this.#listeners) listener();
 	}
 
-	async load(): Promise<void> {
+	async load(selectOnly = true): Promise<void> {
 		try {
 			if (this.projectPath) {
 				this.project = await this.#findMedia(parseProject(await readText(this.projectPath)), dirname(this.projectPath));
@@ -127,6 +130,9 @@ export class VideoModel {
 			this.#history = [{ project: this.project, label: 'Open' }];
 			this.#index = 0;
 			this.#saved = 0;
+			// With one thing to edit, its settings show at once.
+			const { clips } = this.project;
+			if (selectOnly && clips.length && withLinked(this.project, [clips[0]!.id]).size === clips.length) this.selection = [clips[0]!.id];
 		} catch (error) {
 			this.error = error instanceof Error ? error.message : String((error as { message?: string })?.message ?? error);
 		}

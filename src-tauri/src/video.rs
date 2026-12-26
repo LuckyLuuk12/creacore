@@ -153,6 +153,16 @@ pub struct Geometry {
     pub saturation: f64,
     #[serde(default)]
     pub blur: f64,
+    /// Red, green, blue and offset giving the opacity when a colour is made transparent (`tone.ts`).
+    #[serde(default)]
+    pub key: Option<[f64; 4]>,
+    /// Three rows of red, green, blue and offset (`tone.ts`).
+    #[serde(default)]
+    pub tone: Option<[f64; 12]>,
+    #[serde(default)]
+    pub sharpen: f64,
+    #[serde(default)]
+    pub vignette: f64,
     #[serde(default)]
     pub fade_in: f64,
     #[serde(default)]
@@ -229,6 +239,12 @@ impl Geometry {
         f.push(format!("scale={}:{}", self.width.max(2), self.height.max(2)));
         f.push("setsar=1".into());
         f.push("format=rgba".into());
+        if let Some(k) = self.key {
+            // The mixer takes at most 2, so it makes a flatter edge that the table steepens; 16 bits keep that smooth.
+            let steep = k.iter().fold(1.0f64, |m, v| m.max(v.abs() / 2.0)).min(1000.0);
+            let [r, g, b, a] = k.map(|v| precise((v / steep).clamp(-2.0, 2.0)));
+            f.push(format!("format=gbrap16le,colorchannelmixer=ar={r}:ag={g}:ab={b}:aa={a},lutrgb=a='clip(val*{},0,maxval)',format=rgba", num(steep)));
+        }
         // As CSS filters: brightness multiplies, contrast pulls away from grey, saturation mixes with luma.
         if (self.brightness - 1.0).abs() > 1e-6 {
             let b = num(self.brightness.max(0.0));
@@ -253,6 +269,25 @@ impl Geometry {
                 num(r - r * s),
                 num(g - g * s),
                 num(b + (1.0 - b) * s)
+            ));
+        }
+        if let Some(m) = self.tone {
+            let m = m.map(|v| precise(v.clamp(-2.0, 2.0)));
+            f.push(format!(
+                "colorchannelmixer=rr={}:rg={}:rb={}:ra={}:gr={}:gg={}:gb={}:ga={}:br={}:bg={}:bb={}:ba={}",
+                m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11]
+            ));
+        }
+        if self.sharpen > 0.0 {
+            let s = self.sharpen.min(4.0);
+            let kernel = format!("0 -{s} 0 -{s} {} -{s} 0 -{s} 0", num(1.0 + 4.0 * s), s = num(s));
+            f.push(format!("format=gbrap,convolution=0m='{kernel}':1m='{kernel}':2m='{kernel}',format=rgba"));
+        }
+        if self.vignette > 0.0 {
+            // The filter knows no transparency, so that goes around it.
+            let angle = num(self.vignette.min(1.0) * std::f64::consts::FRAC_PI_3);
+            f.push(format!(
+                "split[va{name}][vb{name}];[va{name}]alphaextract[vm{name}];[vb{name}]format=rgb24,vignette=a={angle}:dither=0[vv{name}];[vv{name}][vm{name}]alphamerge,format=rgba"
             ));
         }
         if self.blur > 0.0 {
@@ -702,7 +737,8 @@ impl Exports {
     /// place, so exporting over a source of the edit works and a failed
     /// export leaves nothing behind. `progress` gets 0 to 1.
     pub fn run(&self, ffmpeg: &Path, project: &ExportProject, output: &Path, id: &str, progress: impl Fn(f64) + Send + 'static) -> AppResult<()> {
-        for clip in &project.clips {
+        // Drawn text comes along as a picture (data URL), not as a file.
+        for clip in project.clips.iter().filter(|c| !c.source.starts_with("data:image/png;base64,")) {
             refuse_playlist(Path::new(&clip.source))?;
         }
         if project.clips.is_empty() {
@@ -877,6 +913,41 @@ mod tests {
         assert_eq!([pixel("0.5"), pixel("1.5"), pixel("2.5"), pixel("3.5")], [[false, false, true], [true, false, false], [true, true, true], [false, false, true]]);
     }
 
+    /// `cargo test effects_render -- --ignored`: a half red, half green picture without its green, over blue.
+    #[test]
+    #[ignore]
+    fn effects_render() {
+        let ffmpeg = Path::new("ffmpeg");
+        let dir = tempfile::tempdir().unwrap();
+        let make = |name: &str, graph: &str| {
+            let file = dir.path().join(name);
+            assert!(Command::new(ffmpeg).args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", graph, "-frames:v", "1"]).arg(&file).status().unwrap().success());
+            file.display().to_string()
+        };
+        let place = |extra: serde_json::Value| {
+            let mut g = serde_json::json!({ "width": 200, "height": 200, "cx": 100, "cy": 100 });
+            g.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            g
+        };
+        let clip = |source: String, layer: u32, geometry: serde_json::Value| serde_json::json!({ "source": source, "kind": "image", "layer": layer, "start": 0, "in": 0, "out": 1, "speed": 1, "volume": 1, "geometry": geometry });
+        let picture = make("p.png", "color=c=0xc83c32:s=100x200,format=rgb24,pad=200:200:0:0:color=0x2fb14a");
+        let blue = make("b.png", "color=c=blue:s=200x200,format=rgb24");
+        // As `keyVector` gives for #2fb14a with strength 0.4 and softness 0.15; the tone swaps red and green.
+        let key = serde_json::json!([6.0, -9.0, 3.0, 4.0]);
+        let look = place(serde_json::json!({ "key": key, "tone": [0, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0.1], "sharpen": 0.5, "vignette": 1.0 }));
+        let project: ExportProject = serde_json::from_value(serde_json::json!({ "width": 200, "height": 200, "fps": 10, "duration": 1, "clips": [clip(blue, 0, place(serde_json::json!({}))), clip(picture, 1, look)] })).unwrap();
+        let output = dir.path().join("out.mp4");
+        Exports::default().run(ffmpeg, &project, &output, "effects-test", |_| {}).unwrap();
+        let pixel = |x: u32, y: u32| {
+            let raw = Command::new(ffmpeg).arg("-loglevel").arg("error").arg("-i").arg(&output).args(["-frames:v", "1", "-vf", &format!("crop=2:2:{x}:{y}"), "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]).output().unwrap().stdout;
+            [raw[0] as i32, raw[1] as i32, raw[2] as i32]
+        };
+        let (middle, corner, gone) = (pixel(90, 100), pixel(4, 4), pixel(150, 100));
+        assert!((middle[0] - 60).abs() < 15 && (middle[1] - 200).abs() < 15 && (middle[2] - 75).abs() < 15, "{middle:?}");
+        assert!(corner[1] < 40, "{corner:?}");
+        assert!(gone[2] > 230 && gone[1] < 25, "{gone:?}");
+    }
+
     /// `cargo test motion_render -- --ignored`: a red square that moves, grows and fades in over a held blue one.
     #[test]
     #[ignore]
@@ -1041,6 +1112,10 @@ mod tests {
             contrast: 1.5,
             saturation: 0.0,
             blur: 3.0,
+            key: Some([1.0, -8.0, 1.0, 5.0]),
+            tone: None,
+            sharpen: 0.0,
+            vignette: 0.5,
             fade_in: 1.0,
             fade_out: 0.5,
             motion: vec![],
@@ -1050,6 +1125,8 @@ mod tests {
         let graph = &args[args.iter().position(|a| a == "-filter_complex").unwrap() + 1];
         assert!(graph.contains("crop=w=iw*0.8:h=ih*1:x=iw*0.1:y=ih*0,scale=640:360,setsar=1,format=rgba"), "{graph}");
         assert!(graph.contains("lutrgb=r='clip((val-127.5)*1.5+127.5,0,255)'"), "{graph}");
+        assert!(graph.contains("colorchannelmixer=ar=0.25000000:ag=-2.00000000:ab=0.25000000:aa=1.25000000,lutrgb=a='clip(val*4,0,maxval)'"), "{graph}");
+        assert!(graph.contains("alphamerge,format=rgba,gblur="), "{graph}");
         assert!(graph.contains("gblur=sigma=3,colorchannelmixer=aa=0.5,hflip,rotate=1.5708:ow=rotw(1.5708):oh=roth(1.5708):c=none"), "{graph}");
         assert!(graph.contains("fade=t=in:st=2:d=1:alpha=1,fade=t=out:st=5.5:d=0.5:alpha=1"), "{graph}");
         assert!(graph.contains("overlay=x=900-w/2:y=200-h/2:eof_action=pass"), "{graph}");

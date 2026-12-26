@@ -4,12 +4,14 @@
 	import { isTauri } from '#lib/core/platform/platform.ts';
 	import { findMedia, makePreviewCopies } from './actions';
 	import { captionAt, captionText, captionTop, placeCaptions, styleOf } from './captions';
-	import { cssFilter, effectsOf, fadeAt, place, type Placement, type Transform } from './layout';
+	import EffectFilters from './EffectFilters.svelte';
+	import { cssFilter, DEFAULT_KEY, effectsOf, fadeAt, place, type Placement, type Transform } from './layout';
 	import { keyedAt, transformAt } from './motion';
+	import { colorAt, frameOf } from './key-color';
 	import { mediaUrl } from './media';
 	import SoundPlayer from './audio/SoundPlayer.svelte';
 	import { textImage } from './text';
-	import { assetOf, clipBase, clipEnd, clipLength, eqOf, gainAt, holds, shownAt, sourceTime, trackOf, type Clip } from './timeline';
+	import { assetOf, clipBase, clipEnd, clipLength, eqOf, gainAt, holds, isPicture, setEffects, shownAt, sourceTime, trackOf, type Clip } from './timeline';
 	import Transformer from './Transformer.svelte';
 	import { evenOut } from './web-export';
 	import type { VideoModel } from './video-model.svelte';
@@ -93,13 +95,14 @@
 		return { ...image, left: (frame.width - image.width) / 2, top: captionTop(image.height, style.position, frame.height) };
 	});
 
+	const uid = $props.id();
 	const pct = (n: number, of: number) => `${(n / of) * 100}%`;
 
 	function layerStyle(clip: Clip): string {
 		const t = lookOf(clip);
 		const e = effectsOf(clip.effects);
 		const opacity = t.opacity * fadeAt(e, shown - clip.start, clipLength(clip));
-		const filter = cssFilter(e, pixel);
+		const filter = cssFilter(e, pixel, `vfx-${uid}-${clip.id}`);
 		const p = placement(clip);
 		const base = `opacity:${opacity};${filter ? `filter:${filter};` : ''}`;
 		if (!p) return `${base}inset:0;width:100%;height:100%;object-fit:contain;`;
@@ -290,12 +293,34 @@
 		return { x: ((clientX - box.left) / box.width) * frame.width, y: ((clientY - box.top) / box.height) * frame.height };
 	}
 
+	/** Makes the colour under a point of the frame transparent in the selected picture. */
+	async function pickKey(x: number, y: number) {
+		model.picking = false;
+		const clip = model.project.clips.find((c) => model.selection.includes(c.id) && isPicture(model.project, c));
+		const p = clip && placement(clip);
+		const url = clip && urls[pathOf(clip)];
+		if (!clip || !p || !url) return;
+		const t = lookOf(clip);
+		const a = (-t.rotation * Math.PI) / 180;
+		const [dx, dy] = [x - p.cx, y - p.cy];
+		const lx = (dx * Math.cos(a) - dy * Math.sin(a)) * (t.flipH ? -1 : 1);
+		const ly = (dx * Math.sin(a) + dy * Math.cos(a)) * (t.flipV ? -1 : 1);
+		try {
+			const image = await frameOf(url, kindOf(clip) === 'image' ? 'image' : 'video', sourceTime(clip, shown));
+			const color = colorAt(image, (p.cx + lx - p.left) / p.width, (p.cy + ly - p.top) / p.height);
+			model.apply(setEffects(model.project, [clip.id], { key: { ...DEFAULT_KEY, ...clip.effects?.key, color } }), 'Make Colour Transparent');
+		} catch (error) {
+			app.reportError(error, 'Could not read the colour');
+		}
+	}
+
 	let transformer = $state<ReturnType<typeof Transformer>>();
 
 	/** A click on the picture selects the top one under the pointer and starts moving it. */
 	function onpointerdown(event: PointerEvent) {
 		if (event.button !== 0) return;
 		const at = toFrame(event.clientX, event.clientY);
+		if (model.picking) return void pickKey(at.x, at.y);
 		const hit = activeList.find((c) => {
 			if (trackOf(model.project, c)?.kind !== 'video') return false;
 			const p = placement(c);
@@ -318,6 +343,7 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="stage"
+		class:picking={model.picking}
 		bind:this={stage}
 		bind:clientWidth={stageWidth}
 		style:aspect-ratio="{model.project.width} / {model.project.height}"
@@ -326,6 +352,10 @@
 	>
 		<div class="frame">
 			{#each pictures as clip (clip.id)}
+				{#if clip.effects}
+					{@const p = placement(clip)}
+					<EffectFilters id="vfx-{uid}-{clip.id}" effects={effectsOf(clip.effects)} width={(p?.width ?? frame.width) * pixel} height={(p?.height ?? frame.height) * pixel} crop={lookOf(clip).crop} />
+				{/if}
 				{@const text = textOf(clip)}
 				{@const url = urls[pathOf(clip)]}
 				{#if text}
@@ -361,7 +391,7 @@
 				/>
 			{/if}
 		</div>
-		{#if editing}
+		{#if editing && !model.picking}
 			<Transformer bind:this={transformer} {model} clip={editing.clip} placement={editing.placement} base={editing.base} transform={editing.transform} {frame} {toFrame} />
 		{/if}
 		{#if topBroken}
@@ -405,6 +435,11 @@
 		width: min(100cqw, 100cqh * var(--ratio, 1.7778));
 		max-width: 100cqw;
 		max-height: 100cqh;
+	}
+
+	.stage.picking,
+	.stage.picking :global(*) {
+		cursor: crosshair !important;
 	}
 
 	/* Pictures are cut at the frame's edge; handles may reach past it. */

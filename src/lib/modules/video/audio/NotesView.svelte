@@ -303,7 +303,12 @@
 			const at = pitchAt(y);
 			tall = Math.min(48, Math.max(8, tall * (event.deltaY < 0 ? 1.15 : 1 / 1.15)));
 			top = at + (y - CHORDS) / tall;
-		} else if (!wheel(model, event, x)) top = Math.min(120, Math.max(12 + height / tall, upper - Math.sign(event.deltaY) * 2));
+			return;
+		}
+		// Over the note names, or with Ctrl when the wheel zooms, it goes up and down.
+		const zooms = app.settings.get('audio.wheelZoom');
+		const vertical = x < 0 || (zooms ? event.ctrlKey || event.metaKey : false);
+		if (vertical || !wheel(model, event, x, zooms)) top = Math.min(120, Math.max(12 + height / tall, upper - Math.sign(event.deltaY) * 2));
 	}
 
 	// Which note one is on while dragging, to hear.
@@ -395,11 +400,12 @@
 			<Hideable id="audio.tuning.reset" label="As Recorded">
 				<button type="button" disabled={!tuned} title="Undoes all tuning" onclick={reset}>As Recorded</button>
 			</Hideable>
-			<span class="hint">Drag a note or chord up or down. Shift: any pitch. Double-click: as recorded. Alt and wheel: taller rows.</span>
+			<span class="hint">Drag a note or chord up or down. Shift: any pitch. Double-click: as recorded. Wheel over the note names (or with Ctrl): higher and lower notes. Alt and wheel: taller rows.</span>
 		</div>
 	</HideableGroup>
 	<div class="body">
-		<div class="gutter" style:width="{model.headerWidth}px">
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div class="gutter" {onwheel} style:width="{model.headerWidth}px">
 			<span class="chords">Chords</span>
 			<div class="keys">
 				{#each rows as p (p)}

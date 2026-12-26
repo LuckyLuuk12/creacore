@@ -11,6 +11,8 @@
 	import { clampRect, cssColor, fillMask, hardenAlpha, keepAspect, rectBetween, toHex, type Rect } from './raster';
 	import ToolStrip from './ToolStrip.svelte';
 	import OptionsBar from './OptionsBar.svelte';
+	import AdjustPanel from './AdjustPanel.svelte';
+	import { magicSelect } from './magic';
 	import BackgroundRemoval from './background/BackgroundRemoval.svelte';
 
 	/**
@@ -817,6 +819,7 @@
 			app.notifications.info(`The layer "${hidden.name}" is hidden. Show it in the Layers panel to draw on it.`);
 			return;
 		}
+		if (model.adjusting) return;
 		const secondary = event.button === 2;
 		if (text) {
 			commitText();
@@ -830,16 +833,16 @@
 			cropDrag = { handle: handle ?? 'new', from: p, start };
 			return;
 		}
-		if (tool === 'select' || tool === 'lasso' || tool === 'wand') {
+		if (tool === 'select' || tool === 'lasso' || tool === 'wand' || tool === 'magic') {
 			selectMode = event.shiftKey ? 'add' : event.altKey ? 'subtract' : settings.selectMode;
-			if (tool !== 'wand' && selectMode === 'new' && inside(p, model.selection) && event.button === 0) {
+			if (tool !== 'wand' && tool !== 'magic' && selectMode === 'new' && inside(p, model.selection) && event.button === 0) {
 				if (!model.floating) model.liftSelection();
 				const f = model.floating!;
 				moving = { from: p, x: f.x, y: f.y };
 			} else {
 				if (model.floating) model.commitFloating();
 				if (selectMode === 'new') model.selection = undefined;
-				if (tool === 'select') selecting = { from: p, to: p };
+				if (tool === 'select' || tool === 'magic') selecting = { from: p, to: p };
 				else if (tool === 'lasso') lasso = [p];
 				else {
 					const { mask, bounds } = fillMask(model.imageData(), p.x, p.y, settings.tolerance, settings.contiguous);
@@ -892,6 +895,25 @@
 		schedule();
 	}
 
+	let looking = $state(0);
+	/** Selects the object in a box, or the one that was clicked. */
+	async function magic(r: Rect) {
+		const { revision, width, height } = model;
+		const mode = selectMode;
+		const click = Math.max(r.w, r.h) * zoom < 6;
+		looking++;
+		try {
+			const mask = await magicSelect(model.imageData(), click ? { point: { x: Math.min(width - 1, Math.max(0, r.x)), y: Math.min(height - 1, Math.max(0, r.y)) } } : { box: r });
+			if (model.revision !== revision) return;
+			model.selection = combine(model.selection, selectionFrom(mask, width, height), mode, width, height);
+			schedule();
+		} catch (error) {
+			app.reportError(error, 'Could not select the object');
+		} finally {
+			looking--;
+		}
+	}
+
 	function onPointerUp() {
 		if (textDrag) return finishTextDrag();
 		if (resizeDrag) finishImageResize();
@@ -901,7 +923,8 @@
 		if (selecting) {
 			const r = rectBetween(selecting.from, selecting.to);
 			selecting = undefined;
-			if (r.w > 1 || r.h > 1) model.selection = combine(model.selection, r, selectMode, model.width, model.height);
+			if (settings.tool === 'magic') void magic(r);
+			else if (r.w > 1 || r.h > 1) model.selection = combine(model.selection, r, selectMode, model.width, model.height);
 		}
 		if (lasso) {
 			const drawn = lasso;
@@ -938,6 +961,8 @@
 		const mod = event.ctrlKey || event.metaKey;
 		const key = event.key.toLowerCase();
 		let handled = true;
+		if (model.adjusting && event.key === 'Enter') return model.finishAdjust(true);
+		if (model.adjusting && event.key === 'Escape') return model.finishAdjust(false);
 		if (mod && key === 'z' && !event.shiftKey) model.undo();
 		else if (mod && (key === 'y' || (key === 'z' && event.shiftKey))) model.redo();
 		else if (mod && key === 'c') void copy();
@@ -971,7 +996,7 @@
 			model.moveFloating(f.x + dx, f.y + dy);
 		} else if (event.key === ' ') spaceDown = true;
 		else {
-			const tools: Record<string, ToolId> = { s: 'select', l: 'lasso', w: 'wand', c: 'crop', p: 'pencil', b: 'brush', e: 'eraser', g: 'fill', i: 'picker', u: 'shape', t: 'text', h: 'pan', a: 'spray', m: 'marker' };
+			const tools: Record<string, ToolId> = { s: 'select', l: 'lasso', w: 'wand', q: 'magic', c: 'crop', p: 'pencil', b: 'brush', e: 'eraser', g: 'fill', i: 'picker', u: 'shape', t: 'text', h: 'pan', a: 'spray', m: 'marker' };
 			const zooms: Record<string, () => void> = { '+': () => stepZoom(1), '=': () => stepZoom(1), '-': () => stepZoom(-1), '0': fit, '1': () => setZoom(1) };
 			if (tools[key] && model.editable) setTool(tools[key]);
 			else if (zooms[event.key]) zooms[event.key]!();
@@ -1116,8 +1141,11 @@
 				<p class="message">Cannot show "{editor.document.title}": {model.error}</p>
 			{:else if !model.loaded}
 				<p class="message">Loading…</p>
+			{:else if looking}
+				<p class="looking" role="status">Looking for the object…</p>
 			{/if}
 		</div>
+		{#if model.adjusting}<AdjustPanel {model} onclose={() => (schedule(), host?.focus())} />{/if}
 	</div>
 	<div class="footer">
 		<span class="path" title={model.path}>{model.path}</span>
@@ -1149,9 +1177,11 @@
 		background: var(--cc-bg-editor);
 	}
 	.body {
+		position: relative;
 		display: flex;
 		flex: 1;
 		min-height: 0;
+		container-type: size;
 	}
 	.canvas {
 		position: relative;
@@ -1219,6 +1249,19 @@
 		place-items: center;
 		margin: 0;
 		color: var(--cc-fg-muted);
+	}
+	.looking {
+		position: absolute;
+		top: 10px;
+		left: 50%;
+		margin: 0;
+		padding: 4px 12px;
+		border-radius: 99px;
+		background: var(--cc-bg-elevated);
+		box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
+		color: var(--cc-fg);
+		font-size: var(--cc-font-size-xs);
+		transform: translateX(-50%);
 	}
 	.footer {
 		display: flex;

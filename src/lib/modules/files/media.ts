@@ -5,6 +5,8 @@ export const VIEWER_IMAGES = ['png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'bmp'
 export const VIEWER_VIDEOS = ['mp4', 'm4v', 'webm', 'mov', 'mkv', 'ogv', '3gp'];
 export const VIEWER_AUDIO = ['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac'];
 
+export const VIEWER_MEDIA = [...VIEWER_IMAGES, ...VIEWER_VIDEOS, ...VIEWER_AUDIO];
+
 export type MediaKind = 'image' | 'video' | 'audio';
 
 export function mediaKind(path: string): MediaKind | undefined {

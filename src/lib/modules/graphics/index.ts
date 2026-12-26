@@ -322,6 +322,32 @@ export const graphicsModule: ModuleDefinition = {
 		);
 		subs.add(
 			app.commands.register({
+				id: 'graphics.adjust',
+				title: 'Adjust Light, Colour and Detail',
+				category: 'Graphics',
+				when: `activeEditorType == ${IMAGE_EDITOR}`,
+				owner: ctx.id,
+				handler: () => {
+					const model = activeImage();
+					if (model?.loaded && !model.adjusting) model.startAdjust();
+				}
+			})
+		);
+		subs.add(
+			app.commands.register({
+				id: 'graphics.selectSubject',
+				title: 'Select Subject',
+				category: 'Graphics',
+				when: `activeEditorType == ${IMAGE_EDITOR}`,
+				owner: ctx.id,
+				handler: async () => {
+					const model = activeImage();
+					if (model?.loaded) await (await import('./image/magic/subject')).selectSubject(app, model);
+				}
+			})
+		);
+		subs.add(
+			app.commands.register({
 				id: 'graphics.removeBackground',
 				title: 'Remove Background',
 				category: 'Graphics',
