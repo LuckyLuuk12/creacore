@@ -33,6 +33,13 @@ describe('release notes', () => {
 		);
 	});
 
+	it('leaves out the markers for the release', () => {
+		const markers = ['[skip ci]', '[ci skip]', '[no ci]', '[skip-ci]', '[skip release]', '[skip-release]', '[MINOR]'];
+		const commits = markers.map((m) => ({ hash: 'd'.repeat(40), subject: `ci: sponsor button ${m}`, body: '', author: 'Luuk' }));
+		const lines = releaseNotes(commits, { repository: 'o/r', tag: 'v1' }).split('\n').filter((l) => l.startsWith('- '));
+		expect(new Set(lines)).toEqual(new Set([`- sponsor button ([ddddddd](https://github.com/o/r/commit/${'d'.repeat(40)}))`]));
+	});
+
 	it('links all commits of a first release', () => {
 		expect(releaseNotes([], { repository: 'o/r', tag: 'v0.1.0' })).toBe('No changes since the previous release.\n\n**Full Changelog**: https://github.com/o/r/commits/v0.1.0\n');
 	});

@@ -41,8 +41,8 @@ export function parseLog(text: string): Commit[] {
 
 /** Markdown special characters in commit text stay text. */
 const escape = (text: string) => text.replace(/([\\`*_[\]<>|])/g, '\\$1');
-/** The version bump markers (`[minor]`, `[major]`) are for the release script, not readers. */
-const clean = (text: string) => text.replace(/\s*\[(minor|major)\]\s*/gi, ' ').trim();
+/** Markers for the release (`[minor]`, `[major]`, `[skip ci]` and such) are not for readers. */
+const clean = (text: string) => text.replace(/\s*\[(?:minor|major|skip[ -](?:ci|release|actions)|(?:ci|actions) skip|no ci)\]\s*/gi, ' ').trim();
 
 export function releaseNotes(commits: Commit[], options: { repository: string; previous?: string; tag: string }): string {
 	const base = `https://github.com/${options.repository}`;

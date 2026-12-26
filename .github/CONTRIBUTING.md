@@ -45,4 +45,6 @@ The same checks run on the pull request.
   `feat: ...`, `fix: ...`. They become the release notes.
 
 Every change that lands on `master` is released by itself as a new version,
-except changes to documentation and to the files of this folder.
+except changes to documentation and to most files of this folder. With
+`[skip ci]` or `[skip release]` in the message of the last commit, a push does not
+release either.

@@ -29,6 +29,10 @@ with major and minor at most 255 and patch at most 65535.
     the APK (`CreaCore_<version>_android.apk`) is a download on the release.
   - A failed Windows build deletes the draft; a failed macOS, Linux or
     Android build leaves the release published without it.
+- A push does not release when the message of its last commit has
+  `[skip ci]` (GitHub then starts no workflow at all), `skip-ci` (the same,
+  checked by the workflows) or `[skip release]` (only the release is left
+  out). The changes go into the next release.
 - The version is computed, not committed (`scripts/release.ts next`, logic
   and tests in `scripts/release/`):
   - the newest `v*` tag with its patch raised by one;

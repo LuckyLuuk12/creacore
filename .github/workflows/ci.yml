@@ -43,6 +43,8 @@ jobs:
   # The tests run on Windows, where most users are. Linux only has to compile.
   rust:
     name: Rust (${{ matrix.name }})
+    # GitHub knows [skip ci] by itself, but not this spelling (see release.yml).
+    if: ${{ !contains(github.event.head_commit.message, 'skip-ci') }}
     strategy:
       fail-fast: false
       matrix:

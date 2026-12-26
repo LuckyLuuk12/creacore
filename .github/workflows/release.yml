@@ -17,6 +17,11 @@
 #   secret   ANDROID_KEYSTORE_PASSWORD            its store password
 #   variable ANDROID_KEY_ALIAS                    the key's alias (a secret works too)
 #   secret   ANDROID_KEY_PASSWORD                 the key's password (often the same)
+# To push without releasing, put one of these in the message of the last commit:
+#   [skip ci], [ci skip], [no ci]      GitHub itself then starts no workflow at all
+#   [skip-ci], or skip-ci anywhere     the same, through the `if` of the first jobs
+#   [skip release], [skip-release]     no release, but the web version and checks do run
+# The changes are part of the next release. Running this by hand always releases.
 # Order: check, version and draft, Windows build, publish (Windows only in
 # latest.json), then macOS, Linux and Android upload into the published
 # release and latest.json is rewritten with every platform. Desktop builds are
@@ -56,6 +61,8 @@ concurrency:
 jobs:
   check:
     name: Check and test
+    # Every other job needs this one, so none of them runs without it.
+    if: ${{ !contains(github.event.head_commit.message, 'skip-ci') && !contains(github.event.head_commit.message, '[skip release]') && !contains(github.event.head_commit.message, '[skip-release]') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
