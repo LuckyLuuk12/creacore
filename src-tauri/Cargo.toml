@@ -37,7 +37,7 @@ toml = "1"
 csv = "1"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 tempfile = "3"
-resvg = { version = "0.45", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 base64 = "0.22"
 ureq = { version = "3", features = ["json"] }
 discord-rich-presence = "1.1"
