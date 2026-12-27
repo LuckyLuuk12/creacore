@@ -56,4 +56,16 @@ describe('editor resolver', () => {
 		await openFile(full.app, '/movie.mp4');
 		expect(full.opened).toEqual(['video']);
 	});
+
+	it('puts an editor with a pattern of its own before the text editor, and before or after the others', async () => {
+		const { app, opened } = fakeApp([]);
+		const files = { extensions: [], priority: 'default' as const, order: 0.5, matches: (path: string) => /\.(mp4|class)$/.test(path), open: async (path: string) => ({ typeId: 'extra', title: path }) };
+		(app.editors.all() as EditorTypeDescriptor[]).push({ typeId: 'extra', label: 'Extra', component: async () => ({ default: undefined as never }), files });
+		await openFile(app, '/A.class');
+		await openFile(app, '/movie.mp4');
+		files.order = -0.9;
+		await openFile(app, '/movie.mp4');
+		expect(opened).toEqual(['extra', 'video', 'extra']);
+		expect(editorsFor(app, '/main.ts').some((c) => c.editor.typeId === 'extra')).toBe(false);
+	});
 });

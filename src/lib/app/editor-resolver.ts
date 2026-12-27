@@ -45,20 +45,22 @@ export function editorsFor(app: Application, path: string): EditorChoice[] {
 	const rank = { default: 1, option: 2, fallback: 3 };
 	const simple = app.context.get(ContextKeys.simpleMode) === true;
 	const first = (c: EditorChoice) => (c.priority === 'default' && c.editor.files!.first?.includes(ext) ? 0.5 : 0);
-	const sharedOnly = (c: EditorChoice) => (c.editor.files!.extensions.includes(ext) || c.editor.files!.extensions.includes('*') ? 0 : 10);
+	const matching = new Set(app.editors.all().filter((e) => e.files?.matches?.(path)));
+	const sharedOnly = (c: EditorChoice) => (c.editor.files!.extensions.includes(ext) || c.editor.files!.extensions.includes('*') || matching.has(c.editor) ? 0 : 10);
+	const place = (c: EditorChoice) => rank[c.priority] + sharedOnly(c) - first(c) + (c.editor.files!.order ?? 0);
 	return app.editors
 		.all()
-		.filter((e) => e.files && (e.files.extensions.includes('*') || e.files.extensions.includes(ext) || !!e.files.shared?.extensions.includes(ext)))
+		.filter((e) => e.files && (e.files.extensions.includes('*') || e.files.extensions.includes(ext) || matching.has(e) || !!e.files.shared?.extensions.includes(ext)))
 		.map((editor) => {
 			const files = editor.files!;
-			const specific = files.extensions.includes(ext);
+			const specific = files.extensions.includes(ext) || matching.has(editor);
 			let priority = files.priority ?? 'default';
 			if (simple && files.simpleMode === 'advanced') priority = 'option';
 			if (simple && files.simpleMode === 'viewer') priority = 'default';
 			return { editor, associated: editor.typeId === associated, priority: priority === 'default' && !specific ? 'option' : priority };
 		})
 		// An editor that only shares the extension comes last: its turn is when it recognises the content (see `recognised`).
-		.sort((a, b) => Number(b.associated) - Number(a.associated) || rank[a.priority] + sharedOnly(a) - first(a) - (rank[b.priority] + sharedOnly(b) - first(b)));
+		.sort((a, b) => Number(b.associated) - Number(a.associated) || place(a) - place(b));
 }
 
 /** An editor that recognises the content of a file whose extension several kinds of file share. */

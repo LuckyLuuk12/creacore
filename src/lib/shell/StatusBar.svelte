@@ -24,8 +24,8 @@
 {#snippet entry(item: Entry)}
 	{@const text = item.text()}
 	{@const Icon = item.icon}
-	{#if (text || Icon) && item.command}
-		<button type="button" class="item" title={item.tooltip?.()} onclick={() => app.run(item.command!, ...(item.args ?? []))}>
+	{#if (text || Icon) && (item.command || item.run)}
+		<button type="button" class="item" title={item.tooltip?.()} onclick={() => (item.run ? item.run() : app.run(item.command!, ...(item.args ?? [])))}>
 			{#if Icon}<Icon size={13} aria-hidden="true" />{/if}{#if text}<span>{text}</span>{/if}
 		</button>
 	{:else if text || Icon}

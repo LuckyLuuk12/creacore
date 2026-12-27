@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createHost, type ExtensionModule } from './api';
 import type { FromHost, TreeItemData } from './protocol';
+import { packBytes, unpackBytes } from './binary';
+import { commandLineOf, ShellExecution, type RunProcess } from './tasks';
 
 const PATH = '/work/Cargo.toml';
 // The real types are not installed; the API object is checked by what it does.
@@ -8,12 +10,14 @@ type Vscode = Any;
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 /** A host with one extension; `answers` plays the app. */
-async function start(activate: (vscode: Any, context: Any) => void, answers: Record<string, (...args: Any[]) => unknown> = {}) {
+async function start(activate: (vscode: Any, context: Any) => void, answers: Record<string, (...args: Any[]) => unknown> = {}, run?: RunProcess) {
 	const sent: FromHost[] = [];
 	const calls: { method: string; args: Any[] }[] = [];
 	const waiting = new Map<number, (m: Any) => void>();
 	const host = createHost({
 		kind: 'node',
+		run,
+		windows: true,
 		join: (...parts) => parts.join('/'),
 		load: (_message, api) => ({ activate: (context: unknown) => activate(api, context) }) as ExtensionModule,
 		post: (m: Any) => {
@@ -260,5 +264,192 @@ describe('VS Code extension host API', () => {
 		expect(called('progress').some((c) => c.args[1]?.title === 'Busy' && c.args[1].popup)).toBe(true);
 		expect(called('progress').at(-1)!.args[1]).toBeNull();
 		expect(called('setContext')[0]!.args).toEqual(['t.on', true]);
+	});
+
+	it('sends the command of a status bar item with what it passes on, as Java does it', async () => {
+		const got: unknown[] = [];
+		const { ask, called } = await start((vscode: Vscode) => {
+			// Only made in code: its manifest does not name it.
+			vscode.commands.registerCommand('_java.openShortcuts', (kind: Any) => void got.push(kind));
+			const item = vscode.window.createStatusBarItem('java.serverStatus', vscode.StatusBarAlignment.Left);
+			item.text = '70%';
+			item.command = { title: 'Show', command: '_java.openShortcuts', arguments: ['busy'] };
+			item.show();
+		});
+		await settle();
+		const item = called('statusBar')[0]!.args[0];
+		expect(item).toMatchObject({ command: '_java.openShortcuts', args: ['busy'] });
+		await ask({ type: 'command', command: item.command, args: item.args });
+		expect(got).toEqual(['busy']);
+		await expect(ask({ type: 'command', command: 'none', args: [] })).rejects.toThrow('"none" is not available');
+	});
+
+	it('shows terminals an extension draws', async () => {
+		const got: unknown[] = [];
+		const { host, called } = await start((vscode: Vscode) => {
+			const write = new vscode.EventEmitter();
+			const close = new vscode.EventEmitter();
+			vscode.window.createTerminal({
+				name: 'Drawn',
+				pty: {
+					onDidWrite: write.event,
+					onDidClose: close.event,
+					open: (size: Any) => (got.push(size), write.fire('hello')),
+					close: () => got.push('close'),
+					handleInput: (data: string) => (data === 'q' ? close.fire(3) : got.push(data))
+				}
+			});
+		});
+		const [id, options] = called('terminal.create')[0]!.args;
+		expect(options).toMatchObject({ name: 'Drawn', drawn: true });
+		await host.receive({ type: 'ui', name: 'terminal.opened', args: [id, 80, 24] });
+		await host.receive({ type: 'ui', name: 'terminal.input', args: [id, 'x'] });
+		await host.receive({ type: 'ui', name: 'terminal.input', args: [id, 'q'] });
+		expect(got).toEqual([{ columns: 80, rows: 24 }, 'x']);
+		expect(called('terminal.data')[0]!.args).toEqual([id, 'hello']);
+		expect(called('terminal.ended')[0]!.args).toEqual([id, 3, true]);
+	});
+
+	it('lists and runs tasks', async () => {
+		const events: unknown[] = [];
+		const ran: unknown[] = [];
+		const run: RunProcess = (command, args, options, on) => {
+			ran.push([command, args, options.shell, options.cwd]);
+			queueMicrotask(() => (on.data('done\n'), on.exit(0)));
+			return { pid: 7, write: () => undefined, kill: () => undefined };
+		};
+		const { host, ask, called } = await start(
+			(vscode: Vscode) => {
+				vscode.tasks.registerTaskProvider('t', { provideTasks: () => [new vscode.Task({ type: 't' }, vscode.TaskScope.Workspace, 'build', 'gradle', new vscode.ShellExecution('gradlew', ['a b', 'c']))] });
+				vscode.tasks.onDidStartTask((e: Any) => events.push(['start', e.execution.task.name]));
+				vscode.tasks.onDidEndTaskProcess((e: Any) => events.push(['end', e.exitCode, vscode.tasks.taskExecutions.length]));
+			},
+			{},
+			run
+		);
+		expect(await ask({ type: 'askUi', name: 'tasks.list', args: [] })).toMatchObject([{ name: 'build', source: 'gradle' }]);
+		await ask({ type: 'askUi', name: 'tasks.run', args: [0] });
+		const id = called('terminal.create')[0]!.args[0];
+		await host.receive({ type: 'ui', name: 'terminal.opened', args: [id, 80, 24] });
+		await settle();
+		expect(ran).toEqual([['gradlew "a b" c', [], true, '/work']]);
+		expect(events).toEqual([['start', 'build'], ['end', 0, 0]]);
+		expect(called('terminal.data').map((c) => c.args[1])).toContain('done\r\n');
+		// What it said stays readable.
+		expect(called('terminal.ended')[0]!.args).toEqual([id, 0, true]);
+	});
+
+	it('writes arguments with spaces for the shell that runs them', () => {
+		const e = new ShellExecution('mvn', ['-Dx=a b', { value: '$HOME', quoting: 2 }, 'clean']);
+		expect(commandLineOf(e, true)).toBe('mvn "-Dx=a b" "$HOME" clean');
+		expect(commandLineOf(e, false)).toBe(`mvn '-Dx=a b' '$HOME' clean`);
+	});
+
+	it('goes to a class in a library, whose text only the extension has', async () => {
+		const { ask } = await start((vscode: Vscode) => {
+			vscode.workspace.registerTextDocumentContentProvider('jdt', { provideTextDocumentContent: (uri: Any) => `class String {} // ${uri.query}` });
+			vscode.languages.registerDefinitionProvider('toml', { provideDefinition: () => new vscode.Location(vscode.Uri.parse('jdt://contents/java.base/java.lang/String.class?=x/a%5C/b'), new vscode.Range(0, 6, 0, 12)) });
+		}, { languageOf: () => 'java' });
+		const [found] = await ask({ type: 'provide', feature: 'definition', path: PATH, position: [0, 0] });
+		expect(found).toEqual({ path: 'jdt://contents/java.base/java.lang/String.class?=x/a%5C/b', range: [0, 6, 0, 12] });
+		expect(await ask({ type: 'askUi', name: 'address.read', args: [found.path] })).toEqual({ title: 'String.class', text: 'class String {} // =x/a%5C/b', languageId: 'java' });
+		expect(await ask({ type: 'askUi', name: 'address.read', args: ['other://x/y'] })).toBeNull();
+	});
+
+	it('answers the commands with which extensions ask each other', async () => {
+		let api: Any;
+		const { called } = await start(
+			(vscode: Vscode) => {
+				api = vscode;
+				vscode.languages.registerDocumentFormattingEditProvider('toml', { provideDocumentFormattingEdits: (_d: Any, o: Any) => [vscode.TextEdit.insert(new vscode.Position(0, 0), String(o.tabSize))] });
+				vscode.languages.registerCompletionItemProvider('toml', { provideCompletionItems: (_d: Any, _p: Any, token: Any, context: Any) => (token.isCancellationRequested === false && context.triggerKind === 0 ? [new vscode.CompletionItem('serde')] : []) });
+				vscode.languages.registerCodeLensProvider('toml', { provideCodeLenses: () => [new vscode.CodeLens(new vscode.Range(0, 0, 0, 1))], resolveCodeLens: (l: Any) => ((l.command = { title: 'Run', command: 'x' }), l) });
+			},
+			{ readDocument: (path: string) => ({ path, languageId: 'toml', version: 1, text: 'other', dirty: false, eol: 'lf' }) }
+		);
+		const run = (command: string, ...args: unknown[]) => api.commands.executeCommand(command, api.Uri.file(PATH), ...args);
+		expect((await run('vscode.executeFormatDocumentProvider', { tabSize: 2 }))[0].newText).toBe('2');
+		expect((await run('vscode.executeCompletionItemProvider', new api.Position(0, 0))).items[0].label).toBe('serde');
+		expect((await run('vscode.executeCodeLensProvider'))[0].command).toBeUndefined();
+		expect((await run('vscode.executeCodeLensProvider', 1))[0].command.title).toBe('Run');
+		await run('vscode.diff', api.Uri.file('/work/Other.toml'), 'Two files');
+		expect(called('openDiff')[0]!.args[0]).toMatchObject({ title: 'Two files', right: 'other' });
+	});
+
+	it('carries binary data between a page and its extension', () => {
+		const value = { a: new Uint16Array([1, 65535]), b: [new Uint8Array([7]).buffer], c: 'text', d: null };
+		expect(unpackBytes(JSON.parse(JSON.stringify(packBytes(value))))).toEqual(value);
+	});
+
+	it('lets an extension draw a text file and change it', async () => {
+		const got: unknown[] = [];
+		const { host, ask, called } = await start((vscode: Vscode) => {
+			vscode.window.registerCustomEditorProvider('t.text', {
+				resolveCustomTextEditor(document: Any, panel: Any) {
+					panel.webview.options = { enableScripts: true };
+					panel.webview.html = document.getText();
+					panel.webview.onDidReceiveMessage((m: Any) => {
+						got.push(m);
+						const edit = new vscode.WorkspaceEdit();
+						edit.replace(document.uri, new vscode.Range(0, 0, 0, 5), 'tokio');
+						void vscode.workspace.applyEdit(edit);
+					});
+				}
+			});
+		}, { applyEdits: () => true });
+		expect(await ask({ type: 'askUi', name: 'custom.kind', args: ['t.text'] })).toEqual({ kind: 'text', editable: false });
+		expect(await ask({ type: 'askUi', name: 'custom.kind', args: ['other'] })).toBeNull();
+		await ask({ type: 'askUi', name: 'custom.open', args: ['t.text', 'webview-1', PATH, null] });
+		expect(called('webview.open')).toHaveLength(0);
+		expect(called('webview.update').at(-1)!.args).toMatchObject(['webview-1', { scripts: true, html: 'serde = "1.0"\nrand = "0.8"\n' }]);
+		await host.receive({ type: 'ui', name: 'webview.message', args: ['webview-1', packBytes({ data: new Uint8Array([1, 255]) })] });
+		await settle();
+		expect(got).toEqual([{ data: new Uint8Array([1, 255]) }]);
+		expect(called('applyEdits')[0]!.args[0]).toEqual([{ path: PATH, range: [0, 0, 0, 5], newText: 'tokio' }]);
+	});
+
+	it('undoes, saves and backs up a document an extension keeps', async () => {
+		const log: string[] = [];
+		let change: Any;
+		let made: Any;
+		const { host, ask, called } = await start((vscode: Vscode) => {
+			change = new vscode.EventEmitter();
+			vscode.window.registerCustomEditorProvider('t.own', {
+				onDidChangeCustomDocument: change.event,
+				openCustomDocument: (uri: Any, context: Any) => (made = { uri, dispose: () => log.push('dispose'), from: context.backupId }),
+				resolveCustomEditor: () => log.push('drawn'),
+				saveCustomDocument: async () => void log.push('save'),
+				saveCustomDocumentAs: async (_d: Any, to: Any) => void log.push(`save ${to.path}`),
+				backupCustomDocument: async () => ({ id: 'b1', delete: () => log.push('forget b1') })
+			});
+		});
+		const tell = (name: string, ...args: unknown[]) => ask({ type: 'askUi', name, args: ['webview-1', ...args] });
+		const last = () => called('custom.state').at(-1)!.args[1];
+		await ask({ type: 'askUi', name: 'custom.open', args: ['t.own', 'webview-1', '/work/a.bin', null] });
+		for (const n of [1, 2]) change.fire({ document: made, undo: () => log.push(`undo ${n}`), redo: () => log.push(`redo ${n}`) });
+		expect(last()).toEqual({ dirty: true, undo: true, redo: false });
+		expect(await tell('custom.save', null)).toBe(false);
+		await tell('custom.undo');
+		expect(last()).toEqual({ dirty: true, undo: true, redo: true });
+		await tell('custom.redo');
+		expect(last()).toEqual({ dirty: false, undo: true, redo: false });
+		// Another way after going back: the saved state cannot be reached any more.
+		await tell('custom.undo');
+		change.fire({ document: made, undo: () => undefined, redo: () => undefined });
+		expect(last().dirty).toBe(true);
+		// A copy leaves this one unsaved.
+		expect(await tell('custom.save', '/work/b.bin', true)).toBe(true);
+		// No storage in this host: nothing to back up to.
+		expect(await tell('custom.backup')).toBeNull();
+		change.fire({ document: made });
+		expect(await tell('custom.save', null)).toBe(false);
+		await host.receive({ type: 'ui', name: 'webview.closed', args: ['webview-1'] });
+		expect(log).toEqual(['drawn', 'save', 'undo 2', 'redo 2', 'undo 2', 'save /work/b.bin', 'save', 'dispose']);
+		// Changes that came back from a backup are not saved yet.
+		await ask({ type: 'askUi', name: 'custom.open', args: ['t.own', 'webview-1', '/work/a.bin', 'b0'] });
+		expect(made.from).toBe('b0');
+		change.fire({ document: made, undo: () => undefined, redo: () => undefined });
+		await tell('custom.undo');
+		expect(last().dirty).toBe(true);
 	});
 });

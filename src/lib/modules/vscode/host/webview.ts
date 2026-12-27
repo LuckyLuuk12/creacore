@@ -69,6 +69,16 @@ function boot(id: string, theme: WebviewTheme, initial: unknown) {
 		paint(theme);
 		tell({ ready: true });
 	});
+	window.addEventListener('keydown', (event) => {
+		if (event.defaultPrevented || !(event.ctrlKey || event.metaKey || /^F\d+$/.test(event.key))) return;
+		const { key, code, ctrlKey, metaKey, shiftKey, altKey } = event;
+		// A text field undoes for itself.
+		const field = (event.target as Element | null)?.closest?.('input, textarea, [contenteditable]:not([contenteditable="false"])');
+		if (field && /^[zy]$/i.test(key)) return;
+		// The web view would save or print the page.
+		if (/^[sp]$/i.test(key)) event.preventDefault();
+		tell({ key: { key, code, ctrlKey, metaKey, shiftKey, altKey } });
+	});
 	document.addEventListener('click', (event) => {
 		const link = (event.target as Element | null)?.closest?.('a[href]');
 		const href = link?.getAttribute('href') ?? '';

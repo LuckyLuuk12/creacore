@@ -9,12 +9,15 @@ import type { Application } from '#lib/app/application.svelte.ts';
 import { DisposableStore, toDisposable, type Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { TERMINAL_PANEL, terminalService } from '#lib/modules/terminal/index.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
+import type { EditorDocument } from '#lib/workspace/documents/document-service.svelte.ts';
 import { codicon } from '../codicons';
 import { pictureIcon } from '../ExtensionFileIcon.svelte';
 import type { InstalledExtension } from '../registry';
 import type { HostKind } from './connection';
 import type { TreeItemData } from './protocol';
-import { WEBVIEW_EDITOR } from './webview-type';
+import type { CustomEditorModel } from '../custom-editor.svelte';
+import { unpackBytes } from './binary';
+import { CUSTOM_EDITOR, WEBVIEW_EDITOR } from './webview-type';
 import type { WhenBridge } from './when-bridge';
 
 export const VIEW_PANEL = 'vscode.view.';
@@ -118,11 +121,38 @@ interface InputRecord {
 	timer?: ReturnType<typeof setTimeout>;
 }
 
+export interface ManifestMenuItem {
+	command?: string;
+	submenu?: string;
+	when?: string;
+	group?: string;
+}
+
+/** The items of a menu with those of its submenus in their place, for places that show one list. */
+export function flatMenu(menus: Record<string, ManifestMenuItem[]>, id: string, depth = 0): (ManifestMenuItem & { command: string })[] {
+	const list = Array.isArray(menus[id]) ? menus[id] : [];
+	return list.flatMap((item) => {
+		if (item?.command) return [{ ...item, command: item.command }];
+		if (!item?.submenu || depth > 3) return [];
+		const both = (a?: string, b?: string) => (a && b ? `(${a}) && (${b})` : (a ?? b));
+		// In a menu, not as buttons: that is where a submenu would have been.
+		return flatMenu(menus, item.submenu, depth + 1).map((inner) => ({ ...inner, when: both(item.when, inner.when), group: `y_${item.submenu}` }));
+	});
+}
+
+/** The page a tab shows, if an extension draws it. */
+function pageIdOf(document: EditorDocument): string | undefined {
+	if (document.typeId === WEBVIEW_EDITOR) return (document.model as { id: string }).id;
+	return document.typeId === CUSTOM_EDITOR ? (document.model as CustomEditorModel).page?.id : undefined;
+}
+
 const strip = (label: string) => label.replace(/\$\([^)]+\)\s*/g, '');
 
 export class ExtensionViews implements Disposable {
 	#views = new Map<string, ViewState>();
 	#menus: MenuEntry[] = [];
+	/** The views of each group, by the group's id. */
+	#containers = new Map<string, string[]>();
 	/** Menus and conditions changed: views work out their buttons again. */
 	version = $state(0);
 	#webviews = new Map<string, WebviewState>();
@@ -144,7 +174,7 @@ export class ExtensionViews implements Disposable {
 	) {
 		this.#disposables.add(
 			app.events.on('document:closed', () => {
-				const open = new Set(app.documents.all().filter((d) => d.typeId === WEBVIEW_EDITOR).map((d) => (d.model as { id: string }).id));
+				const open = new Set(app.documents.all().map(pageIdOf));
 				for (const [id, w] of this.#webviews) if (id.startsWith('webview-') && !this.#ofView(id) && !open.has(id)) this.#dropWebview(id, w, true);
 			})
 		);
@@ -183,6 +213,7 @@ export class ExtensionViews implements Disposable {
 					welcome: welcome.filter((w) => w.view === view.id && w.contents).map((w) => ({ contents: w.contents!, when: w.when }))
 				});
 				this.#views.set(view.id, state);
+				this.#containers.set(container, [...(this.#containers.get(container) ?? []), view.id]);
 				const title = view.name || home?.title || label;
 				store.add(
 					this.app.panels.register({
@@ -197,6 +228,7 @@ export class ExtensionViews implements Disposable {
 				store.add(
 					toDisposable(() => {
 						this.#views.delete(view.id!);
+						this.#containers.set(container, (this.#containers.get(container) ?? []).filter((v) => v !== view.id));
 						this.version++;
 					})
 				);
@@ -223,8 +255,7 @@ export class ExtensionViews implements Disposable {
 		const commands = new Map((Array.isArray(contributes.commands) ? (contributes.commands as { command?: string; title?: string; icon?: unknown }[]) : []).map((c) => [c.command, c]));
 		const entries: MenuEntry[] = [];
 		for (const menu of ['view/title', 'view/item/context']) {
-			for (const item of ((contributes.menus ?? {}) as Record<string, { command?: string; when?: string; group?: string }[]>)[menu] ?? []) {
-				if (!item?.command) continue;
+			for (const item of flatMenu((contributes.menus ?? {}) as Record<string, ManifestMenuItem[]>, menu)) {
 				const command = commands.get(item.command);
 				const [group, order] = (item.group ?? '').split('@');
 				entries.push({ menu, command: item.command, when: item.when, group: group || 'z', order: Number(order) || 0, title: strip(String(command?.title ?? item.command)), icon: this.icon(ext.id, command?.icon) });
@@ -239,6 +270,11 @@ export class ExtensionViews implements Disposable {
 	view(id: string): ViewState | undefined {
 		void this.version;
 		return this.#views.get(id);
+	}
+
+	/** The view that shows a group of views. */
+	firstOf(container: string): string | undefined {
+		return this.#containers.get(container)?.[0];
 	}
 
 	/** Buttons and menu items for a view, or for one of its rows. */
@@ -292,6 +328,18 @@ export class ExtensionViews implements Disposable {
 		return false;
 	}
 
+	/** A page for a tab that is there already. */
+	addPage(link: HostLink, title: string): WebviewState {
+		const page = new WebviewState(`webview-${crypto.randomUUID()}`, link, title);
+		this.#webviews.set(page.id, page);
+		return page;
+	}
+
+	/** The page of a tab goes, the tab stays. */
+	dropPage(page: WebviewState): void {
+		if (this.#webviews.get(page.id) === page) this.#dropWebview(page.id, page, true);
+	}
+
 	webview(id: string): WebviewState | undefined {
 		void this.version;
 		return this.#webviews.get(id);
@@ -315,7 +363,8 @@ export class ExtensionViews implements Disposable {
 		for (const [id, w] of [...this.#webviews]) {
 			if (w.link.kind !== kind) continue;
 			this.#dropWebview(id, w, false);
-			this.#closeTab(id);
+			// A file stays open: its extension can show it again.
+			if (!this.app.documents.all().some((d) => d.typeId === CUSTOM_EDITOR && pageIdOf(d) === id)) this.#closeTab(id);
 		}
 		for (const [key, t] of [...this.#terminals]) {
 			if (t.link.kind !== kind) continue;
@@ -332,11 +381,13 @@ export class ExtensionViews implements Disposable {
 	#closeTab(id: string) {
 		for (const viewId of [...this.app.editorArea.viewIds]) {
 			const document = this.app.editorArea.documentOfView(viewId);
-			if (document?.typeId === WEBVIEW_EDITOR && (document.model as { id: string }).id === id) void this.app.editorArea.closeView(viewId, { force: true });
+			if (document && pageIdOf(document) === id) void this.app.editorArea.closeView(viewId, { force: true });
 		}
 	}
 
 	#openTab(id: string, title: string) {
+		const open = this.app.documents.all().find((d) => pageIdOf(d) === id);
+		if (open) return void this.app.editorArea.openDocument(open);
 		this.app.editorArea.open({ typeId: WEBVIEW_EDITOR, title, singletonKey: `${WEBVIEW_EDITOR}:${id}`, model: { id } });
 	}
 
@@ -393,7 +444,7 @@ export class ExtensionViews implements Disposable {
 				return true;
 			}
 			case 'webview.post':
-				this.#webviews.get(id)?.post(args[1]);
+				this.#webviews.get(id)?.post(unpackBytes(args[1]));
 				return true;
 			case 'webview.title': {
 				const webview = this.#webviews.get(id);
@@ -432,11 +483,19 @@ export class ExtensionViews implements Disposable {
 	#terminal(link: HostLink, method: string, id: string, args: unknown[]) {
 		const key = `${link.kind}:${id}`;
 		if (method === 'terminal.create') {
-			const { name, cwd } = args[1] as { name: string; cwd?: string };
+			const { name, cwd, drawn } = args[1] as { name: string; cwd?: string; drawn?: boolean };
 			const record: { link: HostLink; id: string; ready: ReturnType<typeof start>; stop?: () => void } = { link, id, ready: undefined as never };
 			const start = async () => {
 				await this.app.modules.activate('terminal');
-				const session = await terminalService()?.create(cwd ?? this.app.project.root);
+				const service = terminalService();
+				const session = drawn
+					? service?.createDrawn(name, {
+							write: async (data) => link.send('terminal.input', id, data),
+							resize: async (columns, rows) => link.send('terminal.size', id, columns, rows),
+							kill: async () => undefined
+						})
+					: await service?.create(cwd ?? this.app.project.root);
+				if (session && drawn) link.send('terminal.opened', id, session.term.cols, session.term.rows);
 				if (!session) return undefined;
 				// Its own: it does not follow the open file or get reused.
 				session.used = true;
@@ -461,7 +520,14 @@ export class ExtensionViews implements Disposable {
 		const record = this.#terminals.get(key);
 		void record?.ready.then(async (session) => {
 			if (!session) return;
-			if (method === 'terminal.send') await session.process?.write(`${String(args[1])}${args[2] ? '\r' : ''}`);
+			if (method === 'terminal.data') session.term.write(String(args[1]));
+			else if (method === 'terminal.name') session.title = String(args[1]);
+			else if (method === 'terminal.ended') {
+				record.stop?.();
+				this.#terminals.delete(key);
+				if (args[2]) session.end(typeof args[1] === 'number' ? args[1] : undefined);
+				else await terminalService()?.kill(session);
+			} else if (method === 'terminal.send') await session.process?.write(`${String(args[1])}${args[2] ? '\r' : ''}`);
 			else if (method === 'terminal.show') {
 				const service = terminalService();
 				if (service) service.activeId = session.id;

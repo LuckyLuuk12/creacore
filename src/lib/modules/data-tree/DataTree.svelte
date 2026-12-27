@@ -1,4 +1,5 @@
 <script lang="ts" module>
+	import { keepScroll } from '#lib/shell/keep-scroll.ts';
 	import type { Plain } from './node';
 	/** A kind of value that can be added. */
 	export interface ValueType {
@@ -240,7 +241,7 @@
 	<DataTable node={shownTable} name={pathText(shownTable) || 'List'} {locked} {query} {act} {read} onclose={() => (table = undefined)} {onkey} />
 {:else}
 	<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-	<div class="tree" role="tree" aria-label="Data" tabindex="0" bind:this={list} bind:clientHeight={height} onscroll={() => (top = list!.scrollTop)} onkeydown={key}>
+	<div class="tree" role="tree" aria-label="Data" tabindex="0" bind:this={list} bind:clientHeight={height} {@attach keepScroll} onscroll={() => (top = list!.scrollTop)} onkeydown={key}>
 		<div class="all" style:height="{rows.length * ROW}px">
 			{#each visible as row, i (row.id)}
 				{@const { node } = row}

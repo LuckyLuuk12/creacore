@@ -119,8 +119,20 @@ async function waitForView(app: Application, path: string) {
 	return undefined;
 }
 
+/**
+ * Opens addresses that are no files (`jdt://…`, a class in a library), for
+ * whoever can read them. Gives false for one it does not know.
+ */
+export const addressOpeners = new Set<(location: CodeLocation) => Promise<boolean>>();
+const ADDRESS = /^[a-z][\w+.-]+:\/\//i;
+
 /** Opens a file at a place (zero-based line and character). */
 export async function openLocation(app: Application, location: CodeLocation): Promise<void> {
+	if (ADDRESS.test(location.path)) {
+		for (const open of addressOpeners) if (await open(location)) return;
+		app.notifications.info('This place cannot be opened', location.path.split('?')[0]);
+		return;
+	}
 	let view = activeCodeView(app);
 	const current = app.editorArea.activeDocument?.resource;
 	if (!view || !current || !samePath(current, location.path)) {
@@ -135,9 +147,10 @@ export async function openLocation(app: Application, location: CodeLocation): Pr
 	reveal(view, from, to);
 }
 
-const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+const baseName = (path: string) => (ADDRESS.test(path) ? path.split(/[?#]/)[0]! : path).split(/[\\/]/).pop() ?? path;
 
 function relative(app: Application, path: string): string {
+	if (ADDRESS.test(path)) return path.split(/[?#]/)[0]!;
 	const root = app.project.root;
 	if (root && path.replace(/\\/g, '/').toLowerCase().startsWith(`${root.replace(/\\/g, '/').toLowerCase().replace(/\/$/, '')}/`)) return path.slice(root.replace(/[\\/]$/, '').length + 1);
 	return path;
@@ -152,7 +165,7 @@ async function lineTexts(app: Application, locations: CodeLocation[]): Promise<M
 		[...byFile].slice(0, 60).map(async ([path, list]) => {
 			const open = app.documents.all().find((d) => d.resource && samePath(d.resource, path));
 			let text = (open?.model as { text?: unknown } | undefined)?.text;
-			if (typeof text !== 'string') text = await readText(path).catch(() => undefined);
+			if (typeof text !== 'string' && !ADDRESS.test(path)) text = await readText(path).catch(() => undefined);
 			if (typeof text !== 'string') return;
 			const lines = text.split(/\r?\n/);
 			for (const l of list) out.set(l, (lines[l.range[0]] ?? '').trim().slice(0, 160));
@@ -204,7 +217,7 @@ export async function applyCodeEdits(app: Application, edits: CodeEdit[], fallba
 			continue;
 		}
 		// Open without an editor view (a tab in the background): the model changes, the disk on saving.
-		const open = app.documents.all().find((d) => d.resource && samePath(d.resource, path) && typeof (d.model as { text?: unknown }).text === 'string');
+		const open = app.documents.all().find((d) => d.resource && samePath(d.resource, path) && typeof (d.model as { text?: unknown }).text === 'string' && (d.model as { loaded?: boolean }).loaded !== false);
 		const text = open ? (open.model as { text: string }).text : await readText(path).catch(() => undefined);
 		if (typeof text !== 'string') return false;
 		const eol = text.includes('\r\n') ? '\r\n' : '\n';

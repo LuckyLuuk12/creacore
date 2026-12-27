@@ -10,6 +10,7 @@
  */
 import { createHost, type ExtensionModule, type HostFileSystem } from './api';
 import type { FromHost, LoadMessage, ToHost } from './protocol';
+import type { RunProcess } from './tasks';
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 declare const require: (id: string) => any;
@@ -104,10 +105,43 @@ const fileSystem: HostFileSystem = {
 	rename: (from, to) => fsp.rename(from, to)
 };
 
+/** Starts the program of a task. Its output comes as text, for a terminal. */
+const run: RunProcess = (command, args, options, on) => {
+	let ended = false;
+	const exit = (code: number | undefined) => {
+		if (ended) return;
+		ended = true;
+		on.exit(code);
+	};
+	const child = childProcess.spawn(command, args, { cwd: options.cwd, env: { ...process.env, ...options.env }, shell: options.shell });
+	for (const stream of [child.stdout, child.stderr]) {
+		stream?.setEncoding('utf8');
+		stream?.on('data', (text: string) => on.data(text));
+	}
+	child.stdin?.on('error', () => undefined);
+	child.on('error', (error: Error) => {
+		on.data(`${error.message}\n`);
+		exit(undefined);
+	});
+	child.on('close', (code: number | null) => exit(code ?? undefined));
+	return {
+		pid: child.pid,
+		write: (data) => void child.stdin?.write(data),
+		kill() {
+			if (ended || !child.pid) return;
+			// On Windows only the shell would stop, not what it started.
+			if (process.platform === 'win32') childProcess.spawn('taskkill', ['/pid', String(child.pid), '/T', '/F']).on('error', () => child.kill());
+			else child.kill();
+		}
+	};
+};
+
 const host = createHost({
 	kind: 'node',
 	post,
 	fs: fileSystem,
+	windows: process.platform === 'win32',
+	run,
 	join: (...parts) => nodePath.join(...parts),
 	load(message: LoadMessage, api): ExtensionModule {
 		const folder = `${message.extensionPath.replace(/\\/g, '/').replace(/\/$/, '').toLowerCase()}/`;

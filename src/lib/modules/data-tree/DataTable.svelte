@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { keepScroll } from '#lib/shell/keep-scroll.ts';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Trash from '@lucide/svelte/icons/trash-2';
@@ -78,7 +79,7 @@
 		<span>{name}</span><span class="dim">{items.length === node.children!.length ? items.length : `${items.length} of ${node.children!.length}`} rows</span>
 		{#if !locked}<IconButton icon={Plus} size={14} label="Add Row" text="Add Row" display="both" onclick={() => act({ do: 'add', parent: node, value: Object.fromEntries((node.children!.at(-1)?.children ?? []).filter((c) => !isParent(c)).map((c) => [String(c.key), c.kind === 'number' ? 0 : c.kind === 'boolean' ? false : ''])), type: 'object' })} />{/if}
 	</div>
-	<div class="scroll" bind:clientHeight={height} onscroll={(e) => (top = e.currentTarget.scrollTop)}>
+	<div class="scroll" bind:clientHeight={height} {@attach keepScroll} onscroll={(e) => (top = e.currentTarget.scrollTop)}>
 		<table>
 			<thead>
 				<tr><th class="number"></th>{#each columns as column (column)}<th aria-sort={sort?.column === column ? (sort.down ? 'descending' : 'ascending') : undefined}><button type="button" onclick={() => by(column)}>{column}{sort?.column === column ? (sort.down ? ' ▾' : ' ▴') : ''}</button></th>{/each}<th></th></tr>

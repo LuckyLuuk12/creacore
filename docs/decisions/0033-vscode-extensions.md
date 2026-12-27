@@ -110,6 +110,32 @@ an extension that uses something missing must not break the app.
   a server stay text.
 - The status bar has one place for passing messages
   (`setStatusBarMessage`), as in VS Code: a new one replaces the last.
+- **Commands** are looked for in one order, wherever they come from (a
+  button, a link, a shortcut, an extension): VS Code's own
+  (`host/builtin-commands.ts`), the extension that declares it, CreaCore's,
+  then the hosts, for those an extension only makes in code. Extensions in
+  the sandbox do not reach the Node.js host by that last step. A command
+  nobody has says so when the user asked for it. An extension that wants
+  another one installed gets it only after the user agrees.
+- **Submenus** are submenus in context menus. Views show their items in the
+  menu itself.
+- **Places that are no files** (`jdt://…`, a class in a library) open
+  read-only, with the text their extension gives (`addressOpeners`).
+- **Terminals an extension draws** (`Pseudoterminal`) are sessions of the
+  Terminal module without a shell. **Tasks** (`host/tasks.ts`) run as child
+  processes of the Node.js host and show in such a terminal, so programs
+  notice that it is no real one (some leave out colors). "Extensions: Run
+  Task…" lists them. Folders' own `tasks.json` files are not read.
+- **Editors for kinds of files** (`customEditors`,
+  `registerCustomEditorProvider`) are choices in "Open With…". They open by
+  themselves only where CreaCore has just the code editor, unless
+  `vscode.customEditors` says otherwise, and they are not registered with
+  Windows. One that shows text works on a text document like any other, also
+  when the same file is open as code. One that keeps the file itself undoes,
+  saves and backs it up through the extension (`host/custom-editors.ts`).
+  With Node.js, the folder has to be trusted first. While a page has the
+  keyboard, only a short list of shortcuts reaches the app, as a page could
+  claim that any key was pressed.
 - Extensions another one builds on start first; missing ones are offered.
 - Also implemented: commands, messages, quick picks, input boxes, open
   and save dialogs, output channels (to the log), status bar items and
@@ -143,8 +169,8 @@ an extension that uses something missing must not break the app.
 - `cargo build` alone embeds a stub host script; `bun run dev` and
   `bun run build` (and so `tauri dev` and `tauri build`) build the real
   one first.
-- Grammars came later (0066). Not yet: debugging, tasks, the source control API, notebooks,
-  custom editors, terminals an extension draws itself, secrets kept after
+- Grammars came later (0066). Not yet: debugging, testing, the source control API, notebooks,
+  chat, formatting while typing, secrets kept after
   closing, and editors other than the active one. Settings in a folder's
   `.vscode` are left out on purpose: they could point an extension at a
   program in a folder the user only wanted to look at.

@@ -31,6 +31,8 @@ export class TerminalSession {
 	/** Element the xterm renders into. Moved between panel mounts, never recreated. */
 	readonly host = document.createElement('div');
 	process: TerminalProcess | undefined;
+	/** Shows what something in the app writes, instead of a shell. */
+	drawn = false;
 	/** The script this terminal was opened for. */
 	command: string | undefined;
 	#opened = false;
@@ -49,6 +51,10 @@ export class TerminalSession {
 		this.term.loadAddon(this.fit);
 		this.term.loadAddon(new WebLinksAddon((_event, uri) => void service.openLink(uri)));
 		this.term.onData((data) => {
+			if (this.exited && this.drawn) {
+				void this.service.kill(this);
+				return;
+			}
 			if (this.exited) {
 				// After the shell ended, any key starts a new one in the same place.
 				void this.start(this.cwd);
@@ -119,6 +125,21 @@ export class TerminalSession {
 		}
 	}
 
+	/** Connects it to something that is no shell. */
+	draw(title: string, process: Omit<TerminalProcess, 'id' | 'shell' | 'cwd'>): void {
+		this.drawn = true;
+		this.used = true;
+		this.title = title;
+		this.process = { id: 0, shell: '', cwd: '', ...process };
+	}
+
+	/** What drew it is done: any key closes it. */
+	end(code?: number): void {
+		this.exited = true;
+		this.process = undefined;
+		this.term.write(`\r\n\x1b[2m[ended${code === undefined ? '' : ` with code ${code}`}. Press any key to close]\x1b[0m\r\n`);
+	}
+
 	applyOptions(): void {
 		const settings = this.service.app.settings;
 		this.term.options.fontSize = settings.get('terminal.fontSize');
@@ -181,6 +202,15 @@ export class TerminalService implements Disposable {
 		return session;
 	}
 
+	/** A terminal without a shell, for output of something in the app. */
+	createDrawn(title: string, process: Omit<TerminalProcess, 'id' | 'shell' | 'cwd'>): TerminalSession {
+		const session = new TerminalSession(this);
+		session.draw(title, process);
+		this.sessions = [...this.sessions, session];
+		this.activeId = session.id;
+		return session;
+	}
+
 	/** Returns the active session, creating one if there is none. */
 	async ensure(): Promise<TerminalSession> {
 		return this.active ?? this.create();
@@ -201,7 +231,7 @@ export class TerminalService implements Disposable {
 
 	/** Runs a command in `folder`. A terminal that already ran it is asked about: it may still be busy. */
 	async run(command: string, folder: string): Promise<void> {
-		let before = this.sessions.find((s) => s.command === command && samePath(s.cwd, folder));
+		let before = this.sessions.find((s) => !s.drawn && s.command === command && samePath(s.cwd, folder));
 		if (before) {
 			this.activeId = before.id;
 			const answer = before.exited

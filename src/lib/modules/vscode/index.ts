@@ -1,9 +1,11 @@
 import Blocks from '@lucide/svelte/icons/blocks';
+import GitCompare from '@lucide/svelte/icons/git-compare';
 import type { ModuleParts } from '#lib/app/module.ts';
 import { ToolbarZones } from '#lib/core/toolbar/toolbar-registry.ts';
 import { toDisposable } from '#lib/core/lifecycle/disposable.ts';
 import { extensionHost } from './state.svelte';
-import { WEBVIEW_EDITOR } from './host/webview-type';
+import { customSession, type CustomEditorModel } from './custom-editor.svelte';
+import { CUSTOM_EDITOR, DIFF_EDITOR, WEBVIEW_EDITOR } from './host/webview-type';
 
 declare module '#lib/core/settings/settings-service.ts' {
 	interface SettingValues {
@@ -19,6 +21,8 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'vscode.trustedFolders': string[];
 		/** When the highlighting of extensions is used. */
 		'vscode.grammars': 'better' | 'always' | 'off';
+		/** When files open in an extension's editor by themselves. */
+		'vscode.customEditors': 'missing' | 'always' | 'manual';
 	}
 }
 
@@ -60,6 +64,19 @@ export const vscodeParts: ModuleParts = {
 						{ value: 'always', label: 'Always' },
 						{ value: 'off', label: 'Never' }
 					]
+				},
+				{
+					key: 'vscode.customEditors',
+					title: 'Editors From Extensions',
+					description: 'When a file opens in an editor that an extension brings. "Open With…" always lists them, and can make one the default for a kind of file.',
+					category,
+					type: 'enum',
+					default: 'missing',
+					options: [
+						{ value: 'missing', label: 'Where CreaCore only has the code editor' },
+						{ value: 'always', label: 'Always' },
+						{ value: 'manual', label: 'Only when I choose it' }
+					]
 				}
 			])
 		);
@@ -91,6 +108,8 @@ export const vscodeParts: ModuleParts = {
 		);
 		// Pages of extensions are not reopened after a restart: only the extension can make them.
 		subs.add(app.editors.register({ typeId: WEBVIEW_EDITOR, label: 'Extension Page', icon: Blocks, owner: id, component: () => import('./WebviewEditor.svelte') }));
+		subs.add(app.editors.register({ typeId: CUSTOM_EDITOR, label: 'Extension Editor', icon: Blocks, owner: id, component: () => import('./CustomEditor.svelte'), session: customSession(app) }));
+		subs.add(app.editors.register({ typeId: DIFF_EDITOR, label: 'Comparison', icon: GitCompare, owner: id, component: () => import('./CompareTexts.svelte') }));
 		subs.add(
 			app.toolbar.register({
 				id: 'vscode.extensions.toggle',
@@ -117,8 +136,16 @@ export const vscodeParts: ModuleParts = {
 				}
 			},
 			{ id: 'vscode.restartExtensionHost', title: 'Reload Extensions', handler: () => extensionHost.current?.restart() },
+			{ id: 'vscode.runTask', title: 'Run Task…', when: 'isTauri', handler: (name?: unknown) => extensionHost.current?.runTask(typeof name === 'string' ? name : undefined) },
 			{ id: 'vscode.chooseNode', title: 'Choose Node.js…', handler: () => extensionHost.current?.chooseNode() }
 		];
+		const step = (back: boolean) => () => {
+			const document = app.editorArea.activeDocument;
+			if (document?.typeId === CUSTOM_EDITOR && (document.model as CustomEditorModel).page) return extensionHost.current?.stepCustom(document, back);
+		};
+		const when = `activeEditorType == '${CUSTOM_EDITOR}'`;
+		subs.add(app.commands.register({ id: 'vscode.customEditor.undo', title: 'Undo in Extension Editor', category: 'Extensions', keybinding: 'Mod+Z', when, owner: id, handler: step(true) }));
+		subs.add(app.commands.register({ id: 'vscode.customEditor.redo', title: 'Redo in Extension Editor', category: 'Extensions', keybinding: ['Mod+Shift+Z', 'Mod+Y'], when, owner: id, handler: step(false) }));
 		for (const command of commands) subs.add(app.commands.register({ ...command, category: 'Extensions', owner: id }));
 	},
 	async activate({ app, subscriptions }) {

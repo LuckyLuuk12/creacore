@@ -64,6 +64,10 @@ export interface EditorFileSupport {
 	 * - `fallback`: used when no other editor matches.
 	 */
 	priority?: 'default' | 'option' | 'fallback';
+	/** Files this editor opens besides those with one of its extensions. */
+	matches?(path: string): boolean;
+	/** Among editors of the same priority: below 0 comes before the others, above 0 after them. Between -1 and 1. */
+	readonly order?: number;
 	/** Of `extensions`: those this editor opens before other default editors. */
 	first?: string[];
 	/**

@@ -250,8 +250,14 @@ export async function textDocument(app: Application, path: string, typeId = TEXT
 /** Saves a document's text under a new path. Returns false when cancelled. */
 async function saveAs(app: Application, document: EditorDocument | undefined): Promise<boolean> {
 	if (!document) return false;
-	const model = document.model as { text?: unknown; loaded?: boolean; flush?: () => void } | undefined;
+	const model = document.model as { text?: unknown; loaded?: boolean; flush?: () => void; saveAs?: (path: string) => Promise<void> } | undefined;
 	model?.flush?.();
+	// Contents only its editor knows.
+	if (model?.saveAs) {
+		const path = await pickSavePath({ title: 'Save As', defaultPath: document.resource ?? document.title });
+		if (path) await model.saveAs(path);
+		return !!path;
+	}
 	if (typeof model?.text !== 'string' || model.loaded === false) {
 		app.notifications.info(`"${document.title}" cannot be saved as text`);
 		return false;

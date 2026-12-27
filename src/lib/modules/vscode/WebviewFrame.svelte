@@ -4,6 +4,8 @@
 	import { openExternalUrl } from '#lib/app/native.ts';
 	import { join } from '#lib/core/paths/paths.ts';
 	import { isTauri } from '#lib/core/platform/platform.ts';
+	import { keybindingFromEvent, type KeyEventLike } from '#lib/core/keybindings/keybinding.ts';
+	import { packBytes } from './host/binary';
 	import type { WebviewState } from './host/views.svelte';
 	import { themeVariables, webviewPage } from './host/webview';
 
@@ -11,6 +13,8 @@
 	let { webview, visible = true }: { webview: WebviewState; visible?: boolean } = $props();
 	const app = getApp();
 
+	/** The shortcuts that work while a page has the keyboard: a page could claim that any key was pressed. */
+	const KEYS = new Set(['editor.save', 'editor.close', 'editor.nextTab', 'editor.previousTab', 'workbench.toggleFullscreen', 'vscode.customEditor.undo', 'vscode.customEditor.redo']);
 	const PAGE = '__webview__.html';
 	let frame = $state<HTMLIFrameElement>();
 	let src = $state<string>();
@@ -73,13 +77,17 @@
 
 	function onMessage(event: MessageEvent) {
 		if (!frame || event.source !== frame.contentWindow) return;
-		const data = event.data as { webview?: string; ready?: boolean; message?: unknown; state?: unknown; open?: string } | null;
+		const data = event.data as { webview?: string; ready?: boolean; message?: unknown; state?: unknown; open?: string; key?: KeyEventLike } | null;
 		if (data?.webview !== webview.id) return;
 		if (data.ready) flush();
 		else if ('state' in data) webview.state = data.state;
 		else if (data.open) {
 			if (/^(https?|mailto):/i.test(data.open)) void openExternalUrl(data.open);
-		} else if ('message' in data) webview.link.send('webview.message', webview.id, data.message);
+		} else if (data.key) {
+			const pressed = document.activeElement === frame ? keybindingFromEvent(data.key) : undefined;
+			const command = pressed && app.keybindings.resolve(pressed)?.command;
+			if (command && KEYS.has(command)) app.run(command).catch((error: unknown) => app.reportError(error, 'The command failed'));
+		} else if ('message' in data) webview.link.send('webview.message', webview.id, packBytes(data.message));
 	}
 
 	onDestroy(() => {

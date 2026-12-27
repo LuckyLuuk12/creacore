@@ -1,16 +1,18 @@
 import DOMPurify from 'dompurify';
 import { indentUnit } from '@codemirror/language';
+import type { Text } from '@codemirror/state';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { openFile } from '#lib/app/editor-resolver.ts';
 import { openExternalUrl, pickOpenPath, pickSavePath } from '#lib/app/native.ts';
 import { gitModel } from '#lib/modules/git/state.svelte.ts';
 import { createPath, deletePaths, git, listDir, listFiles, nativeErrorMessage, pickFolder, readBytes, readText, renamePath, statPath, writeBytes } from '#lib/app/native-project.ts';
 import { DisposableStore, toDisposable, type Disposable } from '#lib/core/lifecycle/disposable.ts';
+import type { MenuEntry } from '#lib/core/menus/menu-registry.ts';
 import { basename, dirname, samePath } from '#lib/core/paths/paths.ts';
 import { PersistedDocument } from '#lib/core/persistence/persisted-document.ts';
 import { isTauri } from '#lib/core/platform/platform.ts';
 import { renderMarkdown } from '#lib/modules/markdown/render.ts';
-import { applyCodeEdits, openLocation, showLocations } from '#lib/modules/text-files/code/commands.ts';
+import { addressOpeners, applyCodeEdits, openLocation, showLocations } from '#lib/modules/text-files/code/commands.ts';
 import { decorations, diagnostics, registerLanguageFeatures, type CodeCompletion, type CodeLocation, type CodeRange, type DecoratedRange, type LanguageFeatureProvider } from '#lib/modules/text-files/code/features.svelte.ts';
 import { insertSnippet, onEditorActivity } from '#lib/modules/text-files/code/intelligence.svelte.ts';
 import { reveal } from '#lib/modules/text-files/code/navigation.ts';
@@ -24,6 +26,7 @@ import { matchGlob } from '../glob';
 import { contributedGrammars, GrammarSet, languageDetails, type LanguageConfiguration } from '../grammars';
 import { contributedLanguages, languageIdOf } from '../languages';
 import { compatibility, keybinding, localize, parseJsonc } from '../manifest';
+import { openExtensionDetails } from '../index';
 import * as registry from '../registry';
 import type { ExtensionManifest, InstalledExtension } from '../registry';
 import { resolveTheme, schemeOf, themeTokens, type VsTheme } from '../themes';
@@ -34,7 +37,10 @@ import { isTrusted } from './trust';
 import { splitLabel } from '../codicons';
 import { Uri } from './types';
 import type { CodeActionData, CodeLensData, ColorData, CompletionData, DocumentData, DocumentLinkData, EditData, EditorData, Feature, FromHost, HostState, HoverData, InlayHintData, LocationData, RangeData, RepositoryData, SemanticTokensData, SignatureData, SymbolData, ToHost } from './protocol';
-import { ExtensionViews, type HostLink } from './views.svelte';
+import { builtinCommand, builtinCommandIds, type BuiltinContext } from './builtin-commands';
+import { ExtensionViews, type HostLink, type ManifestMenuItem, type WebviewState } from './views.svelte';
+import { CustomEditorModel, customDocument, customEditorsOf, fitsSelector, reachable } from '../custom-editor.svelte';
+import { CUSTOM_CHOICE, CUSTOM_EDITOR, DIFF_EDITOR } from './webview-type';
 import { WhenBridge, type Subject } from './when-bridge';
 
 export type RunState = 'inactive' | 'loading' | 'active' | 'failed';
@@ -156,6 +162,13 @@ export class ExtensionService {
 				}
 			)
 		);
+		this.#builtins = {
+			app,
+			views: this.views,
+			installed: () => this.installed,
+			install: (namespace, name) => this.install(namespace, name),
+			openDetails: (namespace, name) => openExtensionDetails(app, namespace, name)
+		};
 		d.add(registerLanguageFeatures(this.#snippetProvider()));
 		d.add(
 			toDisposable(
@@ -165,6 +178,9 @@ export class ExtensionService {
 			)
 		);
 		d.add(registerLanguages((path, own) => this.#language(path, own)));
+		const openAddress = (location: CodeLocation) => this.#openAddress(location);
+		addressOpeners.add(openAddress);
+		d.add(toDisposable(() => addressOpeners.delete(openAddress)));
 		// Extensions may clean up a file before it is written (format on save, final newline).
 		const before = app.documents.beforeSave;
 		const beforeSave = async (path: string) => {
@@ -187,6 +203,7 @@ export class ExtensionService {
 					// They would look around in it by themselves.
 					this.#dropHost('node');
 					this.#activateAtStart();
+					this.#retryCustom((problem) => problem.until === 'running');
 				}
 				this.#broadcast({ type: 'state', state: { workspaceFolder: root } });
 				void this.#activateForWorkspace();
@@ -293,6 +310,7 @@ export class ExtensionService {
 		this.#grammars = new GrammarSet(contributedGrammars(this.#declaring()), registry.readText);
 		languagesChanged();
 		this.loaded = true;
+		this.#retryCustom((problem) => !!problem.until);
 	}
 
 	async #localize(ext: InstalledExtension): Promise<InstalledExtension> {
@@ -348,7 +366,7 @@ export class ExtensionService {
 			const command = k.command;
 			store.add(this.app.commands.register({ id: `vscode.key.${ext.id}.${i}`, title: `${command} (shortcut)`, category: label, keybinding: key, when: condition(k.when), hideFromPalette: true, owner: 'vscode', handler: () => this.#runAny(command, k.args === undefined ? [] : [k.args]) }));
 		});
-		const menus = (contributes.menus ?? {}) as Record<string, { command?: string; when?: string; group?: string }[]>;
+		const menus = (contributes.menus ?? {}) as Record<string, ManifestMenuItem[]>;
 		// "false" there hides commands that only make sense from a menu.
 		const palette = new Map((Array.isArray(menus.commandPalette) ? menus.commandPalette : []).map((m) => [m.command, m.when]));
 		const commands = Array.isArray(contributes.commands) ? (contributes.commands as { command?: string; title?: string; category?: string; icon?: unknown; enablement?: string }[]) : [];
@@ -373,21 +391,53 @@ export class ExtensionService {
 			}
 		}
 		if (commands.length) contributed.push(`${commands.length} command${commands.length === 1 ? '' : 's'}`);
+		const submenus = new Map((Array.isArray(contributes.submenus) ? (contributes.submenus as { id?: string; label?: string }[]) : []).map((s) => [s?.id, s?.label]));
+		const menuEntries = (list: ManifestMenuItem[] | undefined, menu: string, subject: Subject, depth: number): MenuEntry[] =>
+			(Array.isArray(list) ? list : []).flatMap((m): MenuEntry[] => {
+				const [group, order] = (m?.group ?? '').split('@');
+				const place = { menu, group: `8_${ext.id}_${group}`, order: Number(order) || 0, when: condition(m?.when, subject) };
+				if (m?.command) return [{ ...place, command: m.command, args: [{ $menu: subject }] }];
+				if (!m?.submenu || depth > 3) return [];
+				// The same submenu in two places tells its commands about different files.
+				const submenu = `vscode.${ext.id}.${m.submenu}.${menu}`;
+				return [{ ...place, submenu, title: submenus.get(m.submenu) ?? m.submenu }, ...(submenuDone.has(submenu) ? [] : (submenuDone.add(submenu), menuEntries(menus[m.submenu], submenu, subject, depth + 1)))];
+			});
+		const submenuDone = new Set<string>();
 		const places: [string, string, Subject][] = [['editor/title', 'editor/title', 'editor'], ['editor/title/run', 'editor/title', 'editor'], ['editor/context', 'editor/context', 'editor'], ['editor/title/context', 'editor/tab/context', 'editor'], ['explorer/context', 'explorer/context', 'explorer']];
 		for (const [from, menu, subject] of places) {
-			const items = (Array.isArray(menus[from]) ? menus[from] : []).filter((m) => m?.command);
-			store.add(
-				this.app.menus.registerItems(
-					items.map((m) => {
-						const [group, order] = (m.group ?? '').split('@');
-						return { menu, command: m.command!, group: `8_${ext.id}_${group}`, order: Number(order) || 0, when: condition(m.when, subject), args: [{ $menu: subject }] };
-					})
-				)
-			);
+			store.add(this.app.menus.registerItems(menuEntries(menus[from], menu, subject, 0)));
 		}
 		const views = this.views.contribute(ext, store);
 		if (views) contributed.push(`${views} view${views === 1 ? '' : 's'}`);
 		await this.#loadSnippets(ext, contributes.snippets, store);
+		const editors = this.runnable(ext.manifest) ? customEditorsOf(ext.manifest) : [];
+		for (const editor of editors) {
+			const { app } = this;
+			const typeId = `${CUSTOM_CHOICE}${editor.viewType}`;
+			if (app.editors.get(typeId)) continue;
+			const mode = () => app.settings.get('vscode.customEditors');
+			// How the editor is chosen for a file; its tabs are of one type for all of them.
+			store.add(
+				app.editors.register({
+					typeId,
+					label: editor.displayName ?? label,
+					owner: 'vscode',
+					component: () => import('../CustomEditor.svelte'),
+					files: {
+						extensions: [],
+						matches: (path) => reachable(app, path) && fitsSelector(editor.selector, path),
+						get priority() {
+							return editor.priority === 'option' || mode() === 'manual' ? ('option' as const) : ('default' as const);
+						},
+						get order() {
+							return mode() === 'always' ? -0.9 : 0.5;
+						},
+						open: async (path) => customDocument(app, { viewType: editor.viewType, path })
+					}
+				})
+			);
+		}
+		if (editors.length) contributed.push(`${editors.length} editor${editors.length === 1 ? '' : 's'} for files`);
 		if (contributes.configuration) contributed.push('Settings');
 		if (Array.isArray(contributes.languages) && contributes.languages.length) contributed.push('Languages');
 		if (Array.isArray(contributes.grammars) && contributes.grammars.length) contributed.push('Highlighting');
@@ -446,21 +496,264 @@ export class ExtensionService {
 
 	/** Runs a command of the app, an extension's manifest, or one only its host knows. */
 	async #runAny(command: string, args: unknown[]): Promise<unknown> {
-		const mapped = BUILTIN_COMMANDS[command] ?? command;
-		if (this.app.commands.get(mapped)) return this.app.run(mapped, ...args);
+		try {
+			const result = await this.#execute(command, args);
+			if (result.found) return result.value;
+			this.app.log.info(`"${command}" is not available`);
+			this.app.notifications.info('CreaCore does not have this command yet', command);
+		} catch (error) {
+			this.app.reportError(error, `${command} failed`);
+		}
+		return undefined;
+	}
+
+	/**
+	 * Finds what runs a command: something of VS Code itself, an extension
+	 * that declares it, CreaCore, or a host whose extensions made it in code.
+	 * `from`: the host that asks, which does not have it.
+	 */
+	async #execute(command: string, args: unknown[], from?: HostKind): Promise<{ found: boolean; value?: unknown }> {
+		const builtin = builtinCommand(this.#builtins, command);
+		if (builtin) return { found: true, value: await builtin(args) };
+		const own = this.app.commands.get(command);
+		// Extensions may run a command that is greyed out in the menus.
+		const declared = own?.owner === 'vscode' || !own ? this.#ownerOf(command) : undefined;
+		if (declared) return { found: true, value: await this.#runOf(declared.id, command, args) };
+		if (own) return { found: true, value: await this.app.run(command, ...args) };
+		// Those in the sandbox get no way to the ones that can do anything.
+		if (from === 'web') return { found: false };
+		this.#flushDocuments();
 		for (const host of Object.values(this.#hosts)) {
-			if (!host) continue;
+			if (!host || host.link.kind === from) continue;
 			try {
-				return await this.#request(host, { type: 'command', command, args: JSON.parse(JSON.stringify(args)) as unknown[], requestId: 0 }, 0);
+				return { found: true, value: await this.#request(host, { type: 'command', command, args: plainArguments(args), requestId: 0 }, 0) };
 			} catch (error) {
-				if (!/is not available$/.test(nativeErrorMessage(error))) {
-					this.app.reportError(error, `${command} failed`);
-					return undefined;
-				}
+				if (!nativeErrorMessage(error).endsWith(`"${command}" is not available`)) throw error;
 			}
 		}
-		this.app.log.info(`"${command}" is not available`);
-		return undefined;
+		return { found: false };
+	}
+
+	/** The extension that names a command in its manifest, or starts when it is run. */
+	#ownerOf(command: string): InstalledExtension | undefined {
+		return this.#enabled().find((e) => {
+			const { commands } = (e.manifest.contributes ?? {}) as { commands?: { command?: string }[] };
+			return (Array.isArray(commands) && commands.some((c) => c?.command === command)) || (!this.#hostOf(e.id) && e.manifest.activationEvents?.includes(`onCommand:${command}`));
+		});
+	}
+
+	// ---- editors for files ----------------------------------------------------------------
+
+	#customDocuments(): { document: EditorDocument; model: CustomEditorModel }[] {
+		return this.app.documents.all().flatMap((document) => (document.model instanceof CustomEditorModel ? [{ document, model: document.model }] : []));
+	}
+
+	/** Lets tabs try again whose problem may be over. */
+	#retryCustom(over: (problem: NonNullable<CustomEditorModel['problem']>, model: CustomEditorModel) => boolean) {
+		for (const { model } of this.#customDocuments()) if (model.problem && over(model.problem, model)) model.problem = undefined;
+	}
+
+	#customOwner(viewType: string): InstalledExtension | undefined {
+		return this.#enabled().find((e) => customEditorsOf(e.manifest).some((c) => c.viewType === viewType));
+	}
+
+	/** Starts the extension of a tab and lets it draw the file. Called when the tab shows. */
+	async openCustom(document: EditorDocument): Promise<void> {
+		const model = document.model as CustomEditorModel;
+		const path = document.resource;
+		if (model.opening || model.page || !path) return;
+		const ext = this.#customOwner(model.viewType);
+		if (!ext) {
+			model.problem = { message: `The extension with the editor "${model.viewType}" is not installed, or it is turned off.`, until: 'installed' };
+			return;
+		}
+		const name = ext.manifest.displayName ?? ext.manifest.name;
+		const { root } = this.app.project;
+		const untrusted = this.#inNode(ext.manifest) ? (root && !this.#trusts(root) ? root : !this.#trusts(path) ? this.#trustFolder(path) : undefined) : undefined;
+		if (untrusted) {
+			model.problem = { message: `"${name}" shows this file, and can run code that is in this folder. Do not trust a folder from someone you do not know.`, trust: untrusted };
+			return;
+		}
+		model.opening = true;
+		const open = () => this.app.documents.get(document.id) === document;
+		let page: WebviewState | undefined;
+		try {
+			const { host, kind, editable } = await this.#customProvider(ext.id, model.viewType);
+			if (!open()) return;
+			model.kind = kind;
+			model.editable = editable;
+			if (kind === 'text') {
+				if (!model.loaded) {
+					const text = await readText(path);
+					if (!open()) return;
+					model.text = text;
+					model.saved.mark(text);
+					model.loaded = true;
+				} else if (document.dirty) void readText(path).then((text) => model.saved.mark(text), () => undefined);
+				if (!this.#syncDocument(host, document)) throw new Error('The file is too large for extensions');
+				this.#dirtyDocuments.add(document.id);
+				this.#flushDocuments();
+			} else if (editable) model.saveAs = (to) => this.#saveCustomCopy(document, to);
+			page = this.views.addPage(host.link, document.title);
+			model.page = page;
+			model.openedAs = path;
+			await this.#request(host, { type: 'askUi', name: 'custom.open', args: [model.viewType, page.id, path, model.edited ? model.backup : null], requestId: 0 }, 0);
+		} catch (error) {
+			// Its host went: `#dropHost` has told the tab.
+			if (page && model.page !== page) return;
+			if (page) this.views.dropPage(page);
+			model.page = undefined;
+			model.problem = { message: `${name}: ${nativeErrorMessage(error)}` };
+		} finally {
+			model.opening = false;
+		}
+	}
+
+	/** The host of an extension that has registered an editor. Some register it long before they are ready. */
+	async #customProvider(id: string, viewType: string): Promise<{ host: Host; kind: 'text' | 'custom'; editable: boolean }> {
+		let settled = false;
+		let failure: unknown;
+		const started = this.activate(id).then(
+			() => (settled = true),
+			(error: unknown) => {
+				failure = error;
+				settled = true;
+			}
+		);
+		for (;;) {
+			const last = settled;
+			const host = this.#hostOf(id);
+			const found = host && ((await this.#request(host, { type: 'askUi', name: 'custom.kind', args: [viewType], requestId: 0 }, 60_000)) as { kind: 'text' | 'custom'; editable: boolean } | null);
+			if (host && found) return { host, ...found };
+			if (last) throw failure ?? new Error('It did not offer its editor');
+			await Promise.race([started, new Promise((r) => setTimeout(r, 200))]);
+		}
+	}
+
+	#askCustom<T>(model: CustomEditorModel, name: string, ...args: unknown[]): Promise<T> {
+		const { page } = model;
+		const host = page && this.#hosts[page.link.kind];
+		if (!host) return Promise.reject(new Error('Its extension is not running'));
+		return this.#request(host, { type: 'askUi', name, args: [page.id, ...args], requestId: 0 }, 0) as Promise<T>;
+	}
+
+	/** Has an extension write the document it keeps. */
+	async saveCustom(document: EditorDocument): Promise<void> {
+		const model = document.model as CustomEditorModel;
+		if (!model.editable) return;
+		// The file was renamed: the extension still knows it by its old name.
+		const moved = document.resource && model.openedAs && !samePath(document.resource, model.openedAs) ? document.resource : null;
+		model.edited = await this.#askCustom<boolean>(model, 'custom.save', moved);
+		if (!model.edited) model.backup = undefined;
+	}
+
+	async #saveCustomCopy(document: EditorDocument, to: string): Promise<void> {
+		const model = document.model as CustomEditorModel;
+		await this.#askCustom(model, 'custom.save', to, true);
+		await openFile(this.app, to, `${CUSTOM_CHOICE}${model.viewType}`);
+	}
+
+	/** Undoes or redoes the last change in an extension's editor. */
+	async stepCustom(document: EditorDocument, back: boolean): Promise<void> {
+		const model = document.model as CustomEditorModel;
+		if (model.kind === 'custom') {
+			if (back ? model.canUndo : model.canRedo) await this.#askCustom(model, back ? 'custom.undo' : 'custom.redo');
+			return;
+		}
+		if (!model.step(back)) return;
+		document.dirty = true;
+		this.app.documents.notifyContentChanged(document);
+	}
+
+	/** An extension's document changed. */
+	#customState(id: string, state: { dirty: boolean; undo: boolean; redo: boolean }) {
+		const found = this.#customDocuments().find((d) => d.model.page?.id === id);
+		if (!found) return;
+		const { document, model } = found;
+		model.canUndo = state.undo;
+		model.canRedo = state.redo;
+		model.edited = document.dirty = state.dirty;
+		model.backedUp = false;
+		const edit = ++model.edits;
+		this.app.documents.notifyContentChanged(document);
+		if (!state.dirty) return;
+		// Kept by the extension, so that a restart does not lose it.
+		setTimeout(async () => {
+			if (model.edits !== edit || !model.edited) return;
+			const backup = await this.#askCustom<string | null>(model, 'custom.backup').catch(() => null);
+			if (!backup || !model.edited) return;
+			model.backup = backup;
+			model.backedUp = model.edits === edit;
+			this.app.documents.notifyContentChanged(document);
+		}, 1000);
+	}
+
+	/** The extension host of these tabs stops. */
+	#stopCustom(kind: HostKind) {
+		for (const { document, model } of this.#customDocuments()) {
+			if (model.page?.link.kind !== kind) continue;
+			const lost = model.kind === 'custom' && model.edited && !model.backedUp;
+			if (lost && !model.backup) model.edited = document.dirty = false;
+			model.page = undefined;
+			model.canUndo = model.canRedo = false;
+			model.problem = { message: lost ? 'Its extension stopped. The last changes were not saved and are lost.' : 'Its extension stopped.', until: lost ? undefined : 'running' };
+		}
+	}
+
+	/** A file can be open as code and in an extension's editor: both show the same text. */
+	#mirrorText(document: EditorDocument, model: TextFileModel, saved = false) {
+		if (!document.resource) return;
+		for (const other of this.app.documents.all()) {
+			if (other === document || !other.resource || (other.typeId !== CUSTOM_EDITOR && document.typeId !== CUSTOM_EDITOR) || !samePath(other.resource, document.resource)) continue;
+			if (!(other.model instanceof TextFileModel) || !other.model.loaded || other.model.readOnly) continue;
+			if (other.model.text !== model.text) {
+				other.model.text = model.text;
+				other.dirty = true;
+				this.app.documents.notifyContentChanged(other);
+			}
+			if (!saved || document.dirty) continue;
+			other.dirty = false;
+			void this.app.documents.restamp(other);
+		}
+	}
+
+	readonly #builtins: BuiltinContext;
+
+	/** A class in a library, or other text that only an extension can give. */
+	async #openAddress({ path, range }: CodeLocation): Promise<boolean> {
+		for (const host of Object.values(this.#hosts)) {
+			if (!host) continue;
+			const found = (await this.#request(host, { type: 'askUi', name: 'address.read', args: [path], requestId: 0 }, 60_000)) as { title: string; text: string; languageId: string } | null;
+			if (!found) continue;
+			const model = new TextFileModel(found.text);
+			model.readOnly = true;
+			const area = this.app.editorArea;
+			area.open({ ...fileDocument(this.app, undefined, model, titleOf(found.title, found.languageId), false, TEXT_FILE_TYPE), singletonKey: `vscode.address:${path}` });
+			const viewId = area.activeViewId;
+			for (let i = 0; i < 40 && !codeView(viewId); i++) await new Promise((r) => setTimeout(r, 25));
+			const view = codeView(viewId);
+			if (view) reveal(view, ...offsets(view.state.doc, range));
+			return true;
+		}
+		return false;
+	}
+
+	/** Lists the tasks extensions offer, or runs the one with a name ("gradle: build"). */
+	async runTask(wanted?: string): Promise<void> {
+		for (const ext of this.#enabled()) if (Array.isArray(ext.manifest.contributes?.taskDefinitions) && this.#inNode(ext.manifest)) await this.activate(ext.id).catch(() => undefined);
+		const host = this.#hosts.node;
+		const tasks = host ? ((await this.#request(host, { type: 'askUi', name: 'tasks.list', args: [], requestId: 0 }, 60_000)) as { name: string; source: string; detail?: string }[]) : [];
+		if (!host || !tasks.length) {
+			this.app.notifications.info('No extension offers tasks here');
+			return;
+		}
+		let index = wanted ? tasks.findIndex((t) => t.name === wanted || `${t.source}: ${t.name}` === wanted) : -1;
+		if (index < 0) {
+			const picked = await this.app.quickInput.show({ placeholder: 'Task to run', matchOnDescription: true, items: tasks.map((t, i) => ({ id: String(i), label: t.source ? `${t.source}: ${t.name}` : t.name, description: t.detail })) });
+			if (!picked) return;
+			index = Number(picked.id);
+		}
+		await this.#request(host, { type: 'askUi', name: 'tasks.run', args: [index], requestId: 0 }, 0);
 	}
 
 	/** What extensions may know of the open folder's repositories; null while Git is off. */
@@ -604,6 +897,7 @@ export class ExtensionService {
 	}
 
 	#trustChanged() {
+		this.#retryCustom((problem) => !!problem.trust && this.#trusts(problem.trust));
 		// Those that were running saw another folder; a new host starts in this one.
 		if (this.#hosts.node && !this.#trusts(this.app.project.root)) this.#dropHost('node');
 		for (const document of this.app.documents.all()) for (const host of Object.values(this.#hosts)) if (host) this.#syncDocument(host, document);
@@ -673,15 +967,20 @@ export class ExtensionService {
 			return;
 		}
 		try {
-			await this.activate(id);
-			const host = this.#hostOf(id);
-			if (!host) throw new Error('It is not running');
-			this.#flushDocuments();
-			this.#sendEditor(this.app.editorArea.activeDocument?.resource);
-			return await this.#request(host, { type: 'command', command, args: JSON.parse(JSON.stringify(args ?? [])) as unknown[], requestId: 0 }, 0);
+			return await this.#runOf(id, command, args);
 		} catch (error) {
 			this.app.notifications.error(`${name}: ${command} failed`, nativeErrorMessage(error));
 		}
+	}
+
+	/** Runs a command of one extension, which starts for it. */
+	async #runOf(id: string, command: string, args: unknown[]): Promise<unknown> {
+		await this.activate(id);
+		const host = this.#hostOf(id);
+		if (!host) throw new Error('It is not running');
+		this.#flushDocuments();
+		this.#sendEditor(this.app.editorArea.activeDocument?.resource);
+		return this.#request(host, { type: 'command', command, args: plainArguments(args ?? []), requestId: 0 }, 0);
 	}
 
 	activate(id: string): Promise<void> {
@@ -745,6 +1044,7 @@ export class ExtensionService {
 			this.#setStatus(id, { runtime: kind });
 			await this.#request(host, { type: 'activate', id, requestId: 0 }, 0);
 			this.#setStatus(id, { state: 'active' });
+			this.#retryCustom((problem, model) => problem.until === 'running' && this.#customOwner(model.viewType)?.id === id);
 			// What it missed while starting: the editor that is open now.
 			this.#onActiveEditor();
 		} catch (error) {
@@ -838,6 +1138,7 @@ export class ExtensionService {
 		for (const waiting of host.pending.values()) waiting.reject(new Error('The extension host stopped'));
 		host.pending.clear();
 		this.views.dropHost(kind);
+		this.#stopCustom(kind);
 		for (const [id, popup] of this.#progressPopups) if ([...host.loaded].some((x) => id.startsWith(`${x}.`))) popup.done();
 		for (const id of host.loaded) {
 			this.#activations.delete(id);
@@ -858,6 +1159,7 @@ export class ExtensionService {
 		const active = [...host.loaded].filter((id) => this.statusOf(id).state === 'active' && this.isEnabled(id));
 		this.#dropHost(kind);
 		for (const id of active) void this.activate(id).catch(() => undefined);
+		this.#retryCustom((problem) => problem.until === 'running');
 	}
 
 	#broadcast(message: ToHost) {
@@ -952,6 +1254,7 @@ export class ExtensionService {
 			const document = this.app.documents.get(id);
 			const text = this.#textDocument(document);
 			if (!document || !text) continue;
+			this.#mirrorText(document, text.model);
 			const key = keyOf(text.path);
 			const lf = text.model.text.replace(/\r\n/g, '\n');
 			for (const host of Object.values(this.#hosts)) {
@@ -975,6 +1278,8 @@ export class ExtensionService {
 		if (!document?.resource) return;
 		this.#dirtyDocuments.add(documentId);
 		this.#flushDocuments();
+		const text = this.#textDocument(document);
+		if (text) this.#mirrorText(document, text.model, true);
 		for (const host of Object.values(this.#hosts)) if (host?.documents.has(keyOf(document.resource))) host.connection.post({ type: 'docSave', path: document.resource });
 	}
 
@@ -997,7 +1302,8 @@ export class ExtensionService {
 			for (const host of Object.values(this.#hosts)) if (host) this.#syncDocument(host, document!);
 			this.#activateForLanguage(this.#languageId(text.path), text.path);
 		}
-		this.#sendEditor(text?.path);
+		// As in VS Code: an extension's editor is no text editor.
+		this.#sendEditor(document?.typeId === CUSTOM_EDITOR ? undefined : text?.path);
 	}
 
 	#sendEditor(path: string | undefined, tries = 0) {
@@ -1243,7 +1549,7 @@ export class ExtensionService {
 				this.#statusItems.delete(item.id);
 				if (item.visible) {
 					const { icon, text } = splitLabel(item.text);
-					if (text || icon) this.#statusItems.set(item.id, app.statusBar.register({ id: `vscode.${item.id}`, alignment: item.left ? 'left' : 'right', priority: item.priority, icon, text: () => text, tooltip: item.tooltip ? () => item.tooltip! : undefined, command: item.command, args: item.args }));
+					if (text || icon) this.#statusItems.set(item.id, app.statusBar.register({ id: `vscode.${item.id}`, alignment: item.left ? 'left' : 'right', priority: item.priority, icon, text: () => text, tooltip: item.tooltip ? () => item.tooltip! : undefined, run: item.command ? () => this.#runAny(item.command!, item.args ?? []) : undefined }));
 				}
 				return undefined;
 			}
@@ -1269,16 +1575,12 @@ export class ExtensionService {
 					return undefined;
 				}
 				if (command === 'vscode.open' || command === 'vscode.openWith') {
-					// Its own editor for the file is not available: CreaCore's opens it.
-					await this.#openFor(commandArgs?.[0], commandArgs?.[command === 'vscode.open' ? 1 : 2]);
+					await this.#openFor(commandArgs?.[0], commandArgs?.[command === 'vscode.open' ? 1 : 2], command === 'vscode.openWith' ? String(commandArgs?.[1]) : undefined);
 					return undefined;
 				}
-				const mapped = BUILTIN_COMMANDS[command] ?? command;
-				if (!app.commands.get(mapped)) {
-					app.log.info(`An extension ran "${command}", which CreaCore does not have`);
-					return undefined;
-				}
-				return app.run(mapped, ...(commandArgs ?? []));
+				const result = await this.#execute(command, commandArgs ?? [], kind);
+				if (!result.found) app.log.info(`An extension ran "${command}", which CreaCore does not have`);
+				return result.value;
 			}
 			case 'updateSetting': {
 				const next = { ...this.#settings() };
@@ -1287,11 +1589,14 @@ export class ExtensionService {
 				app.settings.set('vscode.settings', next);
 				return undefined;
 			}
+			case 'custom.state':
+				this.#customState(str(0), args[1] as { dirty: boolean; undo: boolean; redo: boolean });
+				return undefined;
 			case 'setContext':
 				this.when.set(str(0), args[1]);
 				return undefined;
 			case 'commandIds':
-				return [...app.commands.all().map((c) => c.id), ...Object.keys(BUILTIN_COMMANDS)];
+				return [...app.commands.all().map((c) => c.id), ...builtinCommandIds()];
 			case 'languageOf':
 				return this.#languageId(str(0));
 			case 'git.log': {
@@ -1306,9 +1611,22 @@ export class ExtensionService {
 				return git.show(root, hash, relativeTo(root, str(2)));
 			}
 			case 'openText': {
-				const [title, text, languageId] = args as [string, string, string];
-				const ext = /\.[^.\\/]+$/.test(title) ? '' : (EXTENSION_OF[languageId] ?? '');
-				app.editorArea.open(fileDocument(app, undefined, new TextFileModel(text), `${title}${ext}`, false, TEXT_FILE_TYPE));
+				const [title, text, languageId, address] = args as [string, string, string, string | null];
+				// Text at an address is the extension's: to read only, and open once.
+				const open = address ? app.documents.findBySingletonKey(`vscode.address:${address}`) : undefined;
+				if (open?.model instanceof TextFileModel && open.model.text !== text) {
+					// It can have more to say than the last time.
+					open.model.text = text;
+					open.dirty = false;
+				}
+				const model = new TextFileModel(text, true, !!address);
+				app.editorArea.open({ ...fileDocument(app, undefined, model, titleOf(title, languageId), false, TEXT_FILE_TYPE), ...(address ? { singletonKey: `vscode.address:${address}` } : {}) });
+				return undefined;
+			}
+			case 'openDiff': {
+				const { title, path, left, right } = args[0] as { title: string; path: string; left: string; right: string };
+				const { createTwoFilesPatch } = await import('diff');
+				app.editorArea.open({ typeId: DIFF_EDITOR, title, singletonKey: `${DIFF_EDITOR}:${title}:${path}`, model: { path, text: createTwoFilesPatch('a', 'b', left.replace(/\r\n/g, '\n'), right.replace(/\r\n/g, '\n'), '', '', { context: 5 }) } });
 				return undefined;
 			}
 			case 'insertSnippet': {
@@ -1356,11 +1674,12 @@ export class ExtensionService {
 			case 'readDocument': {
 				const path = str(0);
 				const open = this.#documentOf(path);
-				const text = open?.model instanceof TextFileModel ? open.model.text : await readText(path);
+				const text = open?.model instanceof TextFileModel && open.model.loaded ? open.model.text : await readText(path);
 				return { path, languageId: this.#languageId(path), version: 1, text: text.replace(/\r\n/g, '\n'), dirty: !!open?.dirty, eol: text.includes('\r\n') ? 'crlf' : 'lf' } satisfies DocumentData;
 			}
 			case 'applyEdits': {
 				const edits = (args[0] ?? []) as EditData[];
+				for (const { document, model } of this.#customDocuments()) if (model.kind === 'text' && model.loaded && document.resource && edits.some((e) => samePath(e.path, document.resource!))) model.remember();
 				const ok = await applyCodeEdits(app, edits);
 				// The host sees the result before the extension's `applyEdit` resolves.
 				for (const d of app.documents.all()) if (d.resource && edits.some((e) => samePath(e.path, d.resource!))) this.#dirtyDocuments.add(d.id);
@@ -1446,7 +1765,7 @@ export class ExtensionService {
 	}
 
 	/** `vscode.open`: a web address, or a file, beside the active editor when asked. */
-	async #openFor(target: unknown, options: unknown): Promise<void> {
+	async #openFor(target: unknown, options: unknown, editor?: string): Promise<void> {
 		const { scheme, fsPath, external } = (target ?? {}) as { scheme?: string; fsPath?: string; external?: string };
 		if (scheme && scheme !== 'file') {
 			if (external && /^(https?|mailto):/i.test(external)) await openExternalUrl(external);
@@ -1458,7 +1777,8 @@ export class ExtensionService {
 		const { viewColumn, preserveFocus } = (typeof options === 'object' && options ? options : { viewColumn: options }) as { viewColumn?: number; preserveFocus?: boolean };
 		const before = area.activeViewId;
 		const known = new Set(area.viewIds);
-		if (!(await openFile(this.app, path))) return;
+		const chosen = editor && this.app.editors.get(`${CUSTOM_CHOICE}${editor}`)?.typeId;
+		if (!(await openFile(this.app, path, editor === 'default' ? TEXT_FILE_TYPE : chosen || undefined))) return;
 		const view = area.activeViewId;
 		// Next to what was open, once: a tab the user moved stays where it is.
 		if (view && before && !known.has(view) && (viewColumn === -2 || Number(viewColumn) > 1)) {
@@ -1598,6 +1918,14 @@ function relativeTo(root: string, path: string): string {
 	return keyOf(p).startsWith(`${keyOf(r)}/`) ? p.slice(r.length + 1) : p;
 }
 
+/** A file name that gives text without one its colors. The text of a compiled class is Java. */
+const titleOf = (title: string, languageId: string) => (languageId === 'java' ? title.replace(/\.class$/i, '.java') : /\.[^.\\/]+$/.test(title) ? title : `${title}${EXTENSION_OF[languageId] ?? ''}`);
+
+function offsets(doc: Text, [fromLine, fromChar, toLine, toChar]: CodeRange): [number, number] {
+	const at = (l: number, c: number) => (l >= doc.lines ? doc.length : Math.min(doc.line(l + 1).from + c, doc.line(l + 1).to));
+	return [at(fromLine, fromChar), at(toLine, toChar)];
+}
+
 const plainArguments = (args: unknown[]): unknown[] => JSON.parse(JSON.stringify(args.map((a) => a ?? null))) as unknown[];
 
 /** Features where a new question makes the one before it pointless. */
@@ -1605,39 +1933,3 @@ const REPLACED = new Set<Feature>(['completion', 'hover', 'signatureHelp', 'docu
 
 /** File endings for text an extension opens without a name, so it is colored. */
 const EXTENSION_OF: Record<string, string> = { json: '.json', jsonc: '.json', markdown: '.md', typescript: '.ts', javascript: '.js', html: '.html', css: '.css', python: '.py', rust: '.rs', java: '.java', xml: '.xml', yaml: '.yaml', sql: '.sql', shellscript: '.sh', svelte: '.svelte', diff: '.diff', csharp: '.cs', cpp: '.cpp', c: '.c', go: '.go', php: '.php', toml: '.toml', plaintext: '.txt' };
-
-/** VS Code command ids extensions call, as CreaCore commands. */
-const BUILTIN_COMMANDS: Record<string, string> = {
-	'workbench.action.quickOpen': 'workbench.quickOpen',
-	'workbench.action.showCommands': 'workbench.showCommands',
-	'workbench.action.files.save': 'editor.save',
-	'workbench.action.files.openFile': 'file.open',
-	'workbench.action.files.newUntitledFile': 'file.newTextFile',
-	'workbench.action.openSettings': 'preferences.openSettings',
-	'editor.action.goToDeclaration': 'editor.goToDefinition',
-	'editor.action.revealDefinition': 'editor.goToDefinition',
-	'editor.action.goToImplementation': 'editor.goToImplementation',
-	'editor.action.goToReferences': 'editor.findReferences',
-	'editor.action.referenceSearch.trigger': 'editor.findReferences',
-	'editor.action.rename': 'editor.renameSymbol',
-	'editor.action.formatDocument': 'editor.formatDocument',
-	'editor.action.quickFix': 'editor.quickFix',
-	'editor.action.refactor': 'editor.refactor',
-	'editor.action.organizeImports': 'editor.organizeImports',
-	'editor.action.clipboardCopyAction': 'editor.copy',
-	'editor.action.clipboardCutAction': 'editor.cut',
-	'editor.action.clipboardPasteAction': 'editor.paste',
-	'workbench.action.closeActiveEditor': 'editor.close',
-	'workbench.action.revertAndCloseActiveEditor': 'editor.close',
-	'workbench.action.reloadWindow': 'vscode.restartExtensionHost',
-	'workbench.view.extensions': 'vscode.showExtensions',
-	'workbench.action.terminal.new': 'terminal.new',
-	'revealFileInOS': 'file.revealInFileManager',
-	'workbench.actions.view.problems': 'editor.showProblems',
-	'editor.action.smartSelect.expand': 'editor.expandSelection',
-	'editor.action.smartSelect.shrink': 'editor.shrinkSelection',
-	'workbench.action.gotoSymbol': 'editor.goToSymbol',
-	'workbench.action.showAllSymbols': 'editor.goToWorkspaceSymbol',
-	'workbench.action.gotoLine': 'editor.goToLine'
-};
-

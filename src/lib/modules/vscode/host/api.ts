@@ -62,6 +62,7 @@ import {
 	Uri,
 	WorkspaceEdit
 } from './types';
+import { createTasks, taskClasses, type RunProcess } from './tasks';
 
 export interface ExtensionModule {
 	activate?: (context: unknown) => unknown;
@@ -101,6 +102,9 @@ export interface HostEnvironment {
 	/** Runs an extension's entry file and returns its exports. */
 	load(message: LoadMessage, api: object, console: ConsoleLike): ExtensionModule;
 	fs?: HostFileSystem;
+	/** Starts programs, where the host may (Node.js). */
+	run?: RunProcess;
+	windows?: boolean;
 	/** Joins a folder and a file name the way the host's platform does. */
 	join(...parts: string[]): string;
 }
@@ -476,13 +480,16 @@ export function createHost(env: HostEnvironment) {
 		return undefined;
 	}
 
+	/** The path of a file, or the whole address of text an extension makes (a class in a library). */
+	const addressOf = (uri: unknown) => (uri instanceof Uri && uri.scheme !== 'file' && contentProviders.has(uri.scheme) ? uri.toString() : pathOf(uri));
+
 	function locationsOf(result: unknown): LocationData[] {
 		const list = result ? (Array.isArray(result) ? result : [result]) : [];
 		const out: LocationData[] = [];
 		for (const item of list) {
 			const link = item as { targetUri?: Uri; targetRange?: Range; targetSelectionRange?: Range; uri?: Uri; range?: Range };
-			if (link?.targetUri) out.push({ path: pathOf(link.targetUri), range: rangeData(link.targetSelectionRange ?? link.targetRange!) });
-			else if (link?.uri && link.range) out.push({ path: pathOf(link.uri), range: rangeData(link.range) });
+			if (link?.targetUri) out.push({ path: addressOf(link.targetUri), range: rangeData(link.targetSelectionRange ?? link.targetRange!) });
+			else if (link?.uri && link.range) out.push({ path: addressOf(link.uri), range: rangeData(link.range) });
 		}
 		return out;
 	}
@@ -1209,7 +1216,23 @@ export function createHost(env: HostEnvironment) {
 		log: (extension, text) => post({ type: 'log', id: extension, level: 'info', message: text }),
 		webviewBase: () => state.webviewBase ?? '',
 		workspaceFolder: () => state.workspaceFolder,
-		terminals: env.kind === 'node'
+		terminals: env.kind === 'node',
+		textDocument: (path) => documentOf(path),
+		async backupPlace(extension) {
+			if (!state.storageRoot) return undefined;
+			const folder = env.join(state.storageRoot, extension, 'backups');
+			await files.createDirectory(folder);
+			return env.join(folder, crypto.randomUUID());
+		}
+	});
+
+	const tasks = createTasks({
+		run: env.run,
+		windows: !!env.windows,
+		folder: () => state.workspaceFolder,
+		pathOf,
+		createTerminal: ({ keep, ...options }) => ui.createTerminal('tasks', options, undefined, keep),
+		log: (text) => post({ type: 'log', id: 'tasks', level: 'warn', message: text })
 	});
 
 	// ---- workspace folders and files -------------------------------------------------------
@@ -1496,7 +1519,7 @@ export function createHost(env: HostEnvironment) {
 				async showTextDocument(target: unknown, options?: { selection?: Range }) {
 					const shown = target instanceof HostDocument ? target : target instanceof Uri && target.scheme !== 'file' ? await virtualDocument(target) : undefined;
 					if (shown?.virtual) {
-						await call('openText', folderName(shown.fileName), shown.text, shown.languageId);
+						await call('openText', folderName(shown.fileName), shown.text, shown.languageId, shown.isUntitled ? undefined : shown.uri.toString());
 						return editorFor(shown);
 					}
 					const path = pathOf((target as { uri?: unknown })?.uri ?? target);
@@ -1850,6 +1873,7 @@ export function createHost(env: HostEnvironment) {
 				workspace,
 				languages,
 				commands: commandsApi,
+				tasks: soft('tasks', tasks.api, report),
 				env: envApi,
 				extensions: soft(
 					'extensions',
@@ -1872,6 +1896,7 @@ export function createHost(env: HostEnvironment) {
 					uri: undefined
 				},
 				...classes,
+				...taskClasses,
 				...enums
 			},
 			report
@@ -1929,23 +1954,28 @@ export function createHost(env: HostEnvironment) {
 				if (/^https?:/i.test(String(uri))) return call('openExternal', String(uri));
 				if (uri instanceof Uri && uri.scheme !== 'file' && contentProviders.has(uri.scheme)) {
 					const doc = await virtualDocument(uri);
-					return call('openText', folderName(doc.fileName), doc.text, doc.languageId);
+					return call('openText', folderName(doc.fileName), doc.text, doc.languageId, doc.isUntitled ? undefined : uri.toString());
 				}
 				return call('openFile', pathOf(args[0]));
+			}
+			case 'vscode.diff': {
+				const [left, right] = await Promise.all([args[0], args[1]].map((uri) => textDocumentOf(uri).then((d) => d.text)));
+				return call('openDiff', { title: String(args[2] ?? folderName(pathOf(args[1]))), path: pathOf(args[1]), left, right });
 			}
 			case 'editor.action.showReferences':
 			case 'editor.action.peekLocations':
 			case 'editor.action.goToLocations':
 				return call('showLocations', pathOf(args[0]), args[1] ? [(args[1] as Position).line, (args[1] as Position).character] : undefined, locationsOf(args[2]));
 			case 'vscode.executeDefinitionProvider':
+			case 'vscode.executeDeclarationProvider':
 			case 'vscode.executeReferenceProvider':
 			case 'vscode.executeImplementationProvider':
 			case 'vscode.executeTypeDefinitionProvider': {
 				const feature = command.replace('vscode.execute', '').replace('Provider', '');
 				const name = feature.charAt(0).toLowerCase() + feature.slice(1);
-				const doc = documentOf(args[0]);
+				const doc = await textDocumentOf(args[0]);
 				const position = args[1] as Position;
-				if (!doc || !position) return [];
+				if (!position) return [];
 				const [f, method] = FEATURE_METHOD[name === 'reference' ? 'references' : name]!;
 				const token = new CancellationTokenSource().token;
 				const extra = f === 'references' ? [{ includeDeclaration: true }] : [];
@@ -1953,15 +1983,13 @@ export function createHost(env: HostEnvironment) {
 				return results.flatMap((r) => (r ? (Array.isArray(r) ? r : [r]) : []));
 			}
 			case 'vscode.executeHoverProvider': {
-				const doc = documentOf(args[0]);
-				if (!doc) return [];
+				const doc = await textDocumentOf(args[0]);
 				const token = new CancellationTokenSource().token;
 				const results = await Promise.all(registrations.filter((r) => r.feature === 'hover' && score(r.selector, doc) > 0).map((r) => attempt(r, 'provideHover', doc, args[1], token)));
 				return results.filter(Boolean);
 			}
 			case 'vscode.executeDocumentSymbolProvider': {
-				const doc = documentOf(args[0]);
-				if (!doc) return [];
+				const doc = await textDocumentOf(args[0]);
 				for (const r of registrations.filter((x) => x.feature === 'documentSymbols' && score(x.selector, doc) > 0)) {
 					const result = await attempt<unknown[]>(r, 'provideDocumentSymbols', doc, new CancellationTokenSource().token);
 					if (result?.length) return result;
@@ -1969,7 +1997,78 @@ export function createHost(env: HostEnvironment) {
 				return [];
 			}
 		}
+		const ask = PROVIDER_COMMANDS[command];
+		if (ask) return askProviders(ask, args);
 		return call('executeCommand', command, args);
+	}
+
+	/** An open file, or one read for the occasion. */
+	async function textDocumentOf(target: unknown): Promise<HostDocument> {
+		const open = documentOf(target);
+		if (open) return open;
+		if (target instanceof Uri && target.scheme !== 'file') return virtualDocument(target);
+		return new HostDocument(await call<DocumentData>('readDocument', pathOf(target)));
+	}
+
+	interface ProviderCommand {
+		feature: string;
+		method: string;
+		/** What the provider gets after the document; without it only the token. */
+		args?: (given: unknown[], token: unknown) => unknown[];
+		/** The first answer counts, instead of all of them together. */
+		first?: boolean;
+		/** Finishes one item, when the caller asks for that many. */
+		resolve?: string;
+		workspace?: boolean;
+	}
+
+	const formatOptions = (options: unknown) => ({ tabSize: 4, insertSpaces: true, ...((options as object | undefined) ?? {}) });
+	/** `vscode.execute…Provider`: what extensions ask each other. Each answers as VS Code documents it. */
+	const PROVIDER_COMMANDS: Record<string, ProviderCommand | undefined> = {
+		'vscode.executeDocumentHighlights': { feature: 'documentHighlights', method: 'provideDocumentHighlights', args: ([at], token) => [at, token], first: true },
+		'vscode.executeFormatDocumentProvider': { feature: 'formatting', method: 'provideDocumentFormattingEdits', args: ([options], token) => [formatOptions(options), token], first: true },
+		'vscode.executeFormatRangeProvider': { feature: 'rangeFormatting', method: 'provideDocumentRangeFormattingEdits', args: ([range, options], token) => [range, formatOptions(options), token], first: true },
+		'vscode.executeCodeActionProvider': { feature: 'codeActions', method: 'provideCodeActions', args: ([range, kind], token) => [range, { diagnostics: [], only: typeof kind === 'string' ? new CodeActionKind(kind) : undefined, triggerKind: 1 }, token], resolve: 'resolveCodeAction' },
+		'vscode.executeCodeLensProvider': { feature: 'codeLenses', method: 'provideCodeLenses', resolve: 'resolveCodeLens' },
+		'vscode.executeInlayHintProvider': { feature: 'inlayHints', method: 'provideInlayHints', args: ([range], token) => [range, token] },
+		'vscode.executeLinkProvider': { feature: 'documentLinks', method: 'provideDocumentLinks' },
+		'vscode.executeDocumentColorProvider': { feature: 'colors', method: 'provideDocumentColors' },
+		'vscode.executeFoldingRangeProvider': { feature: 'foldingRanges', method: 'provideFoldingRanges', args: (_given, token) => [{}, token] },
+		'vscode.executeSelectionRangeProvider': { feature: 'selectionRanges', method: 'provideSelectionRanges', args: ([positions], token) => [positions, token], first: true },
+		'vscode.executeSignatureHelpProvider': { feature: 'signatureHelp', method: 'provideSignatureHelp', args: ([at, trigger], token) => [at, token, { triggerKind: trigger ? 2 : 1, triggerCharacter: trigger, isRetrigger: false }], first: true },
+		'vscode.executeDocumentRenameProvider': { feature: 'rename', method: 'provideRenameEdits', args: ([at, name], token) => [at, name, token], first: true },
+		'vscode.executeCompletionItemProvider': { feature: 'completion', method: 'provideCompletionItems', args: ([at, trigger], token) => [at, token, trigger ? { triggerKind: 1, triggerCharacter: trigger } : { triggerKind: 0 }] },
+		'vscode.executeWorkspaceSymbolProvider': { feature: 'workspaceSymbols', method: 'provideWorkspaceSymbols', workspace: true }
+	};
+
+	async function askProviders(ask: ProviderCommand, args: unknown[]): Promise<unknown> {
+		const { token } = new CancellationTokenSource();
+		if (ask.workspace) {
+			const found = await Promise.all(registrations.filter((r) => r.feature === ask.feature).map((r) => attempt<unknown[]>(r, ask.method, String(args[0] ?? ''), token)));
+			return found.flatMap((f) => f ?? []);
+		}
+		const doc = await textDocumentOf(args[0]);
+		const given = args.slice(1);
+		const order = registrations.filter((r) => r.feature === ask.feature && score(r.selector, doc) > 0).sort((a, b) => score(b.selector, doc) - score(a.selector, doc));
+		const rest = ask.args?.(given, token) ?? [token];
+		if (ask.first) {
+			for (const r of order) {
+				const answer = await attempt(r, ask.method, doc, ...rest);
+				if (answer) return answer;
+			}
+			return undefined;
+		}
+		const lists = await Promise.all(
+			order.map(async (r) => {
+				const answer = await attempt<unknown[] | { items?: unknown[] }>(r, ask.method, doc, ...rest);
+				const items = Array.isArray(answer) ? answer : (answer?.items ?? []);
+				const finish = Math.min(items.length, Number(given.at(-1)) || 0);
+				if (!ask.resolve || !finish || !r.provider[ask.resolve]) return items;
+				return Promise.all(items.map(async (item, i) => (i < finish ? ((await attempt(r, ask.resolve!, item, token)) ?? item) : item)));
+			})
+		);
+		const all = lists.flat();
+		return ask.feature === 'completion' ? new CompletionList(all as CompletionList['items'], false) : all;
 	}
 
 	// ---- loading and activation --------------------------------------------------------------
@@ -2127,7 +2226,18 @@ export function createHost(env: HostEnvironment) {
 				else ui.receive(message.name, message.args);
 				break;
 			case 'askUi':
-				await answer(message.requestId, () => ui.answer(message.name, message.args));
+				await answer(message.requestId, async () => {
+					const [first] = message.args;
+					if (message.name === 'tasks.list') return tasks.list();
+					if (message.name === 'tasks.run') return tasks.start(Number(first));
+					if (message.name === 'address.read') {
+						const uri = Uri.parse(String(first));
+						if (!contentProviders.has(uri.scheme)) return null;
+						const doc = await virtualDocument(uri);
+						return { title: folderName(doc.fileName), text: doc.text, languageId: doc.languageId };
+					}
+					return ui.answer(message.name, message.args);
+				});
 				break;
 			case 'result': {
 				const waiting = pending.get(message.requestId);

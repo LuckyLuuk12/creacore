@@ -4,6 +4,8 @@
  * extension's objects stay here; the app gets plain descriptions of them and
  * answers with events (`receive`) and questions (`answer`).
  */
+import { packBytes, unpackBytes } from './binary';
+import { createCustomEditors } from './custom-editors';
 import type { TreeItemData, WebviewData } from './protocol';
 import { CancellationTokenSource, Disposable, Emitter, ThemeIcon, TreeItem, Uri } from './types';
 
@@ -17,6 +19,10 @@ export interface UiBridge {
 	/** Address the app serves webview files from, ending in "/"; empty when it cannot. */
 	webviewBase(): string;
 	workspaceFolder(): string | undefined;
+	/** The document the app mirrors here for a path. */
+	textDocument(path: string): unknown;
+	/** A new place for a backup of an extension's document. */
+	backupPlace(extension: string): Promise<string | undefined>;
 	/** Whether this host may open terminals (the web host is a sandbox and may not). */
 	terminals: boolean;
 }
@@ -244,7 +250,7 @@ export function createUi(b: UiBridge) {
 			},
 			onDidReceiveMessage: message.event,
 			postMessage: async (data: unknown) => {
-				b.notify('webview.post', id, data);
+				b.notify('webview.post', id, packBytes(data));
 				return true;
 			},
 			asWebviewUri(uri: unknown) {
@@ -274,9 +280,16 @@ export function createUi(b: UiBridge) {
 
 	function createWebviewPanel(folder: string, viewType: string, title: string, show: unknown, options: WebviewData['options'] = {}) {
 		const id = `webview-${crypto.randomUUID()}`;
+		const panel = panelOf(id, folder, viewType, title, options);
+		const focus = !(show && typeof show === 'object' && (show as { preserveFocus?: boolean }).preserveFocus);
+		b.notify('webview.open', { id, viewType, title, focus });
+		return panel;
+	}
+
+	/** The object an extension has for a tab. */
+	function panelOf(id: string, folder: string, viewType: string, title: string, options: WebviewData['options'] = {}) {
 		const { webview, message } = createWebview(id, folder, options);
 		let name = title;
-		const focus = !(show && typeof show === 'object' && (show as { preserveFocus?: boolean }).preserveFocus);
 		const record: WebviewRecord = track(id, message, {});
 		const panel = {
 			viewType,
@@ -307,7 +320,6 @@ export function createUi(b: UiBridge) {
 			}
 		};
 		record.owner = { webviewPanel: panel };
-		b.notify('webview.open', { id, viewType, title: name, focus });
 		return panel;
 	}
 
@@ -318,6 +330,18 @@ export function createUi(b: UiBridge) {
 		webviews.delete(id);
 		record.disposed.fire();
 	}
+
+	const custom = createCustomEditors({
+		notify: b.notify,
+		log: b.log,
+		textDocument: b.textDocument,
+		backupPlace: b.backupPlace,
+		panel(id, folder, viewType, title, closed) {
+			const panel = panelOf(id, folder, viewType, title);
+			webviews.get(id)!.disposed.event(closed);
+			return panel;
+		}
+	});
 
 	/** The panel of a webview view was opened: its extension fills it. */
 	async function resolveView(view: string, id: string): Promise<boolean> {
@@ -352,16 +376,29 @@ export function createUi(b: UiBridge) {
 
 	// ---- terminals ---------------------------------------------------------------------------
 
-	const terminals = new Map<string, { terminal: Record<string, unknown>; exit(code: number | undefined): void }>();
+	const terminals = new Map<string, { terminal: Record<string, unknown>; input(data: string): void; resize(columns: number, rows: number, opened: boolean): void; exit(code: number | undefined, ended?: boolean): void }>();
 	const terminalEvents = { open: new Emitter<unknown>(), close: new Emitter<unknown>(), active: new Emitter<unknown>() };
 	let activeTerminal: unknown;
 
-	function createTerminal(extension: string, first?: unknown, shellPath?: string) {
-		const options = (first && typeof first === 'object' ? first : { name: first, shellPath }) as { name?: string; cwd?: unknown; shellPath?: string; pty?: unknown; hideFromUser?: boolean };
+	/** A terminal without a shell: the extension writes what it shows and gets what is typed. */
+	interface Pseudoterminal {
+		onDidWrite?: (listener: (text: string) => void) => { dispose(): unknown };
+		onDidClose?: (listener: (code: number | void) => void) => { dispose(): unknown };
+		onDidChangeName?: (listener: (name: string) => void) => { dispose(): unknown };
+		open(size: { columns: number; rows: number } | undefined): void;
+		close(): void;
+		handleInput?(data: string): void;
+		setDimensions?(size: { columns: number; rows: number }): void;
+	}
+
+	/** `keep`: stays readable after it ended, as for tasks. */
+	function createTerminal(extension: string, first?: unknown, shellPath?: string, keep = false) {
+		const options = (first && typeof first === 'object' ? first : { name: first, shellPath }) as { name?: string; cwd?: unknown; shellPath?: string; pty?: Pseudoterminal; hideFromUser?: boolean };
+		const { pty } = options;
 		const id = `terminal.${++count}`;
 		const name = String(options.name ?? 'Terminal');
-		const usable = b.terminals && !options.pty;
-		if (!usable) b.log(extension, options.pty ? 'Terminals an extension draws itself are not supported yet' : 'This extension runs in the sandbox and cannot open terminals');
+		const usable = b.terminals;
+		if (!usable) b.log(extension, 'This extension runs in the sandbox and cannot open terminals');
 		else if (options.shellPath) b.log(extension, `The terminal "${name}" uses the default shell instead of ${options.shellPath}`);
 		let exitStatus: { code: number | undefined; reason: number } | undefined;
 		const terminal = {
@@ -373,7 +410,7 @@ export function createUi(b: UiBridge) {
 			get exitStatus() {
 				return exitStatus;
 			},
-			sendText: (text: string, execute = true) => usable && b.notify('terminal.send', id, String(text), execute),
+			sendText: (text: string, execute = true) => (pty ? pty.handleInput?.(`${text}${execute ? '\r' : ''}`) : usable && b.notify('terminal.send', id, String(text), execute)),
 			show: () => usable && b.notify('terminal.show', id),
 			hide: () => undefined,
 			dispose: () => {
@@ -381,17 +418,42 @@ export function createUi(b: UiBridge) {
 				record.exit(undefined);
 			}
 		};
+		const listeners: ({ dispose(): unknown } | undefined)[] = [];
+		const guarded = (job: () => void) => {
+			try {
+				job();
+			} catch (error) {
+				b.log(extension, `The terminal "${name}" failed: ${String(error)}`);
+			}
+		};
 		const record = {
 			terminal,
-			exit(code: number | undefined) {
+			input: (data: string) => guarded(() => pty?.handleInput?.(data)),
+			resize: (columns: number, rows: number, opened: boolean) => guarded(() => (opened ? pty?.open({ columns, rows }) : pty?.setDimensions?.({ columns, rows }))),
+			/** `ended`: by the extension itself, which needs not be told. */
+			exit(code: number | undefined, ended = false) {
 				if (!terminals.delete(id)) return;
+				if (pty && !ended) guarded(() => pty.close());
+				for (const l of listeners) l?.dispose?.();
 				exitStatus = { code, reason: code === undefined ? 4 : 2 };
 				if (activeTerminal === terminal) activeTerminal = undefined;
 				terminalEvents.close.fire(terminal);
 			}
 		};
 		terminals.set(id, record);
-		if (usable) b.notify('terminal.create', id, { name, cwd: options.cwd ? b.pathOf(options.cwd) : undefined });
+		if (usable) b.notify('terminal.create', id, { name, cwd: options.cwd ? b.pathOf(options.cwd) : undefined, drawn: !!pty });
+		if (usable && pty) {
+			listeners.push(
+				pty.onDidWrite?.((text) => b.notify('terminal.data', id, String(text))),
+				pty.onDidChangeName?.((title) => b.notify('terminal.name', id, String(title))),
+				pty.onDidClose?.((code) => {
+					const exit = typeof code === 'number' ? code : undefined;
+					// One that failed stays, so what it said can be read.
+					b.notify('terminal.ended', id, exit, keep || !!exit);
+					record.exit(exit, true);
+				})
+			);
+		}
 		activeTerminal = terminal;
 		queueMicrotask(() => terminalEvents.open.fire(terminal));
 		return terminal;
@@ -489,7 +551,7 @@ export function createUi(b: UiBridge) {
 		const id = String(args[0] ?? '');
 		switch (name) {
 			case 'webview.message':
-				webviews.get(id)?.message.fire(args[1]);
+				webviews.get(id)?.message.fire(unpackBytes(args[1]));
 				return;
 			case 'webview.closed':
 				closeWebview(id);
@@ -504,6 +566,13 @@ export function createUi(b: UiBridge) {
 			}
 			case 'terminal.closed':
 				terminals.get(id)?.exit(typeof args[1] === 'number' ? args[1] : undefined);
+				return;
+			case 'terminal.input':
+				terminals.get(id)?.input(String(args[1]));
+				return;
+			case 'terminal.opened':
+			case 'terminal.size':
+				terminals.get(id)?.resize(Number(args[1]), Number(args[2]), name === 'terminal.opened');
 				return;
 			case 'input':
 				inputs.get(id)?.event(String(args[1]), args[2]);
@@ -531,6 +600,7 @@ export function createUi(b: UiBridge) {
 	}
 
 	async function answer(name: string, args: unknown[]): Promise<unknown> {
+		if (name.startsWith('custom.')) return custom.answer(name, args);
 		const id = String(args[0] ?? '');
 		switch (name) {
 			case 'tree.children':
@@ -553,6 +623,7 @@ export function createUi(b: UiBridge) {
 	return {
 		receive,
 		answer,
+		createTerminal,
 		terminalEvents,
 		get terminals() {
 			return [...terminals.values()].map((t) => t.terminal);
@@ -570,6 +641,7 @@ export function createUi(b: UiBridge) {
 				b.notify('tree.changed', view, undefined);
 				return new Disposable(() => viewProviders.delete(view));
 			},
+			registerCustomEditorProvider: (viewType: string, provider: Parameters<typeof custom.register>[3]) => custom.register(extension, folder, viewType, provider),
 			// Webview tabs do not come back after a restart, so there is nothing to restore.
 			registerWebviewPanelSerializer: () => new Disposable(),
 			createTerminal: (first?: unknown, shellPath?: string) => createTerminal(extension, first, shellPath),

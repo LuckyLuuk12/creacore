@@ -7,6 +7,7 @@
 import type { Application } from '#lib/app/application.svelte.ts';
 import { compileWhen, type ContextReader, type WhenEvaluator } from '#lib/core/context/when.ts';
 import type { Disposable } from '#lib/core/lifecycle/disposable.ts';
+import { CUSTOM_EDITOR } from './webview-type';
 
 const PREFIX = 'vscode.when.';
 
@@ -127,6 +128,8 @@ export class WhenBridge implements Disposable {
 				return name.includes('.') ? name.slice(name.lastIndexOf('.')) : '';
 			case 'resourceDirname':
 				return path?.slice(0, -name.length - 1);
+			case 'activeCustomEditorId':
+				return active?.typeId === CUSTOM_EDITOR ? (active.model as { viewType: string }).viewType : '';
 			case 'resourceSet':
 			case 'isFileSystemResource':
 				return !!path;

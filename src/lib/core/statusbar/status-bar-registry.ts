@@ -17,6 +17,8 @@ export interface StatusBarItem {
 	tooltip?: () => string;
 	icon?: Component;
 	command?: string;
+	/** Runs instead of a command, for what the command registry does not know. */
+	run?: () => unknown;
 	args?: unknown[];
 	when?: string;
 }

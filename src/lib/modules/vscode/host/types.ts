@@ -750,6 +750,22 @@ export class EvaluatableExpression {
 export class TabInputText {
 	constructor(readonly uri: Uri) {}
 }
+// For `instanceof`: the tabs CreaCore tells of all have text.
+export class TabInputTextDiff {
+	constructor(
+		readonly original: Uri,
+		readonly modified: Uri
+	) {}
+}
+export class TabInputCustom {
+	constructor(
+		readonly uri: Uri,
+		readonly viewType: string
+	) {}
+}
+export class TabInputWebview {
+	constructor(readonly viewType: string) {}
+}
 
 export const enums = {
 	StatusBarAlignment: { Left: 1, Right: 2 },
@@ -857,5 +873,8 @@ export const classes = {
 	CancellationError,
 	FileSystemError,
 	EvaluatableExpression,
-	TabInputText
+	TabInputText,
+	TabInputTextDiff,
+	TabInputCustom,
+	TabInputWebview
 };
