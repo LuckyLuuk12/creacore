@@ -3,9 +3,12 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use tauri::State;
+use serde::Serialize;
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager, State};
 
 use crate::convert::{Catalog, Converted, Converter, Target};
+use crate::convert_tools::{self, Downloads, ToolState};
 use crate::error::{AppError, AppResult};
 
 #[tauri::command]
@@ -38,6 +41,52 @@ pub async fn convert_install(converter: State<'_, Arc<Converter>>, tool: crate::
     })
     .await
     .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+/// The converter's build and where its downloaded tools are kept.
+fn tool_folders(app: &AppHandle) -> AppResult<(PathBuf, PathBuf)> {
+    let root = crate::p2r3::root(app).ok_or_else(|| AppError::Internal("the converter is not part of this build".into()))?;
+    let store = crate::p2r3::store(app).ok_or_else(|| AppError::Internal("no data folder".into()))?;
+    Ok((root, store))
+}
+
+/// The converter's tools that are not in the installer, and which of them are here.
+#[tauri::command]
+pub async fn convert_tools(app: AppHandle) -> AppResult<Vec<ToolState>> {
+    let (root, store) = tool_folders(&app)?;
+    tauri::async_runtime::spawn_blocking(move || convert_tools::list(&root, &store)).await.map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+#[derive(Clone, Serialize)]
+pub struct ToolProgress {
+    received: u64,
+    total: u64,
+}
+
+/// Downloads one of them from CreaCore's releases.
+#[tauri::command]
+pub async fn convert_tool_download(app: AppHandle, id: String, on_progress: Channel<ToolProgress>) -> AppResult<()> {
+    let (root, store) = tool_folders(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let downloads = app.state::<Downloads>();
+        let going = downloads.begin(&id)?;
+        let result = convert_tools::install(&root, &store, &id, &going, |received, total| drop(on_progress.send(ToolProgress { received, total })));
+        downloads.end(&id);
+        result
+    })
+    .await
+    .map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+#[tauri::command]
+pub fn convert_tool_stop(downloads: State<'_, Downloads>, id: String) {
+    downloads.stop(&id);
+}
+
+#[tauri::command]
+pub async fn convert_tool_remove(app: AppHandle, id: String) -> AppResult<()> {
+    let (root, store) = tool_folders(&app)?;
+    tauri::async_runtime::spawn_blocking(move || convert_tools::remove(&root, &store, &id)).await.map_err(|e| AppError::Internal(e.to_string()))?
 }
 
 /// Converts an Office file (Word, Excel, PowerPoint, OpenDocument) to PDF

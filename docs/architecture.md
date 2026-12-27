@@ -260,6 +260,8 @@ look and act differently on each system:
   `git_commit`, `git_branches`, `git_diff`, `git_log`, `git_remote` (the git
   command line; ADR 0015);
 - `convert_catalog`, `convert_targets`, `convert_file` (ADR 0016);
+- `convert_tools`, `convert_tool_download`, `convert_tool_stop`,
+  `convert_tool_remove` (converter tools that are not in the installer; ADR 0069);
 - `fs_list_files` (Quick Open), `image_read`, `image_write` (ADR 0017);
 - `window_open` (secondary windows; ADR 0020);
 - `history_read`, `history_write`, `history_delete`, `history_prune` (undo
@@ -272,7 +274,7 @@ look and act differently on each system:
 - `search_start`, `search_cancel` (Find in Files; ADR 0045);
 - `folder_usage`, `folder_duplicates`, `file_write_part`, `http_send`
   (File Tools, Recorder, API Client; ADR 0049);
-- `git_file_log`, `git_commit_diff`, `git_blame` (history of one file);
+- `git_file_log`, `git_commit_diff`, `git_show`, `git_blame` (history of one file);
 - `video_speech_samples`, `video_preview_copy` (ADR 0048);
 - `net_*` for the Devices panel and `clipboard_set_text` (ADR 0043). Other
   devices never reach these: they can only make the requests listed there;

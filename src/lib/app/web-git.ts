@@ -314,6 +314,11 @@ export const webGit = {
 		return commits.map((c) => ({ hash: c.oid, subject: c.commit.message.split('\n')[0] ?? '', author: c.commit.author.name, date: c.commit.author.timestamp, path: filepath }));
 	},
 
+	async show(root: string, hash: string, path: string): Promise<string> {
+		const g = await load();
+		return new TextDecoder().decode((await g.readBlob({ fs: gitFs, dir: root, oid: hash, filepath: path })).blob);
+	},
+
 	async commitDiff(root: string, hash: string, path: string): Promise<string> {
 		const g = await load();
 		const { createTwoFilesPatch } = await import('diff');

@@ -567,6 +567,11 @@ pub fn commit_diff(root: &Path, hash: &str, path: &str) -> AppResult<String> {
     run(root, &["show", "--no-ext-diff", "--no-textconv", "--submodule=short", "--format=", "--first-parent", checked_hash(hash)?, "--", path])
 }
 
+/// A file as it was in a commit; its path is relative to the repository.
+pub fn show(root: &Path, hash: &str, path: &str) -> AppResult<String> {
+    run(root, &["show", "--no-ext-diff", "--no-textconv", &format!("{}:{path}", checked_hash(hash)?)])
+}
+
 #[derive(Serialize, Debug, PartialEq, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct BlameLine {
@@ -674,6 +679,8 @@ mod tests {
         assert!(commit_diff(root, &log[0].hash, &log[0].path).unwrap().contains("-two\n+2\n"));
         assert!(commit_diff(root, &log[2].hash, &log[2].path).unwrap().contains("+four"));
         assert!(commit_diff(root, "--output=x", "a").is_err());
+        assert_eq!(show(root, &log[2].hash, &log[2].path).unwrap().replace('\r', ""), "one\ntwo\nthree\nfour\n");
+        assert!(show(root, "--output=x", "a").is_err());
         std::fs::write(root.join("b c.txt"), "one\n2\nthree\nnew\n").unwrap();
         let lines = blame(root, &path).unwrap();
         assert_eq!(lines.iter().map(|l| (l.summary.as_str(), l.text.as_str())).take(3).collect::<Vec<_>>(), [("first", "one"), ("second", "2"), ("first", "three")]);

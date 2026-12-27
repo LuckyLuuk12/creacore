@@ -69,4 +69,10 @@ jobs:
           args: ${{ inputs.args }}
           # Written once by the publish job: builds replacing it in turn raced.
           includeUpdaterJson: false
+      # The app checks these against checksums it ships with, so they have to be
+      # there before a release with it goes out.
+      - name: Converter tools the app downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/release.ts converter-tools
 

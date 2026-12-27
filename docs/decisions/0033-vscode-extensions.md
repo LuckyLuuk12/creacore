@@ -98,6 +98,18 @@ an extension that uses something missing must not break the app.
   changes right before a save (three seconds at most).
 - Decorations take text and hovers per range (`renderOptions`), which is
   how extensions such as Dependi show versions next to dependencies.
+- VS Code's own Git extension (`vscode.git`), which others ask for by name,
+  has a stand-in (`host/git.ts`): repositories of the open folder with their
+  branch and remotes, their commits, and a file as it was in one. It only
+  reads, leaves out the email addresses of authors, and is not there while
+  CreaCore's Git module is off.
+- A hover that takes longer than 0.7 seconds shows that it waits, for two
+  minutes at most: a language server that goes through a big folder first
+  answers late, and showing nothing looks like it is not supported. Links
+  in hovers to files on this computer open in the editor; those to files on
+  a server stay text.
+- The status bar has one place for passing messages
+  (`setStatusBarMessage`), as in VS Code: a new one replaces the last.
 - Extensions another one builds on start first; missing ones are offered.
 - Also implemented: commands, messages, quick picks, input boxes, open
   and save dialogs, output channels (to the log), status bar items and

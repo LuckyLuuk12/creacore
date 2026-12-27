@@ -71,6 +71,11 @@ pub async fn git_commit_diff(root: String, hash: String, path: String) -> AppRes
 }
 
 #[tauri::command]
+pub async fn git_show(root: String, hash: String, path: String) -> AppResult<String> {
+    blocking(move || git::show(&PathBuf::from(root), &hash, &path)).await
+}
+
+#[tauri::command]
 pub async fn git_blame(root: String, path: String) -> AppResult<Vec<BlameLine>> {
     blocking(move || git::blame(&PathBuf::from(root), &path)).await
 }

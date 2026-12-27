@@ -12,6 +12,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'converter.convertOnRename': boolean;
 		'converter.keepOriginal': boolean;
 		'converter.useNativeTools': boolean;
+		'converter.offerDownloads': boolean;
 	}
 }
 
@@ -66,6 +67,14 @@ export const converterModule: ModuleDefinition = {
 					key: 'converter.useNativeTools',
 					title: 'Use Installed Programs',
 					description: 'Also convert with installed programs (FFmpeg, ImageMagick, pandoc, LibreOffice) when convert.to.it has no route or its route fails. Video and audio through FFmpeg only work this way in the app.',
+					category: 'Converter',
+					type: 'boolean',
+					default: true
+				},
+				{
+					key: 'converter.offerDownloads',
+					title: 'Offer Tools to Download',
+					description: 'Some conversions need a tool that is not in the installer (Pandoc, Typst, GopherJS, the program maker). When on, "Convert To…" lists those formats too and asks before downloading anything. When off, only what is already here is used.',
 					category: 'Converter',
 					type: 'boolean',
 					default: true

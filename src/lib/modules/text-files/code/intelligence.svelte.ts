@@ -3,7 +3,7 @@ import { basename, dirname } from '#lib/core/paths/paths.ts';
 import { snippet, type Completion, type CompletionContext, type CompletionResult } from '@codemirror/autocomplete';
 import { setDiagnostics, type Diagnostic as LintDiagnostic } from '@codemirror/lint';
 import { EditorState, RangeSetBuilder, StateEffect, StateField, type Extension, type Text } from '@codemirror/state';
-import { Decoration, EditorView, hoverTooltip, showTooltip, ViewPlugin, WidgetType, type DecorationSet, type Tooltip, type ViewUpdate } from '@codemirror/view';
+import { closeHoverTooltips, Decoration, EditorView, hoverTooltip, repositionTooltips, showTooltip, ViewPlugin, WidgetType, type DecorationSet, type Tooltip, type ViewUpdate } from '@codemirror/view';
 import { annotations } from './annotations';
 import { toDisposable, type Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { pathKey, providersFor, askAll, diagnostics, decorationFor, decorations, positionOf, rangeOffsets, quickFix, type CodeRange, type CodeEdit, type LanguageFeatureProvider, type DecoratedRange } from './features.svelte';
@@ -216,13 +216,17 @@ function followLinks(dom: HTMLElement, list: LanguageFeatureProvider[]): HTMLEle
 	return dom;
 }
 
+/** An answer that takes longer than this is waited for in sight. */
+const SLOW_HOVER = 700;
+const wait = (ms: number) => new Promise<undefined>((resolve) => setTimeout(resolve, ms, undefined));
+
 function hoverSource(getPath: () => string | undefined) {
 	return hoverTooltip(
 		async (view, pos) => {
 			const path = getPath();
 			const list = providersFor(path);
 			if (!path || !list.length) return null;
-			const results = await askAll(path, (p) => p.hover?.(path, positionOf(view.state.doc, pos)).then((r) => (r ? { r, p } : null)));
+			const answer = askAll(path, (p) => p.hover?.(path, positionOf(view.state.doc, pos)).then((r) => (r ? { r, p } : null)));
 			// Decorated text can say something too, and so can the line its text stands on.
 			const decorated = decorations
 				.of(path)
@@ -232,10 +236,38 @@ function hoverSource(getPath: () => string | undefined) {
 					const { from, to } = rangeOffsets(view.state.doc, d.range);
 					return from <= pos && pos <= to;
 				});
+			const htmlOf = (results: Awaited<typeof answer>) => [...results.map(({ r, p }) => r.markdown.map((m) => p.renderMarkdown(m)).join('<hr>')), ...decorated.map((d) => d.hover!())].join('<hr>');
+			const word = view.state.wordAt(pos);
+			const results = await Promise.race([answer, wait(SLOW_HOVER)]);
+			if (!results) {
+				// A server that is still starting can take minutes: without a word it looks broken.
+				if (!word && !decorated.length) return null;
+				return {
+					pos: word?.from ?? pos,
+					end: word?.to ?? pos,
+					above: true,
+					create: () => {
+						const dom = followLinks(htmlNode([htmlOf([]), '<em>Waiting for the extension…</em>'].filter(Boolean).join('<hr>'), 'cc-lsp-hover'), list);
+						const fill = (html: string) => {
+							dom.innerHTML = html;
+							repositionTooltips(view);
+						};
+						const busy = setTimeout(() => dom.isConnected && fill([htmlOf([]), '<em>The extension is still busy. It may be going through the open folder, which takes long when that is a big one.</em>'].filter(Boolean).join('<hr>')), 5000);
+						void answer.then((late) => {
+							clearTimeout(busy);
+							if (!dom.isConnected) return;
+							const html = htmlOf(late);
+							if (html) fill(html);
+							else view.dispatch({ effects: closeHoverTooltips });
+						});
+						return { dom, destroy: () => clearTimeout(busy) };
+					}
+				} satisfies Tooltip;
+			}
 			if (!results.length && !decorated.length) return null;
 			const range = results.find((x) => x.r.range)?.r.range ?? (results.length ? undefined : decorated[0]!.range);
 			const span = range ? rangeOffsets(view.state.doc, range) : { from: pos, to: pos };
-			const html = [...results.map(({ r, p }) => r.markdown.map((m) => p.renderMarkdown(m)).join('<hr>')), ...decorated.map((d) => d.hover!())].join('<hr>');
+			const html = htmlOf(results);
 			return {
 				pos: span.from,
 				end: span.to,

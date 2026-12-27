@@ -42,7 +42,7 @@ GPL license is no concern.
   without isolating all of CreaCore.
 
 **Consequences.**
-- The installer grows by about 230 MB. A first build takes a few minutes
+- The installer grows by about 230 MB (100 MB since 0069). A first build takes a few minutes
   and needs git, network access and Chrome or Edge (for the format cache).
 - Conversions run in the webview: large files use memory, and p2r3/convert's
   FFmpeg is unavailable, so video depends on an installed FFmpeg.

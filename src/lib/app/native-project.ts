@@ -536,6 +536,8 @@ export const git = {
 	commitDiff: (root: string, hash: string, path: string) =>
 		isTauri() ? invoke<string>('git_commit_diff', { root, hash, path }) : viaWeb((g) => g.commitDiff(root, hash, path)),
 	/** Desktop only: who last changed each line. */
+	/** A text file as it was in a commit. */
+	show: (root: string, hash: string, path: string) => (isTauri() ? invoke<string>('git_show', { root, hash, path }) : viaWeb((g) => g.show(root, hash, path))),
 	blame: (root: string, path: string) => invoke<GitBlameLine[]>('git_blame', { root, path }),
 	remote: (root: string, action: GitRemoteAction, branch?: string) =>
 		isTauri() ? invoke<string>('git_remote', { root, action, branch }) : viaWeb((g) => g.remote(root, action, branch)),

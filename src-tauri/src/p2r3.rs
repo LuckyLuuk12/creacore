@@ -10,10 +10,15 @@ use tauri::{AppHandle, Manager, Runtime};
 
 /// The folder with the build: bundled as a resource, or, in development,
 /// where the build script put it.
-fn root<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+pub fn root<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     let bundled = app.path().resource_dir().ok().map(|dir| dir.join("resources").join("convert"));
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources").join("convert");
     [bundled, Some(source)].into_iter().flatten().find(|dir| dir.join("index.html").is_file())
+}
+
+/// Where downloaded tools are kept (see convert_tools.rs).
+pub fn store<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
+    app.path().app_local_data_dir().ok().map(|dir| dir.join("converter-tools"))
 }
 
 fn mime_of(path: &Path) -> &'static str {
@@ -39,6 +44,11 @@ fn status(code: StatusCode) -> Response<Vec<u8>> {
     Response::builder().status(code).body(Vec::new()).unwrap()
 }
 
+/// The path as the manifest writes it.
+fn decoded_name(relative: &Path) -> String {
+    relative.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+}
+
 pub fn respond<R: Runtime>(app: &AppHandle<R>, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
     let Some(root) = root(app) else {
         return status(StatusCode::NOT_FOUND);
@@ -53,7 +63,14 @@ pub fn respond<R: Runtime>(app: &AppHandle<R>, request: &Request<Vec<u8>>) -> Re
     if relative.components().any(|c| !matches!(c, Component::Normal(_))) {
         return status(StatusCode::FORBIDDEN);
     }
-    let path = root.join(relative);
+    let mut path = root.join(relative);
+    if !path.is_file() {
+        // A file of a tool that is not in the installer.
+        let name = decoded_name(relative);
+        if let Some(found) = store(app).and_then(|store| crate::convert_tools::find(&root, &store, &name)) {
+            path = found;
+        }
+    }
     let head = request.method() == tauri::http::Method::HEAD;
     match std::fs::metadata(&path) {
         Ok(meta) if meta.is_file() => {

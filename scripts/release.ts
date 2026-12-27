@@ -15,6 +15,9 @@
  *   bun scripts/release.ts updater-json    write latest.json for the draft release
  *                                          RELEASE_ID (tag TAG, version VERSION)
  *                                          from its .sig assets and upload it
+ *   bun scripts/release.ts converter-tools publish the converter's optional tools that
+ *                                          scripts/build-convert.ts packed, to the
+ *                                          converter-tools release (docs/decisions/0069)
  *
  * See docs/decisions/0026-release-workflow.md.
  */
@@ -23,6 +26,7 @@ import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readManifest } from './convert-tools.ts';
 import { parseLog, releaseNotes } from './release/notes.ts';
 import { updaterManifest } from './release/updater.ts';
 import { formatVersion, msiProblem, nextVersion, parseVersion } from './release/version.ts';
@@ -133,10 +137,59 @@ function updaterJson() {
 	console.log(`release: latest.json for ${Object.keys(manifest.platforms).join(', ')}`);
 }
 
+/** The release that holds the downloads of every version (src-tauri/src/convert_tools.rs). */
+const TOOLS_TAG = 'converter-tools';
+
+/**
+ * Uploads the packs this build refers to, unless they are there already.
+ * They are named after their contents and stay, so that older versions of
+ * the app can still get theirs. Builds for several platforms do this at the
+ * same time, so losing a race is fine as long as the pack is there after it.
+ */
+function converterTools() {
+	const repository = process.env.GITHUB_REPOSITORY?.trim() || fail('GITHUB_REPOSITORY is not set');
+	const tools = readManifest(path('src-tauri/resources/convert'))?.tools ?? fail('there is no converter build with tools; run scripts/build-convert.ts');
+	const releaseId = () => gh(['api', `repos/${repository}/releases/tags/${TOOLS_TAG}`, '--jq', '.id']).trim();
+	const names = (id: string) => gh(['api', '--paginate', `repos/${repository}/releases/${id}/assets?per_page=100`, '--jq', '.[] | select(.state == "uploaded") | .name']).split('\n');
+	let id: string;
+	try {
+		id = releaseId();
+	} catch {
+		const body = 'Tools the file converter of CreaCore downloads when a conversion needs them. Do not delete: installed versions of CreaCore refer to these files.';
+		try {
+			gh(['api', '-X', 'POST', `repos/${repository}/releases`, '-f', `tag_name=${TOOLS_TAG}`, '-f', 'name=Converter tools', '-f', `body=${body}`, '-F', 'prerelease=true', '-f', 'make_latest=false']);
+		} catch {
+			console.log(`release: another build made the ${TOOLS_TAG} release`);
+		}
+		id = releaseId();
+	}
+	const present = names(id);
+	for (const { asset } of tools) {
+		if (present.includes(asset)) {
+			console.log(`release: ${asset} is there already`);
+			continue;
+		}
+		try {
+			gh(['api', '-X', 'POST', '-H', 'Content-Type: application/zip', '--input', path(`src-tauri/resources/convert-optional/${asset}`), `https://uploads.github.com/repos/${repository}/releases/${id}/assets?name=${asset}`]);
+			console.log(`release: uploaded ${asset}`);
+		} catch (error) {
+			// Another build may be uploading it: give it time to finish.
+			let there = false;
+			for (let i = 0; i < 12 && !there; i++) {
+				Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10_000);
+				there = names(id).includes(asset);
+			}
+			if (!there) throw error;
+			console.log(`release: another build uploaded ${asset}`);
+		}
+	}
+}
+
 const [command, argument] = process.argv.slice(2);
 if (command === 'next') next();
 else if (command === 'apply') apply(argument, true);
 else if (command === 'set') apply(argument, false);
 else if (command === 'notes') notes(argument, process.argv[4]);
 else if (command === 'updater-json') updaterJson();
-else fail('usage: bun scripts/release.ts next | apply <version> | set <version> | notes <tag> [file] | updater-json');
+else if (command === 'converter-tools') converterTools();
+else fail('usage: bun scripts/release.ts next | apply <version> | set <version> | notes <tag> [file] | updater-json | converter-tools');

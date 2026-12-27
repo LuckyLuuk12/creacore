@@ -2,8 +2,8 @@
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig, type Plugin } from 'vite';
-import { createReadStream, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { extname, join, normalize, resolve } from 'node:path';
+import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { extname, join, normalize, relative, resolve } from 'node:path';
 
 // Tauri expects a fixed dev-server port and serves the static build output.
 // See https://v2.tauri.app/start/frontend/sveltekit/
@@ -18,6 +18,8 @@ const web = process.env.VITE_TARGET === 'web';
  */
 function p2r3Convert(): Plugin {
 	const root = resolve('src-tauri/resources/convert');
+	/** Files of the tools the app downloads (scripts/convert-tools.ts). */
+	const optional = resolve('src-tauri/resources/convert-optional/files');
 	const types: Record<string, string> = {
 		'.html': 'text/html; charset=utf-8',
 		'.js': 'text/javascript; charset=utf-8',
@@ -36,8 +38,9 @@ function p2r3Convert(): Plugin {
 		configureServer(server) {
 			server.middlewares.use('/__p2r3', (req, res, next) => {
 				const path = decodeURIComponent((req.url ?? '/').split('?')[0]!);
-				const file = normalize(join(root, path === '/' ? 'index.html' : path));
+				let file = normalize(join(root, path === '/' ? 'index.html' : path));
 				if (!file.startsWith(root)) return next();
+				if (!existsSync(file)) file = join(optional, relative(root, file));
 				let size: number;
 				try {
 					const stat = statSync(file);

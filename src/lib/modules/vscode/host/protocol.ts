@@ -30,6 +30,17 @@ export interface EditorData {
 	insertSpaces: boolean;
 }
 
+/** A Git repository of the open folder, for extensions that build on VS Code's Git extension. */
+export interface RepositoryData {
+	root: string;
+	branch?: string;
+	commit?: string;
+	upstream?: string;
+	ahead: number;
+	behind: number;
+	remotes: { name: string; url: string }[];
+}
+
 export interface HostState {
 	workspaceFolder?: string;
 	/** `vscode.settings`: user values by full key. */
@@ -43,6 +54,8 @@ export interface HostState {
 	commandScheme?: string;
 	/** Colors the extensions declare, by id. */
 	colors?: Record<string, { dark?: string; light?: string }>;
+	/** Not there while Git is turned off. */
+	repositories?: RepositoryData[] | null;
 }
 
 /** Language features the app asks the host for. */

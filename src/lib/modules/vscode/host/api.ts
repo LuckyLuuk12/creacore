@@ -37,6 +37,7 @@ import type {
 	TextChange,
 	ToHost
 } from './protocol';
+import { createGit } from './git';
 import {
 	CancellationTokenSource,
 	classes,
@@ -1272,7 +1273,19 @@ export function createHost(env: HostEnvironment) {
 	}
 	const extensions = new Map<string, Loaded>();
 
+	const git = createGit({
+		repositories: () => state.repositories ?? undefined,
+		call: (method, ...args) => call(method, ...args),
+		pathOf,
+		soft: (name, impl) => soft(name, impl, (api) => post({ type: 'log', id: 'vscode.git', level: 'info', message: `${api} is not supported` }))
+	});
+
+	/** The bar has room for one passing message, of any extension: a new one takes its place. */
+	let statusMessage = 0;
+	const showStatusMessage = (text: string) => notify('statusBar', { id: 'message', visible: !!text, text, left: true, priority: 0 });
+
 	function extensionInfo(id: string) {
+		if (id.toLowerCase() === 'vscode.git') return git.extension();
 		const ext = [...extensions.values()].find((e) => e.message.id === id.toLowerCase());
 		if (!ext) return undefined;
 		return {
@@ -1394,6 +1407,7 @@ export function createHost(env: HostEnvironment) {
 					const alignment = (typeof a === 'string' ? b : a) ?? 1;
 					const priority = (typeof a === 'string' ? c : b) ?? 0;
 					let visible = false;
+					let waiting = false;
 					const item: Record<string, unknown> = {
 						id: itemId,
 						alignment,
@@ -1418,17 +1432,24 @@ export function createHost(env: HostEnvironment) {
 							sync();
 						}
 					};
-					const sync = () =>
-						notify('statusBar', {
-							id: itemId,
-							visible,
-							text: String(item.text ?? ''),
-							tooltip: markdownOf(item.tooltip),
-							command: typeof item.command === 'string' ? item.command : (item.command as { command?: string } | undefined)?.command,
-							args: typeof item.command === 'object' ? (item.command as { arguments?: unknown[] })?.arguments : undefined,
-							left: alignment !== 2,
-							priority: Number(priority) || 0
+					// Extensions set text, tooltip and command one after the other: that is one change.
+					const sync = () => {
+						if (waiting) return;
+						waiting = true;
+						queueMicrotask(() => {
+							waiting = false;
+							notify('statusBar', {
+								id: itemId,
+								visible,
+								text: String(item.text ?? ''),
+								tooltip: markdownOf(item.tooltip),
+								command: typeof item.command === 'string' ? item.command : (item.command as { command?: string } | undefined)?.command,
+								args: typeof item.command === 'object' ? (item.command as { arguments?: unknown[] })?.arguments : undefined,
+								left: alignment !== 2,
+								priority: Number(priority) || 0
+							});
 						});
+					};
 					return new Proxy(item, {
 						set(t, p, v) {
 							t[p as string] = v;
@@ -1462,9 +1483,11 @@ export function createHost(env: HostEnvironment) {
 					}
 				},
 				setStatusBarMessage(text: string, until?: number | Promise<unknown>) {
-					const messageId = `${id}.message.${++statusCount}`;
-					notify('statusBar', { id: messageId, visible: true, text: String(text), left: true, priority: 0 });
-					const clear = () => notify('statusBar', { id: messageId, visible: false, text: '', left: true, priority: 0 });
+					const mine = ++statusMessage;
+					showStatusMessage(String(text));
+					const clear = () => {
+						if (mine === statusMessage) showStatusMessage('');
+					};
 					if (typeof until === 'number') setTimeout(clear, until);
 					else if (until) void Promise.resolve(until).then(clear, clear);
 					return new Disposable(clear);
@@ -2008,10 +2031,12 @@ export function createHost(env: HostEnvironment) {
 		switch (message.type) {
 			case 'init':
 				state = message.state;
+				git.update();
 				break;
 			case 'state': {
 				const before = state;
 				state = { ...state, ...message.state };
+				if ('repositories' in message.state) git.update();
 				if (message.state.settings) {
 					const changed = [...new Set([...Object.keys(before.settings), ...Object.keys(state.settings)])].filter((k) => JSON.stringify(before.settings[k]) !== JSON.stringify(state.settings[k]));
 					if (changed.length) events.configuration.fire({ affectsConfiguration: (s: string) => changed.some((k) => k === s || k.startsWith(`${s}.`) || s.startsWith(`${k}.`)) });

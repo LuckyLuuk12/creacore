@@ -17,6 +17,7 @@ pub mod project;
 pub mod git;
 mod http_client;
 pub mod convert;
+pub mod convert_tools;
 pub mod media;
 pub mod p2r3;
 pub mod preview;
@@ -172,6 +173,7 @@ pub fn run() {
             app.manage(std::sync::Arc::new(convert::Converter::default()));
             app.manage(video::Exports::default());
             app.manage(node::NodeHosts::default());
+            app.manage(convert_tools::Downloads::default());
             app.manage(spotify::Spotify::default());
             app.manage(commands::net::setup(app.handle())?);
 
@@ -288,6 +290,7 @@ pub fn run() {
             commands::git::git_log,
             commands::git::git_file_log,
             commands::git::git_commit_diff,
+            commands::git::git_show,
             commands::git::git_blame,
             commands::git::git_clone,
             commands::git::git_download,
@@ -296,6 +299,10 @@ pub fn run() {
             commands::convert::convert_targets,
             commands::convert::convert_file,
             commands::convert::convert_install,
+            commands::convert::convert_tools,
+            commands::convert::convert_tool_download,
+            commands::convert::convert_tool_stop,
+            commands::convert::convert_tool_remove,
             commands::video::media_allow,
             commands::video::video_probe,
             commands::video::video_export,

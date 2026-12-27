@@ -58,6 +58,56 @@ describe('VS Code extension host API', () => {
 		expect(last.ranges[0].hover).toBe('Latest');
 	});
 
+	it('shows one passing message in the status bar, the last one', async () => {
+		let first: Any;
+		const { called } = await start((vscode: Vscode) => {
+			// As Dependi does it on a refresh.
+			first = vscode.window.setStatusBarMessage('one', 60_000);
+			vscode.window.setStatusBarMessage('two', 60_000);
+		});
+		first.dispose();
+		const items = called('statusBar').map((c) => c.args[0]);
+		expect(new Set(items.map((i) => i.id)).size).toBe(1);
+		expect(items.at(-1)).toMatchObject({ visible: true, text: 'two' });
+	});
+
+	it('tells the app once about a status bar item that is set up in steps', async () => {
+		const { called } = await start((vscode: Vscode) => {
+			const item = vscode.window.createStatusBarItem(2, 5);
+			item.show();
+			item.text = 'a';
+			item.tooltip = 'b';
+			item.command = 'c';
+		});
+		await settle();
+		expect(called('statusBar').map((c) => c.args[0])).toEqual([expect.objectContaining({ visible: true, text: 'a', tooltip: 'b', command: 'c', left: false, priority: 5 })]);
+	});
+
+	it('has the Git extension others build on', async () => {
+		let api: Any;
+		const { host, called } = await start((vscode: Vscode) => void (api = vscode), {
+			'git.log': () => [{ hash: 'abc1', subject: 'First', author: 'T', date: 10 }],
+			'git.show': () => 'old text'
+		});
+		expect(api.extensions.getExtension('vscode.git')).toBeUndefined();
+		const repo = { root: 'C:/work', branch: 'main', commit: 'abc1', ahead: 0, behind: 0, remotes: [{ name: 'origin', url: 'https://x.test/a.git' }] };
+		await host.receive({ type: 'state', state: { repositories: [repo] } } as Any);
+		const git = api.extensions.getExtension('vscode.git').exports.getAPI(1);
+		const [repository] = git.repositories;
+		expect(api.Uri.file('C:\\work\\package.json').fsPath).toContain(repository.rootUri.fsPath);
+		expect(git.getRepository(api.Uri.file('c:/work/src/a.ts'))).toBe(repository);
+		expect(git.getRepository(api.Uri.file('C:/workshop/a.ts'))).toBeNull();
+		expect(await repository.log({ path: 'C:/work/package.json' })).toMatchObject([{ hash: 'abc1', message: 'First', authorName: 'T' }]);
+		expect(await repository.show('abc1', 'C:/work/package.json')).toBe('old text');
+		expect(called('git.log')[0]!.args).toEqual(['C:/work', 'C:/work/package.json', 32]);
+		// The object stays the same, with what is new in it.
+		await host.receive({ type: 'state', state: { repositories: [{ ...repo, branch: 'dev' }] } } as Any);
+		expect(git.repositories[0]).toBe(repository);
+		expect(repository.state.HEAD.name).toBe('dev');
+		await host.receive({ type: 'state', state: { repositories: null } } as Any);
+		expect(api.extensions.getExtension('vscode.git')).toBeUndefined();
+	});
+
 	it('gives files as something whose text can be read, as VS Code does', async () => {
 		let title = '';
 		await start(

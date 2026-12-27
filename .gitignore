@@ -20,3 +20,5 @@ build-web/
 # p2r3/convert build (scripts/build-convert.ts)
 /src-tauri/resources/convert/*
 !/src-tauri/resources/convert/.gitkeep
+# Its tools the app downloads when needed (scripts/convert-tools.ts)
+/src-tauri/resources/convert-optional/

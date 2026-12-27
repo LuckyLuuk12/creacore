@@ -13,7 +13,8 @@ import {
 	type ConvertStep
 } from '#lib/app/native-project.ts';
 import { basename, dirname, extname, join, stem } from '#lib/core/paths/paths.ts';
-import { webConvert, webFormats, webTargets, type WebFormat } from './p2r3/client';
+import { webConvert, webFormats, webPlan, webTargets, type WebFormat } from './p2r3/client';
+import { downloadQuestion, downloadTool, needsText, webTools, type WebTool } from './p2r3/tools';
 
 /**
  * Conversion goes through p2r3/convert ("Convert to it!", see p2r3/client.ts)
@@ -29,10 +30,12 @@ export interface Target {
 	label: string;
 	extension: string;
 	category: string;
-	/** p2r3/convert: format id and cost of the cheapest route. */
-	web?: { format: WebFormat; cost: number };
+	/** p2r3/convert: format id, cost of the cheapest route, and tools to download for it. */
+	web?: { format: WebFormat; cost: number; needs: WebTool[] };
 	/** The native converter's route. */
 	native?: { format: ConvertFormat; steps: ConvertStep[] };
+	/** Try the installed programs first: p2r3/convert misses a tool for a good route. */
+	nativeFirst?: boolean;
 }
 
 export interface ConversionResult {
@@ -43,6 +46,8 @@ export interface ConversionResult {
 }
 
 const nativeEnabled = (app: Application) => converter.available() && app.settings.get('converter.useNativeTools') !== false;
+
+const downloadsOffered = (app: Application) => app.settings.get('converter.offerDownloads') !== false;
 
 let nativeFormatsCache: Promise<ConvertFormat[]> | undefined;
 
@@ -134,6 +139,7 @@ export function describeSteps(steps: ConvertStep[]): string {
 
 /** What a target's route will use, for the quick pick. */
 export function describeTarget(target: Target): string {
+	if (target.web?.needs.length) return target.native ? describeSteps(target.native.steps) : needsText(target.web.needs);
 	if (target.web) return target.native ? `with convert.to.it, or ${describeSteps(target.native.steps).replace(/^with /, '')}` : 'with convert.to.it';
 	return target.native ? describeSteps(target.native.steps) : '';
 }
@@ -147,10 +153,13 @@ export async function listTargets(app: Application, source: string): Promise<Tar
 	if (from) {
 		try {
 			const formats = new Map((await webFormats()).map((f) => [f.id, f]));
-			for (const { id, cost } of await webTargets(from.id)) {
+			const tools = new Map((await webTools()).map((t) => [t.id, t]));
+			const offer = downloadsOffered(app);
+			for (const { id, cost, needs: ids } of await webTargets(from.id)) {
 				const format = formats.get(id);
-				if (!format) continue;
-				targets.set(`web:${id}`, { key: `web:${id}`, label: format.name, extension: format.extension, category: category(format), web: { format, cost } });
+				if (!format || (ids.length && !offer)) continue;
+				const needs = ids.flatMap((tool) => tools.get(tool) ?? []);
+				targets.set(`web:${id}`, { key: `web:${id}`, label: format.name, extension: format.extension, category: category(format), web: { format, cost, needs } });
 			}
 		} catch (error) {
 			errors.push(error);
@@ -249,7 +258,15 @@ async function convertNative(source: string, target: string, steps: ConvertStep[
  */
 export async function convertFile(app: Application, source: string, target: string, route: Target, signal: AbortSignal): Promise<ConversionResult> {
 	let result: ConversionResult;
-	if (route.web) {
+	if (route.nativeFirst && route.native) {
+		try {
+			result = await convertNative(source, target, route.native.steps);
+		} catch (error) {
+			if (!route.web) throw error;
+			app.log.warn(`The installed programs failed, trying convert.to.it: ${error instanceof Error ? error.message : String(error)}`);
+			return convertFile(app, source, target, { ...route, nativeFirst: false, native: undefined }, signal);
+		}
+	} else if (route.web) {
 		try {
 			result = await convertWeb(source, target, route.web.format, signal);
 		} catch (error) {
@@ -267,8 +284,58 @@ export async function convertFile(app: Application, source: string, target: stri
 	return result;
 }
 
-/** {@link convertFile} with a progress notification that can be cancelled. */
-export async function runConversion(app: Application, source: string, target: string, route: Target): Promise<ConversionResult> {
+/** Downloads the user did without, until the app closes. */
+const declined = new Set<string>();
+
+/** Downloads `tools` one after the other, with a notification that can be cancelled. */
+export async function downloadTools(app: Application, tools: WebTool[]): Promise<void> {
+	for (const tool of tools) {
+		await app.notifications.withProgress({ title: `Downloading ${tool.label}`, source: 'Converter', cancellable: true }, async (progress, signal) => {
+			try {
+				await downloadTool(tool.id, (fraction) => progress.report({ fraction }), signal);
+			} catch (error) {
+				if (signal.aborted) throw new OperationCancelledError();
+				throw new Error(`Could not download ${tool.label}. ${nativeErrorMessage(error)}`);
+			}
+		});
+	}
+}
+
+/**
+ * Gets what `route` needs. A tool that is not here is downloaded only after
+ * the user agreed, and not when an installed program can do the work.
+ */
+async function prepareRoute(app: Application, source: string, route: Target): Promise<Target> {
+	const from = route.web && (await sourceFormatOf(source));
+	if (!route.web || !from) return route;
+	const plan = await webPlan(from.id, route.web.format.id);
+	if (!plan.needs.length) return route;
+	const without: Target = plan.without ? route : { ...route, web: undefined };
+	if (route.native && nativeEnabled(app)) return { ...without, nativeFirst: true };
+	const key = plan.needs.join();
+	if (plan.without && (!downloadsOffered(app) || declined.has(key))) return without;
+	const tools = (await webTools()).filter((tool) => plan.needs.includes(tool.id));
+	const choice = await app.dialogs.confirm<'download' | 'without' | 'cancel'>({
+		...downloadQuestion(tools, route.label, plan.without),
+		buttons: [
+			{ id: 'download', label: 'Download and Convert', kind: 'primary' },
+			...(plan.without ? [{ id: 'without', label: 'Convert Without', kind: 'secondary' } as const] : []),
+			{ id: 'cancel', label: 'Cancel', kind: 'secondary' }
+		],
+		cancelId: 'cancel'
+	});
+	if (choice === 'cancel') throw new OperationCancelledError();
+	if (choice === 'without') {
+		declined.add(key);
+		return without;
+	}
+	await downloadTools(app, tools);
+	return route;
+}
+
+/** {@link convertFile} with a progress notification that can be cancelled, after asking for tools it needs. */
+export async function runConversion(app: Application, source: string, target: string, wanted: Target): Promise<ConversionResult> {
+	const route = await prepareRoute(app, source, wanted);
 	return app.notifications.withProgress(
 		{ title: `Converting ${basename(source)} to ${basename(target)}`, source: 'Converter', cancellable: !!route.web },
 		(_progress, signal) => convertFile(app, source, target, route, signal)

@@ -10,7 +10,10 @@
 	import { converter, nativeErrorMessage, type ConvertFormat, type ConvertTool } from '#lib/app/native-project.ts';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
-	import { resetFormats } from './convert';
+	import { OperationCancelledError } from '#lib/core/notifications/notification-service.ts';
+	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import { downloadTools, resetFormats } from './convert';
+	import { megabytes, removeTool, webTools, type WebTool } from './p2r3/tools';
 	import { webFormats, type WebFormat } from './p2r3/client';
 
 	let {}: EditorProps = $props();
@@ -53,6 +56,28 @@
 	let web = $state<WebFormat[]>([]);
 	let webError = $state<string | undefined>(undefined);
 	let webLoading = $state(true);
+
+	/** Tools of p2r3/convert that are not in the installer. */
+	let extra = $state<WebTool[]>([]);
+	/** The one being downloaded or removed. */
+	let busy = $state<string | undefined>(undefined);
+
+	const loadExtra = async () => {
+		extra = await webTools().catch(() => []);
+	};
+
+	async function change(tool: WebTool) {
+		busy = tool.id;
+		try {
+			if (tool.installed) await removeTool(tool.id);
+			else await downloadTools(app, [tool]);
+		} catch (e) {
+			if (!(e instanceof OperationCancelledError)) app.notifications.error(tool.installed ? `Could not remove ${tool.label}` : 'Download failed', nativeErrorMessage(e));
+		} finally {
+			busy = undefined;
+			await loadExtra();
+		}
+	}
 
 	const webCategories = $derived.by(() => {
 		const map = new Map<string, WebFormat[]>();
@@ -105,6 +130,7 @@
 	$effect(() => {
 		void load();
 		void loadWeb();
+		void loadExtra();
 	});
 
 	const direction = (f: WebFormat) => (f.from && f.to ? 'reads and writes' : f.from ? 'reads only' : 'writes only');
@@ -126,6 +152,40 @@
 		<p class="message">{webError}</p>
 	{:else}
 		<p class="message">{web.length} formats: {web.filter((f) => f.from).length} it reads and {web.filter((f) => f.to).length} it writes.</p>
+	{/if}
+
+	{#if extra.length}
+		<h2>Tools to download</h2>
+		<p class="intro">
+			These are not in the installer, because they are large or few people need them. CreaCore asks before it downloads one for a
+			conversion. They come from CreaCore's releases on GitHub, and every file is checked.
+		</p>
+		<ul class="list">
+			{#each extra as tool (tool.id)}
+				<li class:missing={!tool.installed}>
+					<span class="state">
+						{#if tool.installed}<Check size={14} />{:else}<X size={14} />{/if}
+					</span>
+					<span class="name">{tool.label}</span>
+					<span class="detail wrap">
+						{tool.description}
+						{tool.installed ? `${megabytes(tool.size)} on disk.` : `${megabytes(tool.download)} to download.`}
+						{#if tool.caution && !tool.installed}<br />{tool.caution}{/if}
+					</span>
+					<span class="actions">
+						<button type="button" class="install" disabled={busy !== undefined} onclick={() => change(tool)}>
+							{#if tool.installed}
+								<Trash2 size={12} />
+								{busy === tool.id ? 'Removing…' : 'Remove'}
+							{:else}
+								<Download size={12} />
+								{busy === tool.id ? 'Downloading…' : 'Download'}
+							{/if}
+						</button>
+					</span>
+				</li>
+			{/each}
+		</ul>
 	{/if}
 
 	<h2>Installed programs</h2>
@@ -207,7 +267,7 @@
 	.tools {
 		height: 100%;
 		overflow: auto;
-		padding: var(--cc-space-6) var(--cc-space-8);
+		padding: var(--cc-space-6);
 		background: var(--cc-bg-editor);
 		font-size: var(--cc-font-size-sm);
 	}
@@ -275,6 +335,10 @@
 		color: var(--cc-fg-subtle);
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.detail.wrap {
+		white-space: normal;
+		line-height: 1.4;
 	}
 	.actions {
 		display: flex;

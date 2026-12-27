@@ -3,7 +3,8 @@ import { indentUnit } from '@codemirror/language';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { openFile } from '#lib/app/editor-resolver.ts';
 import { openExternalUrl, pickOpenPath, pickSavePath } from '#lib/app/native.ts';
-import { createPath, deletePaths, listDir, listFiles, nativeErrorMessage, pickFolder, readBytes, readText, renamePath, statPath, writeBytes } from '#lib/app/native-project.ts';
+import { gitModel } from '#lib/modules/git/state.svelte.ts';
+import { createPath, deletePaths, git, listDir, listFiles, nativeErrorMessage, pickFolder, readBytes, readText, renamePath, statPath, writeBytes } from '#lib/app/native-project.ts';
 import { DisposableStore, toDisposable, type Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { basename, dirname, samePath } from '#lib/core/paths/paths.ts';
 import { PersistedDocument } from '#lib/core/persistence/persisted-document.ts';
@@ -31,7 +32,8 @@ import { nodeAvailable, pickNode, resolveNode } from './node.svelte';
 import { textChange } from './text-change';
 import { isTrusted } from './trust';
 import { splitLabel } from '../codicons';
-import type { CodeActionData, CodeLensData, ColorData, CompletionData, DocumentData, DocumentLinkData, EditData, EditorData, Feature, FromHost, HostState, HoverData, InlayHintData, LocationData, RangeData, SemanticTokensData, SignatureData, SymbolData, ToHost } from './protocol';
+import { Uri } from './types';
+import type { CodeActionData, CodeLensData, ColorData, CompletionData, DocumentData, DocumentLinkData, EditData, EditorData, Feature, FromHost, HostState, HoverData, InlayHintData, LocationData, RangeData, RepositoryData, SemanticTokensData, SignatureData, SymbolData, ToHost } from './protocol';
 import { ExtensionViews, type HostLink } from './views.svelte';
 import { WhenBridge, type Subject } from './when-bridge';
 
@@ -51,6 +53,10 @@ export interface ExtensionStatus {
 /** Larger files are not given to extensions. */
 const MAX_DOCUMENT_TEXT = 8 * 1024 * 1024;
 const REQUEST_TIMEOUT = 15_000;
+/** Servers answer in turn, and can be busy with a big folder first. The editor shows that it waits. */
+const HOVER_TIMEOUT = 120_000;
+/** In a link of this session's scheme: a file, where no command has a name like it. */
+const FILE_LINK = 'creacore.file';
 
 interface SyncedDocument {
 	text: string;
@@ -151,6 +157,13 @@ export class ExtensionService {
 			)
 		);
 		d.add(registerLanguageFeatures(this.#snippetProvider()));
+		d.add(
+			toDisposable(
+				$effect.root(() => {
+					$effect(() => this.#broadcast({ type: 'state', state: { repositories: this.#repositories() } }));
+				})
+			)
+		);
 		d.add(registerLanguages((path, own) => this.#language(path, own)));
 		// Extensions may clean up a file before it is written (format on save, final newline).
 		const before = app.documents.beforeSave;
@@ -450,6 +463,28 @@ export class ExtensionService {
 		return undefined;
 	}
 
+	/** What extensions may know of the open folder's repositories; null while Git is off. */
+	#repositories(): RepositoryData[] | null {
+		const model = gitModel();
+		if (!model) return null;
+		return model.repositories.map((r) => ({
+			root: r.root,
+			branch: r.status?.branch ?? undefined,
+			commit: r.status?.head ?? undefined,
+			upstream: r.status?.upstream ?? undefined,
+			ahead: r.status?.ahead ?? 0,
+			behind: r.status?.behind ?? 0,
+			remotes: r.remotes.map(({ name, url }) => ({ name, url }))
+		}));
+	}
+
+	/** A repository an extension names must be one of the open folder. */
+	#repository(root: string): string {
+		const found = gitModel()?.repositories.find((r) => samePath(r.root, root));
+		if (!found) throw new Error('Not a repository of the open folder');
+		return found.root;
+	}
+
 	/** Runs the command of a link the hosts made. */
 	#followCommand(href: string): boolean {
 		const prefix = `${this.#commandScheme}:`;
@@ -464,13 +499,25 @@ export class ExtensionService {
 				this.app.log.info(`The arguments of ${command} could not be read`);
 			}
 		}
+		if (command === FILE_LINK) {
+			const [path, line] = args as [string, number];
+			void openLocation(this.app, { path, range: [line, 0, line, 0] });
+			return true;
+		}
 		void this.#runAny(decodeURIComponent(command!), args);
 		return true;
 	}
 
 	/** Safe HTML; of links only web, mail and this session's command links are left. */
 	#renderMarkdown(markdown: string): string {
-		return DOMPurify.sanitize(renderMarkdown(markdown.replace(/\$\([a-z0-9-~]+\)/g, '')).html, {
+		// Files on this computer open in the editor. Not those on a server: looking there gives it the user's sign-in.
+		const files = markdown.replace(/\]\(\s*<?(file:\/\/\/[^\s)>]+)>?/gi, (whole, address: string) => {
+			const uri = Uri.parse(address);
+			if (uri.authority || uri.path.startsWith('//')) return whole;
+			const line = Math.max(0, Number(/^L?(\d+)/i.exec(uri.fragment)?.[1] ?? 1) - 1);
+			return `](${this.#commandScheme}:${FILE_LINK}?${encodeURIComponent(JSON.stringify([uri.fsPath, line])).replace(/[()]/g, (c) => (c === '(' ? '%28' : '%29'))}`;
+		});
+		return DOMPurify.sanitize(renderMarkdown(files.replace(/\$\([a-z0-9-~]+\)/g, '')).html, {
 			FORBID_TAGS: ['style', 'iframe', 'form', 'input', 'script', 'img'],
 			ALLOWED_URI_REGEXP: new RegExp(`^(?:https?|mailto|${this.#commandScheme}):`, 'i')
 		});
@@ -775,7 +822,7 @@ export class ExtensionService {
 		host.provider = registerLanguageFeatures(this.#provider(host));
 		this.#hosts[kind] = host;
 		const webviewBase = isTauri() ? (await import('#lib/core/platform/backend.ts')).convertFileSrc('', 'preview') : undefined;
-		const state: HostState = { workspaceFolder: this.app.project.root, settings: this.#settings(), colorScheme: this.app.theme.current.kind, storageRoot: connection.storageRoot, webviewBase, commandScheme: this.#commandScheme, colors: this.#colors() };
+		const state: HostState = { workspaceFolder: this.app.project.root, settings: this.#settings(), colorScheme: this.app.theme.current.kind, storageRoot: connection.storageRoot, webviewBase, commandScheme: this.#commandScheme, colors: this.#colors(), repositories: this.#repositories() };
 		connection.post({ type: 'init', state });
 		for (const document of this.app.documents.all()) this.#syncDocument(host, document);
 		this.#sendEditor(this.app.editorArea.activeDocument?.resource);
@@ -991,7 +1038,7 @@ export class ExtensionService {
 	// ---- language features ----------------------------------------------------------------
 
 	#provider(host: Host): LanguageFeatureProvider {
-		const ask = async <T>(feature: Feature, path: string | undefined, position?: [number, number], argument?: unknown): Promise<T | null> => {
+		const ask = async <T>(feature: Feature, path: string | undefined, position?: [number, number], argument?: unknown, timeout?: number): Promise<T | null> => {
 			if (!host.loaded.size) return null;
 			if (path) {
 				const document = this.#documentOf(path);
@@ -999,7 +1046,7 @@ export class ExtensionService {
 			}
 			this.#flushDocuments();
 			try {
-				return (await this.#request(host, { type: 'provide', feature, path, position, argument, requestId: 0 })) as T | null;
+				return (await this.#request(host, { type: 'provide', feature, path, position, argument, requestId: 0 }, timeout)) as T | null;
 			} catch {
 				return null;
 			}
@@ -1037,7 +1084,7 @@ export class ExtensionService {
 			definition: async (path, position, which) => (await ask<LocationData[]>(which, path, position)) ?? [],
 			references: async (path, position) => (await ask<LocationData[]>('references', path, position, true)) ?? [],
 			hover: async (path, position) => {
-				const hover = await ask<HoverData>('hover', path, position);
+				const hover = await ask<HoverData>('hover', path, position, undefined, HOVER_TIMEOUT);
 				return hover ? { markdown: hover.contents, range: hover.range } : null;
 			},
 			completion: async (path, position, trigger) => {
@@ -1247,6 +1294,17 @@ export class ExtensionService {
 				return [...app.commands.all().map((c) => c.id), ...Object.keys(BUILTIN_COMMANDS)];
 			case 'languageOf':
 				return this.#languageId(str(0));
+			case 'git.log': {
+				const root = this.#repository(str(0));
+				const limit = Math.min(1000, Math.max(1, Number(args[2]) || 32));
+				return args[1] ? git.fileLog(root, relativeTo(root, str(1)), limit) : git.log(root, limit);
+			}
+			case 'git.show': {
+				const root = this.#repository(str(0));
+				const hash = str(1) === 'HEAD' ? (await git.log(root, 1))[0]?.hash : str(1);
+				if (!hash) throw new Error('There are no commits yet');
+				return git.show(root, hash, relativeTo(root, str(2)));
+			}
 			case 'openText': {
 				const [title, text, languageId] = args as [string, string, string];
 				const ext = /\.[^.\\/]+$/.test(title) ? '' : (EXTENSION_OF[languageId] ?? '');
@@ -1534,6 +1592,12 @@ export class ExtensionService {
 	}
 }
 
+/** A path in a repository as Git writes it. */
+function relativeTo(root: string, path: string): string {
+	const [r, p] = [root.replace(/\\/g, '/').replace(/\/+$/, ''), path.replace(/\\/g, '/')];
+	return keyOf(p).startsWith(`${keyOf(r)}/`) ? p.slice(r.length + 1) : p;
+}
+
 const plainArguments = (args: unknown[]): unknown[] => JSON.parse(JSON.stringify(args.map((a) => a ?? null))) as unknown[];
 
 /** Features where a new question makes the one before it pointless. */
@@ -1564,6 +1628,7 @@ const BUILTIN_COMMANDS: Record<string, string> = {
 	'editor.action.clipboardCutAction': 'editor.cut',
 	'editor.action.clipboardPasteAction': 'editor.paste',
 	'workbench.action.closeActiveEditor': 'editor.close',
+	'workbench.action.revertAndCloseActiveEditor': 'editor.close',
 	'workbench.action.reloadWindow': 'vscode.restartExtensionHost',
 	'workbench.view.extensions': 'vscode.showExtensions',
 	'workbench.action.terminal.new': 'terminal.new',

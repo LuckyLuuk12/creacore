@@ -1,4 +1,5 @@
 import { isTauri } from '#lib/core/platform/platform.ts';
+import { installedIds } from './tools';
 
 /**
  * Talks to p2r3/convert ("Convert to it!"), built by scripts/build-convert.ts
@@ -129,9 +130,14 @@ export function webFormats(): Promise<WebFormat[]> {
 	return formatsCache;
 }
 
-/** Formats reachable from `from` (a format id), with the cost of the cheapest route. */
-export function webTargets(from: string): Promise<{ id: string; cost: number }[]> {
-	return call('targets', { from }, [], LOAD_TIMEOUT);
+/** Formats reachable from `from` (a format id), with the cost of the cheapest route and the tools it needs that are not here. */
+export async function webTargets(from: string): Promise<{ id: string; cost: number; needs: string[] }[]> {
+	return call('targets', { from, installed: await installedIds() }, [], LOAD_TIMEOUT);
+}
+
+/** Tools that are not here and that the best route needs, and whether there is a route without them. */
+export async function webPlan(from: string, to: string): Promise<{ needs: string[]; without: boolean }> {
+	return call('plan', { from, to, installed: await installedIds() }, [], LOAD_TIMEOUT);
 }
 
 /**
@@ -140,10 +146,12 @@ export function webTargets(from: string): Promise<{ id: string; cost: number }[]
  */
 export async function webConvert(name: string, bytes: ArrayBuffer, from: string, to: string, signal?: AbortSignal): Promise<WebConversion> {
 	const job = nextJob++;
+	const installed = await installedIds();
+	signal?.throwIfAborted();
 	const cancel = () => void call('cancel', { job }).catch(() => {});
 	signal?.addEventListener('abort', cancel, { once: true });
 	try {
-		return await call<WebConversion>('convert', { job, name, bytes, from, to }, [bytes]);
+		return await call<WebConversion>('convert', { job, name, bytes, from, to, installed }, [bytes]);
 	} finally {
 		signal?.removeEventListener('abort', cancel);
 	}

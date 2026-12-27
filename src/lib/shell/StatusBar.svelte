@@ -29,7 +29,7 @@
 			{#if Icon}<Icon size={13} aria-hidden="true" />{/if}{#if text}<span>{text}</span>{/if}
 		</button>
 	{:else if text || Icon}
-		<span class="item" title={item.tooltip?.()}>
+		<span class="item" title={item.tooltip?.() ?? (text.length > 60 ? text : undefined)}>
 			{#if Icon}<Icon size={13} aria-hidden="true" />{/if}{#if text}<span>{text}</span>{/if}
 		</span>
 	{/if}
@@ -76,6 +76,12 @@
 		color: inherit;
 		font-size: inherit;
 		white-space: nowrap;
+	}
+	/* A long message is cut off; pointing at it shows the rest. */
+	.item span {
+		max-width: 60ch;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	button.item:hover {
 		background: var(--cc-bg-statusbar-hover);

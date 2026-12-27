@@ -73,3 +73,4 @@ old one.
 | [0066](0066-grammars-of-extensions.md) | Highlighting from extensions with VS Code's own engine; folding, colors and selection steps; open PDFs follow the file | Accepted |
 | [0067](0067-effects-selection-media.md) | One color matrix for preview, exports and pictures; Magic Select without a model; media of a whole disk in batches; unsaved means different from disk | Accepted |
 | [0068](0068-looking-through-whole-disks.md) | Work over all files of a folder never overlaps, rests and stops on close; failed and slow native calls show in Output | Accepted |
+| [0069](0069-converter-tools-on-demand.md) | Large and rarely used converter tools are downloaded when needed, after a question, and checked against the app's own list | Accepted |
