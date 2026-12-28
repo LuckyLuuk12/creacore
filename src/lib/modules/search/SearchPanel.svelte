@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale } from '#lib/i18n/index.ts';
 	import CaseSensitive from '@lucide/svelte/icons/case-sensitive';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -150,7 +151,7 @@
 	{#if model.error}
 		<p class="note error" role="alert">{model.error}</p>
 	{:else if model.summary?.limited}
-		<p class="note">Only the first {model.count.toLocaleString()} matches are shown. Search for something more specific to see the rest.</p>
+		<p class="note">Only the first {model.count.toLocaleString(locale())} matches are shown. Search for something more specific to see the rest.</p>
 	{/if}
 	{#if model.summary?.tooLarge}
 		<p class="note">{model.summary.tooLarge} {model.summary.tooLarge === 1 ? 'file' : 'files'} over 5 MB left out.</p>

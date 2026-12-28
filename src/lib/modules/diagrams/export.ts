@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { saveFile } from '#lib/modules/blockbench/files.ts';
 import { svgToPng } from '#lib/modules/vector/png.ts';
@@ -20,7 +21,7 @@ export async function saveDiagram(app: Application, svg: string, name: string, k
 	try {
 		const { text, width, height } = standalone(svg);
 		const data = kind === 'svg' ? text : await svgToPng(text, width, height, 3, background);
-		const path = await saveFile(`Save as ${kind.toUpperCase()}`, `${name}.${kind}`, { name: `${kind.toUpperCase()} image`, extensions: [kind] }, data);
+		const path = await saveFile(`Save as ${kind.toUpperCase()}`, `${name}.${kind}`, { name: t(`${kind.toUpperCase()} image`), extensions: [kind] }, data);
 		if (path) app.notifications.success('Saved the diagram', path);
 	} catch (error) {
 		app.reportError(error, 'Could not save the diagram');

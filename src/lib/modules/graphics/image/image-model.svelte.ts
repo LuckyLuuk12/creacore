@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import { nativeErrorMessage, readBytes, readImage } from '#lib/app/native-project.ts';
 import { RAW_EXTENSIONS } from '#lib/core/media/raw.ts';
 import { fnv1a, packHistory, unpackHistory } from '#lib/app/undo-history.ts';
@@ -328,8 +329,9 @@ export class ImageModel {
 	#freeName(): string {
 		const names = new Set(this.layers.map((l) => l.name));
 		let n = 1;
-		while (names.has(`Layer ${n}`)) n++;
-		return `Layer ${n}`;
+		const name = () => t(`Layer ${n}`);
+		while (names.has(name())) n++;
+		return name();
 	}
 
 	/** The stack as it is, with the pixels of the layers in `withData`. */
@@ -395,7 +397,7 @@ export class ImageModel {
 		const before = this.#state();
 		const canvas = canvasOf(this.width, this.height);
 		context(canvas).drawImage(source.canvas, 0, 0);
-		const layer: Layer = { ...source, id: this.#nextId++, name: `${source.name} copy`, canvas };
+		const layer: Layer = { ...source, id: this.#nextId++, name: t(`${source.name} copy`), canvas };
 		const at = this.layers.indexOf(source) + 1;
 		this.layers = [...this.layers.slice(0, at), layer, ...this.layers.slice(at)];
 		this.activeId = layer.id;

@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import { hasWindows } from './native';
 
 /**
@@ -55,6 +56,6 @@ export async function lossesInOtherWindows(timeout = 5000): Promise<string[]> {
 		clearTimeout(timer);
 		stop();
 	}
-	if (waiting.size) losses.push(waiting.size === 1 ? 'Another window did not answer.' : `${waiting.size} other windows did not answer.`);
+	if (waiting.size) losses.push(waiting.size === 1 ? 'Another window did not answer.' : t(`${waiting.size} other windows did not answer.`));
 	return losses;
 }

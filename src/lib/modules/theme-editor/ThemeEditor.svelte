@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.ts';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Plus from '@lucide/svelte/icons/plus';
@@ -86,7 +87,7 @@
 		const name = await app.dialogs.prompt({
 			title: copyCurrent ? 'Duplicate Theme' : 'New Theme',
 			message: copyCurrent ? `Name of the copy of "${theme.label}":` : 'Name of the new theme. It starts from the current base scheme.',
-			value: copyCurrent ? `${theme.label} Copy` : 'My Theme',
+			value: copyCurrent ? t(`${theme.label} Copy`) : 'My Theme',
 			okLabel: 'Create'
 		});
 		if (!name) return;

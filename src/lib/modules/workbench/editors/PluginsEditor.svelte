@@ -81,7 +81,7 @@
 			}
 			await app.modules.disable(m.id);
 		} catch (error) {
-			app.reportError(error, `Could not ${enabled ? 'turn on' : 'turn off'} "${m.name}"`);
+			app.reportError(error, enabled ? `Could not turn on "${m.name}"` : `Could not turn off "${m.name}"`);
 		} finally {
 			busy = undefined;
 		}

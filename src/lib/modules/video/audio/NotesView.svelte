@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.ts';
 	import { onDestroy, untrack } from 'svelte';
 	import { getApp } from '#lib/app/app-context.ts';
 	import Hideable from '#lib/shell/customize/Hideable.svelte';
@@ -359,7 +360,7 @@
 		const pitch = b.pitch + (drag ? drag.cents / 100 : 0);
 		const name = b.kind === 'chord' ? chordName({ root: Math.round(pitch), minor: b.minor }, naming) : noteName(pitch, naming);
 		const off = b.kind === 'note' ? Math.round((pitch - Math.round(pitch)) * 100) : 0;
-		const by = drag?.cents ? ` (${drag.cents > 0 ? '+' : ''}${drag.cents / 100} semitones)` : '';
+		const by = drag?.cents ? t(` (${drag.cents > 0 ? '+' : ''}${drag.cents / 100} semitones)`) : '';
 		return `${name}${off ? ` ${off > 0 ? '+' : ''}${off} cents` : ''}${by}`;
 	});
 	const rows = $derived(Array.from({ length: Math.ceil((height - CHORDS) / tall) + 1 }, (_, i) => Math.floor(upper) - i));

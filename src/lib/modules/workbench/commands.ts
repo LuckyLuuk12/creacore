@@ -377,7 +377,7 @@ export function workbenchCommands(app: Application): CommandDescriptor[] {
 			title: 'Tutorial',
 			category: 'Help',
 			description: 'The tutorial, documentation and contact pages, over the app; open editors stay as they are.',
-			handler: async () => (await import('#lib/site/bridge.ts')).openSite('tutorial')
+			handler: async (topic?: unknown) => (await import('#lib/site/bridge.ts')).openSite(typeof topic === 'string' ? `tutorial#${topic}` : 'tutorial')
 		},
 		{
 			id: 'help.website',

@@ -3,6 +3,7 @@
 	import type { HTMLButtonAttributes } from 'svelte/elements';
 	import type { ButtonDisplay } from '#lib/core/customization/customization-service.ts';
 	import { getButtonPlace } from '#lib/shell/customize/button-display.ts';
+	import { keyNames } from '#lib/i18n/keys.ts';
 
 	interface Props extends HTMLButtonAttributes {
 		icon: Component;
@@ -20,8 +21,9 @@
 		size?: number;
 	}
 
-	let { icon: Icon, label, tooltip = label, text, display, shortcut, active = false, size = 16, class: className, ...rest }: Props = $props();
+	let { icon: Icon, label, tooltip = label, text, display, shortcut: keys, active = false, size = 16, class: className, ...rest }: Props = $props();
 
+	const shortcut = $derived(keys && keyNames(keys));
 	const place = getButtonPlace();
 	$effect(() => place?.mount());
 	const shown = $derived(display ?? place?.display() ?? 'icon');

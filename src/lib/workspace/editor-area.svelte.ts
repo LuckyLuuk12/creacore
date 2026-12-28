@@ -1,3 +1,4 @@
+import { dockMessages } from './dockview/messages.ts';
 import { createDockview, type DockviewApi, type IDockviewPanel, type SerializedDockview } from 'dockview-core';
 import type { CommandRegistry } from '#lib/core/commands/command-registry.ts';
 import { ContextKeys, type ContextKeyService } from '#lib/core/context/context-key-service.ts';
@@ -105,6 +106,7 @@ export class EditorAreaService implements Disposable {
 			disableFloatingGroups: true,
 			noPanelsOverlay: 'watermark',
 			scrollbars: 'native',
+			messages: dockMessages,
 			createComponent: (options) => {
 				if (options.name !== 'editor') throw new Error(`Unknown editor component "${options.name}"`);
 				return this.#createEditorRenderer(options.id);

@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import Hash from '@lucide/svelte/icons/hash';
 import Braces from '@lucide/svelte/icons/braces';
 import Box from '@lucide/svelte/icons/box';
@@ -677,7 +678,7 @@ export function registerEditorCommands(ctx: ModuleContext, typeIds: string[]): D
 				void diagnostics.version;
 				const { errors, warnings } = diagnostics.counts();
 				if (!errors && !warnings) return '';
-				return [errors && `${errors} error${errors === 1 ? '' : 's'}`, warnings && `${warnings} warning${warnings === 1 ? '' : 's'}`].filter(Boolean).join(', ');
+				return [errors && t(`${errors} error${errors === 1 ? '' : 's'}`), warnings && t(`${warnings} warning${warnings === 1 ? '' : 's'}`)].filter(Boolean).join(', ');
 			},
 			tooltip: () => 'Show Problems',
 			command: 'editor.showProblems'

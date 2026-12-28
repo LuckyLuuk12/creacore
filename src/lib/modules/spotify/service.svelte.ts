@@ -1,3 +1,4 @@
+import { locale } from '#lib/i18n/index.ts';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { openExternalUrl } from '#lib/app/native.ts';
 import { nativeErrorMessage } from '#lib/app/native-project.ts';
@@ -415,7 +416,7 @@ export class SpotifyService {
 
 	/** Goes back to a saved order (the current order is saved too, so this can be undone). */
 	async restore(playlistId: string, order: SavedOrder): Promise<boolean> {
-		return this.apply(playlistId, keysOf(order.uris), `Restore the order of ${new Date(order.at).toLocaleString()}`);
+		return this.apply(playlistId, keysOf(order.uris), `Restore the order of ${new Date(order.at).toLocaleString(locale())}`);
 	}
 
 	async #journal(change: (entries: JournalEntry[]) => JournalEntry[]) {
@@ -455,7 +456,7 @@ export class SpotifyService {
 			this.app.notifications.notify({
 				severity: 'warning',
 				title: `Reordering "${entry.name}" did not finish`,
-				message: `"${entry.label}" was cut short ${new Date(entry.startedAt).toLocaleString()}. Every song is still in the playlist, partly in the new order.`,
+				message: `"${entry.label}" was cut short ${new Date(entry.startedAt).toLocaleString(locale())}. Every song is still in the playlist, partly in the new order.`,
 				source: 'Spotify',
 				timeout: 0,
 				actions: [

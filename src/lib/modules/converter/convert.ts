@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { OperationCancelledError } from '#lib/core/notifications/notification-service.ts';
 import {
@@ -132,15 +133,15 @@ export async function formatLabel(path: string): Promise<string | undefined> {
 /** Short description of a native route, such as "with ffmpeg" or "PNG > PDF with ImageMagick, pandoc". */
 export function describeSteps(steps: ConvertStep[]): string {
 	const tools = [...new Set(steps.map((s) => s.handlerLabel))].join(', ');
-	if (steps.length <= 1) return `with ${tools}`;
+	if (steps.length <= 1) return t(`with ${tools}`);
 	const chain = [steps[0]!.from, ...steps.map((s) => s.to)].join(' > ');
-	return `${chain} with ${tools}`;
+	return t(`${chain} with ${tools}`);
 }
 
 /** What a target's route will use, for the quick pick. */
 export function describeTarget(target: Target): string {
 	if (target.web?.needs.length) return target.native ? describeSteps(target.native.steps) : needsText(target.web.needs);
-	if (target.web) return target.native ? `with convert.to.it, or ${describeSteps(target.native.steps).replace(/^with /, '')}` : 'with convert.to.it';
+	if (target.web) return target.native ? t(`with convert.to.it, or ${describeSteps(target.native.steps).replace(/^with /, '')}`) : t(`with convert.to.it`);
 	return target.native ? describeSteps(target.native.steps) : '';
 }
 
@@ -240,7 +241,7 @@ async function convertWeb(source: string, target: string, format: WebFormat, sig
 	const outputs = await writeOutputs(target, result.files);
 	const chain = result.path.map((n) => n.format.toUpperCase()).join(' > ');
 	const tools = [...new Set(result.path.slice(1).map((n) => n.handler))].join(', ');
-	return { outputs, via: `${chain} with ${tools}` };
+	return { outputs, via: t(`${chain} with ${tools}`) };
 }
 
 async function convertNative(source: string, target: string, steps: ConvertStep[]): Promise<ConversionResult> {

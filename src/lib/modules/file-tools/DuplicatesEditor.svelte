@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale } from '#lib/i18n/index.ts';
 	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { getApp } from '#lib/app/app-context.ts';
@@ -108,7 +109,7 @@
 					<div class="file" class:marked={marked.has(f.path)}>
 						<input type="checkbox" aria-label="Mark {relative(f.path)}" checked={marked.has(f.path)} onchange={(e) => toggle(f.path, e.currentTarget.checked)} />
 						<button type="button" title={f.path} onclick={() => app.run('file.openPath', f.path)}>{relative(f.path)}</button>
-						<small>{f.modified ? new Date(f.modified).toLocaleDateString() : ''}</small>
+						<small>{f.modified ? new Date(f.modified).toLocaleDateString(locale()) : ''}</small>
 					</div>
 				{/each}
 			</section>

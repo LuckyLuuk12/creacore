@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -106,7 +107,7 @@ export class TerminalSession {
 					else {
 						this.exited = true;
 						this.process = undefined;
-						this.term.write(`\r\n\x1b[2m[process exited${event.code != null ? ` with code ${event.code}` : ''}. Press any key to start a new shell]\x1b[0m\r\n`);
+						this.term.write(`\r\n\x1b[2m[${event.code != null ? t(`process exited with code ${event.code}`) : t('process exited')}. ${t('Press any key to start a new shell')}]\x1b[0m\r\n`);
 					}
 				}
 			});
@@ -137,7 +138,7 @@ export class TerminalSession {
 	end(code?: number): void {
 		this.exited = true;
 		this.process = undefined;
-		this.term.write(`\r\n\x1b[2m[ended${code === undefined ? '' : ` with code ${code}`}. Press any key to close]\x1b[0m\r\n`);
+		this.term.write(`\r\n\x1b[2m[${code === undefined ? t('ended') : t(`ended with code ${code}`)}. ${t('Press any key to close')}]\x1b[0m\r\n`);
 	}
 
 	applyOptions(): void {

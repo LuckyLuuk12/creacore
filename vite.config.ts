@@ -3,6 +3,7 @@ import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig, type Plugin } from 'vite';
 import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { transform, wanted } from './scripts/i18n/transform.ts';
 import { extname, join, normalize, relative, resolve } from 'node:path';
 
 // Tauri expects a fixed dev-server port and serves the static build output.
@@ -85,6 +86,18 @@ function onnxRuntime(): Plugin {
 	};
 }
 
+/** Makes the texts of the interface translatable (docs/decisions/0071). */
+function translatable(): Plugin {
+	return {
+		name: 'creacore-i18n',
+		enforce: 'pre',
+		transform(code, id) {
+			const changed = wanted(id) ? transform(code, id) : undefined;
+			return changed ? { code: changed.code, map: null } : null;
+		}
+	};
+}
+
 type Graph = { getModuleInfo(id: string): { importedIds: readonly string[] } | null };
 
 /**
@@ -99,6 +112,8 @@ function startFiles() {
 		/** Another build (the watcher) has another graph. */
 		reset: () => (start = undefined),
 		name(id: string, graph: Graph): string | null {
+			// Apart: it has to run before the start does (languageFirst()). With the helper of Vite for `import()`, which it uses.
+			if (/\/src\/(lib\/i18n\/index|hooks\.client)\.ts$/.test(id) || id.includes('vite/preload-helper')) return 'language';
 			if (!start) {
 				start = new Set();
 				const todo = [root];
@@ -116,6 +131,30 @@ function startFiles() {
 const start = startFiles();
 
 const out = process.env.CREACORE_OUT ?? 'build';
+
+/**
+ * Texts are read when a module runs, so the language has to be there first:
+ * what `hooks.client.ts` brings along may hold nothing else of ours. The dev
+ * server never shows it when that goes wrong, so the build stops instead.
+ */
+function languageFirst(): Plugin {
+	return {
+		name: 'creacore-language-first',
+		applyToEnvironment: (environment) => environment.name === 'client',
+		generateBundle(_, bundle) {
+			const chunks = Object.values(bundle).filter((file) => file.type === 'chunk');
+			const holds = (file: string) => (bundle[file]?.type === 'chunk' ? bundle[file].moduleIds : []);
+			const first = chunks.find((chunk) => chunk.facadeModuleId?.endsWith('/client-optimized/app.js'));
+			if (!first) throw new Error('The first file of the app was not found: see languageFirst() in vite.config.ts');
+			const seen = new Set([first.fileName]);
+			for (const file of seen) {
+				const wrong = holds(file).find((id) => /\/src\/(?!lib\/i18n\/|hooks\.client\.ts)/.test(id.replaceAll('\\', '/')) && !id.includes('/node_modules/'));
+				if (wrong) this.error(`${wrong} would run before the language is loaded: see languageFirst() in vite.config.ts`);
+				if (bundle[file]?.type === 'chunk') for (const next of bundle[file].imports) seen.add(next);
+			}
+		}
+	};
+}
 
 /**
  * SvelteKit lists the styles of everything the first page may import later
@@ -141,6 +180,7 @@ function leanStatic(): ReturnType<typeof adapter> {
 
 export default defineConfig({
 	plugins: [
+		...(process.env.VITEST ? [] : [translatable()]),
 		sveltekit({
 			// SvelteKit 3 reads its configuration from the Vite plugin
 			// (svelte.config.js is no longer supported).
@@ -153,6 +193,7 @@ export default defineConfig({
 			compilerOptions: { warningFilter: (w) => !['class_directive_deprecated', 'const_tag_deprecated', 'action_deprecated'].includes(w.code) }
 		}),
 		p2r3Convert(),
+		languageFirst(),
 		{ name: 'creacore-start-files', buildStart: () => void start.reset() }
 	],
 	environments: {

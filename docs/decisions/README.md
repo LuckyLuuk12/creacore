@@ -74,3 +74,6 @@ old one.
 | [0067](0067-effects-selection-media.md) | One color matrix for preview, exports and pictures; Magic Select without a model; media of a whole disk in batches; unsaved means different from disk | Accepted |
 | [0068](0068-looking-through-whole-disks.md) | Work over all files of a folder never overlaps, rests and stops on close; failed and slow native calls show in Output | Accepted |
 | [0069](0069-converter-tools-on-demand.md) | Large and rarely used converter tools are downloaded when needed, after a question, and checked against the app's own list | Accepted |
+| [0070](0070-tutorial-by-feature.md) | A tutorial by feature, with previews to play with; "Show in Tutorial" on buttons; a test that no plugin is left out | Accepted |
+| [0071](0071-languages.md) | Other languages: texts stay English in the source and are looked up by a plugin of the build; a file for each language; English where one is missing | Accepted |
+| [0072](0072-first-start.md) | The first start asks for language, theme and uses, and turns on the plugins for them; file kinds are counted only when asked. A second launch opens a closed main window again | Accepted |

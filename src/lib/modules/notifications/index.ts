@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import Bell from '@lucide/svelte/icons/bell';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 
@@ -60,7 +61,7 @@ export const notificationsModule: ModuleDefinition = {
 					if (!running.length) return '';
 					const first = running[0]!;
 					const pct = first.progress?.fraction !== undefined ? ` ${Math.round(first.progress.fraction * 100)}%` : '';
-					return running.length > 1 ? `${running.length} tasks running` : `${first.title}${pct}`;
+					return running.length > 1 ? t(`${running.length} tasks running`) : `${first.title}${pct}`;
 				},
 				command: 'notifications.show'
 			})

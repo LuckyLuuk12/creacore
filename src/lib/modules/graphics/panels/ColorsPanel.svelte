@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale, t } from '#lib/i18n/index.ts';
 	import Hideable from '#lib/shell/customize/Hideable.svelte';
 	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -58,9 +59,9 @@
 	const percent = (share: number) => (share >= 0.1 ? `${Math.round(share * 100)}%` : share >= 0.001 ? `${(share * 100).toFixed(1)}%` : '<0.1%');
 	const paletteNote = $derived.by(() => {
 		if (!palette?.distinct) return '';
-		const n = palette.distinct.toLocaleString();
+		const n = palette.distinct.toLocaleString(locale());
 		const about = palette.sampled ? 'about ' : '';
-		return palette.merged ? `${found.length} main colours of ${about}${n}, similar shades merged` : `All ${about}${n} colours`;
+		return palette.merged ? t(`${found.length} main colours of ${about}${n}, similar shades merged`) : `All ${about}${n} colours`;
 	});
 
 	function addPaletteToCustom() {

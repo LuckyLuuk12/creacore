@@ -1,4 +1,5 @@
 /** Automations: steps for many files, as a small JSON file, and the plan of what a run makes. */
+import { t } from '#lib/i18n/index.ts';
 import { DEFAULT_RULE, planNames, type RenameRule } from '#lib/modules/file-tools/rename.ts';
 import { basename, dirname, extname, join } from '#lib/core/paths/paths.ts';
 
@@ -160,7 +161,7 @@ export function planRun(automation: Automation, inputs: readonly Input[], taken:
 		}
 		index++;
 		if (job.resize && !job.resize.width && !job.resize.height) job.resize = undefined;
-		if (job.resize && !job.convert && !PICTURE_TYPES[ext.toLowerCase()]) job.error ??= `A ${ext.toUpperCase()} cannot be written here. Add a Convert step`;
+		if (job.resize && !job.convert && !PICTURE_TYPES[ext.toLowerCase()]) job.error ??= t(`A ${ext.toUpperCase()} cannot be written here. Add a Convert step`);
 		const folder = targetFolder(automation.folder, input, ext);
 		// With its original gone, a file may keep its own place.
 		const free = (path: string) => !used.has(path.toLowerCase()) && (path === input.path ? automation.originals === 'trash' : !taken(path));

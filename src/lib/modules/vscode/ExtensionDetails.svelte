@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale } from '#lib/i18n/index.ts';
 	import DOMPurify from 'dompurify';
 	import { getApp } from '#lib/app/app-context.ts';
 	import { openExternalUrl } from '#lib/app/native.ts';
@@ -115,7 +116,7 @@
 			<div class="sub">
 				<span>{info?.namespaceDisplayName ?? model.namespace}</span>
 				{#if info?.version ?? manifest?.version}<span>v{installed?.manifest.version ?? info?.version}</span>{/if}
-				{#if info?.downloadCount !== undefined}<span>{info.downloadCount.toLocaleString()} downloads</span>{/if}
+				{#if info?.downloadCount !== undefined}<span>{info.downloadCount.toLocaleString(locale())} downloads</span>{/if}
 				{#if info?.license}<span>{info.license}</span>{/if}
 			</div>
 			<p class="description">{info?.description ?? manifest?.description ?? ''}</p>

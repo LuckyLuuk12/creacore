@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import { withSpace } from './ids';
 import type { Json } from './recipe';
 
@@ -86,7 +87,7 @@ export function extrasOf(o: Json): string[] {
 	return [
 		...conditionsOf(o).map((c) => {
 			const name = nameOfCondition(c);
-			if (name === 'random_chance' && typeof c.chance === 'number') return `${round(c.chance * 100)}% chance`;
+			if (name === 'random_chance' && typeof c.chance === 'number') return t(`${round(c.chance * 100)}% chance`);
 			return `if ${words(name)}`;
 		}),
 		...functions.map((f) => {

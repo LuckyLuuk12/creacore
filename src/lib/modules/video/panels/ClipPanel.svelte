@@ -491,7 +491,7 @@
 	</div>
 {:else}
 	<div class="panel">
-		<p class="title">Edit</p>
+		<p class="title">Video Edit</p>
 		<dl>
 			<dt>Length</dt>
 			<dd>{formatTime(model.length, fps)}</dd>

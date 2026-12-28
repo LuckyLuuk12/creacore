@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale } from '#lib/i18n/index.ts';
 	import Hideable from '#lib/shell/customize/Hideable.svelte';
 	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
 	import { onMount, untrack } from 'svelte';
@@ -343,7 +344,7 @@
 				{#if model.diff.changed === 0}
 					Identical{model.threshold ? ` within tolerance ${model.threshold}` : ''}
 				{:else}
-					{model.diff.changed.toLocaleString()} changed pixels ({percent < 0.01 ? '<0.01' : percent.toFixed(2)}%){model.diff.bounds
+					{model.diff.changed.toLocaleString(locale())} changed pixels ({percent < 0.01 ? '<0.01' : percent.toFixed(2)}%){model.diff.bounds
 						? `, in ${model.diff.bounds.w} × ${model.diff.bounds.h} at ${model.diff.bounds.x}, ${model.diff.bounds.y}`
 						: ''}
 				{/if}

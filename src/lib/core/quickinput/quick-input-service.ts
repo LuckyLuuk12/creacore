@@ -6,6 +6,8 @@ export interface QuickPickItem {
 	id: string;
 	label: string;
 	description?: string;
+	/** Also found by this, such as the English name in another language. */
+	alias?: string;
 	/** Right-aligned hint, e.g. a formatted keybinding. */
 	hint?: string;
 	icon?: Component;
@@ -107,6 +109,10 @@ export class QuickInputService {
 			const descMatch = !match && options.matchOnDescription && item.description ? fuzzyMatch(query, item.description) : null;
 			if (match) scored.push({ item, highlights: match.indices, score: match.score, index });
 			else if (descMatch) scored.push({ item, highlights: [], score: descMatch.score - 50, index });
+			else if (item.alias) {
+				const alias = fuzzyMatch(query, item.alias);
+				if (alias) scored.push({ item, highlights: [], score: alias.score - 20, index });
+			}
 		});
 		if (!options.keepOrder) scored.sort((a, b) => b.score - a.score || a.index - b.index);
 		return {

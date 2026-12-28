@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { git, nativeErrorMessage, type GitBranch, type GitChange, type GitRemoteAction, type GitStatus } from '#lib/app/native-project.ts';
 import { isRemotePath } from '#lib/app/remote-fs.ts';
@@ -446,7 +447,7 @@ export class GitModel {
 		if (!items.length || !repo) return;
 		const untracked = items.filter((i) => i.letter === 'U').map((i) => i.change.path);
 		const tracked = items.filter((i) => i.letter !== 'U').map((i) => i.change.path);
-		const names = items.length === 1 ? `"${items[0]!.change.path.split(/[\\/]/).pop()}"` : `${items.length} files`;
+		const names = items.length === 1 ? `"${items[0]!.change.path.split(/[\\/]/).pop()}"` : t(`${items.length} files`);
 		const choice = await this.app.dialogs.confirm({
 			title: `Discard changes in ${names}?`,
 			message: untracked.length

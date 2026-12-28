@@ -11,6 +11,7 @@
 	import { onBack } from '#lib/core/platform/back.ts';
 	import { isTauri } from '#lib/core/platform/platform.ts';
 	import { appRunning, backToApp, SITE_ROOT } from '#lib/site/bridge.ts';
+	import LanguageMenu from '#lib/site/LanguageMenu.svelte';
 	import WindowControls from '#lib/shell/WindowControls.svelte';
 
 	let { children } = $props();
@@ -82,6 +83,7 @@
 				<a href={REPOSITORY}>GitHub</a>
 			</nav>
 			<div class="nav-actions">
+				<LanguageMenu />
 				<button type="button" class="btn small primary back" aria-label={backLabel} onclick={() => backToApp()}>
 					<ArrowLeft size={15} aria-hidden="true" />
 					<span>{backLabel}</span>

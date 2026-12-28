@@ -3,6 +3,7 @@
  * phone's photos (docs/decisions/0043). The other device's user agrees first,
  * and that device decides where the files go and under which names.
  */
+import { t } from '#lib/i18n/index.ts';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { listDir, readBytes, statPath, type FsEntry } from '#lib/app/native-project.ts';
 import { isRemotePath, toBase64 } from '#lib/app/remote-fs.ts';
@@ -29,7 +30,7 @@ const text = (e: unknown) => String((e as { message?: string })?.message ?? e);
 /** What to tell when it did not work, for the reasons people can do something about. */
 export function sendError(error: unknown, device: string): string {
 	const reason = text(error);
-	return /unknown request: send\./.test(reason) ? `CreaCore on "${device}" is too old for this: update it there.` : reason;
+	return /unknown request: send\./.test(reason) ? t(`CreaCore on "${device}" is too old for this: update it there.`) : reason;
 }
 
 /** One line on how it went. */
@@ -124,7 +125,7 @@ export async function sendFiles(app: Application, chosen: string[], showDevices:
 	if (paths.length > MAX_FILES) return void app.notifications.warn(`At most ${MAX_FILES} files can be sent at a time`);
 	const peer = to ?? (await chooseDevice(app, showDevices));
 	if (!peer) return;
-	const what = paths.length === 1 ? `"${basename(paths[0]!)}"` : `${paths.length} files`;
+	const what = paths.length === 1 ? `"${basename(paths[0]!)}"` : t(`${paths.length} files`);
 	try {
 		const result = await transfer(app, peer, paths, false, `Sending ${what} to "${peer.name}"`);
 		if (result) app.notifications.notify({ ...outcome(result, peer.name), message: result.failed.slice(0, 5).join(', ') || undefined });

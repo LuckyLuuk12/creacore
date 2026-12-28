@@ -238,7 +238,7 @@
 			<span class="sep"></span>
 			<Hideable id="blockbench.edit" label="Add and Delete">
 				<IconButton icon={Plus} label="Add Cube" size={15} onclick={() => model.addCube()} />
-				<IconButton icon={FolderPlus} label="Add Group" shortcut="Ctrl+G groups the selection" size={15} onclick={() => (model.selection.length > 1 ? model.groupSelection() : model.addGroup())} />
+				<IconButton icon={FolderPlus} label="Add Group" tooltip={model.selection.length > 1 ? 'Group the selection' : 'Add Group'} shortcut="Ctrl+G" size={15} onclick={() => (model.selection.length > 1 ? model.groupSelection() : model.addGroup())} />
 				<IconButton icon={Copy} label="Duplicate" shortcut="Ctrl+D" size={15} disabled={!model.selection.length} onclick={() => model.duplicate()} />
 				<IconButton icon={Trash} label="Delete" shortcut="Del" size={15} disabled={!model.selection.length} onclick={() => model.remove()} />
 			</Hideable>

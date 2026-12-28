@@ -7,11 +7,11 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::file_types::{self, FileType, Opener};
 
-/// Files the app was started with, handed once to the main window.
+/// Files the app was started with, and those of later starts, each handed once to the main window.
 #[derive(Default)]
 pub struct LaunchPaths(pub Mutex<Vec<String>>);
 
-/// Event to the main window when a second launch passes files.
+/// Tells the main window that a second launch left files in `LaunchPaths`.
 #[cfg_attr(mobile, allow(dead_code))]
 pub const OPEN_PATHS_EVENT: &str = "creacore://open-paths";
 

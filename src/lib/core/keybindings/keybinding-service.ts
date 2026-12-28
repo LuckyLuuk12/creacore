@@ -1,3 +1,4 @@
+import { keyNames } from '#lib/i18n/keys.ts';
 import type { CommandRegistry } from '../commands/command-registry';
 import { ContextKeys } from '../context/context-key-service';
 import { evaluateWhen, type ContextReader } from '../context/when';
@@ -93,7 +94,8 @@ export class KeybindingService implements Disposable {
 	}
 
 	format(canonical: string): string {
-		return formatKeybinding(canonical, this.mac);
+		const shown = formatKeybinding(canonical, this.mac);
+		return this.mac ? shown : keyNames(shown);
 	}
 
 	normalize(input: string): string {

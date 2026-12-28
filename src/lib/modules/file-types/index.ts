@@ -132,13 +132,16 @@ export const fileTypesModule: ModuleDefinition = {
 		const { app, subscriptions: subs } = ctx;
 		if (!isTauri()) return;
 		// Files from the command line open once the editors are in place.
+		let ready = false;
+		const take = () => void invoke<string[]>('launch_paths').then((paths) => openPaths(app, paths));
 		subs.add(
 			app.events.on('app:ready', () => {
-				void invoke<string[]>('launch_paths').then((paths) => openPaths(app, paths));
+				ready = true;
+				take();
 			})
 		);
 		void import('@tauri-apps/api/event').then(async ({ listen }) => {
-			const unlisten = await listen<string[]>(OPEN_PATHS_EVENT, (event) => void openPaths(app, event.payload));
+			const unlisten = await listen(OPEN_PATHS_EVENT, () => ready && take());
 			subs.add({ dispose: unlisten });
 		});
 		if (os !== 'windows') return;

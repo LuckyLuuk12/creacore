@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale } from '#lib/i18n/index.ts';
 	import ArrowLeftRight from '@lucide/svelte/icons/arrow-left-right';
 	import Camera from '@lucide/svelte/icons/camera';
 	import Download from '@lucide/svelte/icons/download';
@@ -291,7 +292,7 @@
 		const items = [{ id: 'air', label: 'Nothing (air)' }, ...here.filter((b) => b !== from).map((b) => ({ id: b, label: words(b), description: `${b}, also in this structure` })), ...all.map((b) => ({ id: b, label: words(b), description: b }))];
 		const count = counts.find((c) => c.name === from)?.count ?? 0;
 		const choice = await app.quickInput.show({
-			placeholder: `Replace all ${words(from)} (${count.toLocaleString()}) with`,
+			placeholder: `Replace all ${words(from)} (${count.toLocaleString(locale())}) with`,
 			matchOnDescription: true,
 			items: (value) => {
 				const typed = value.trim().toLowerCase();
@@ -344,9 +345,9 @@
 	</div>
 	{#if list && structure}
 		<div class="list">
-			<p>{structure.kind}, {structure.size.join(' × ')}<br />{total.toLocaleString()} blocks{structure.entities ? `, ${structure.entities.toLocaleString()} entities` : ''}</p>
+			<p>{structure.kind}, {structure.size.join(' × ')}<br />{total.toLocaleString(locale())} blocks{structure.entities ? `, ${structure.entities.toLocaleString(locale())} entities` : ''}</p>
 			<ul>
-				{#each counts as c (c.name)}<li title={stacks(c.count) || undefined}><span class="swatch" style:background="#{colourOf(c.name).toString(16).padStart(6, '0')}"></span><span class="name">{words(c.name)}</span><span class="count">{c.count.toLocaleString()}</span>{#if replace}<IconButton icon={ArrowLeftRight} size={12} label="Replace {words(c.name)}" onclick={() => replaceAll(c.name)} />{/if}</li>{/each}
+				{#each counts as c (c.name)}<li title={stacks(c.count) || undefined}><span class="swatch" style:background="#{colourOf(c.name).toString(16).padStart(6, '0')}"></span><span class="name">{words(c.name)}</span><span class="count">{c.count.toLocaleString(locale())}</span>{#if replace}<IconButton icon={ArrowLeftRight} size={12} label="Replace {words(c.name)}" onclick={() => replaceAll(c.name)} />{/if}</li>{/each}
 			</ul>
 		</div>
 	{/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale, t } from '#lib/i18n/index.ts';
 	import ArrowUpDown from '@lucide/svelte/icons/arrow-up-down';
 	import Play from '@lucide/svelte/icons/play';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -111,11 +112,11 @@
 	}
 
 	const grouping = $derived(groupBy ? { groupBy, groupOrder } : {});
-	const groupLabel = $derived(groupBy ? `, grouped by ${PROPERTIES[groupBy].label.toLowerCase()}` : '');
+	const groupLabel = $derived(groupBy ? t(`, grouped by ${PROPERTIES[groupBy].label.toLowerCase()}`) : '');
 	const sort = () =>
 		sortBy === 'random'
 			? propose({ mode: 'shuffle', ...grouping }, groupBy ? `Shuffle within ${PROPERTIES[groupBy].label.toLowerCase()} groups` : 'Shuffle')
-			: propose({ mode: 'sort', by: sortBy, direction, ...grouping }, `Sort by ${PROPERTIES[sortBy].label.toLowerCase()}${direction < 0 ? ', descending' : ''}${groupLabel}`);
+			: propose({ mode: 'sort', by: sortBy, direction, ...grouping }, `Sort by ${PROPERTIES[sortBy].label.toLowerCase()}${direction < 0 ? t(', descending') : ''}${groupLabel}`);
 	const reverse = () => propose({ mode: 'reverse' }, 'Reverse');
 
 	async function applyProposal(play = false) {
@@ -167,7 +168,7 @@
 		const m = Math.round(ms / 60000);
 		return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
 	};
-	const date = (iso: string) => (iso ? new Date(iso).toLocaleDateString() : '');
+	const date = (iso: string) => (iso ? new Date(iso).toLocaleDateString(locale()) : '');
 </script>
 
 <div class="playlist">
@@ -251,7 +252,7 @@
 				{#each history as order (order.id)}
 					{@const lost = service.missingFrom(order, items).length}
 					<div class="order">
-						<span class="when">{new Date(order.at).toLocaleString()}</span>
+						<span class="when">{new Date(order.at).toLocaleString(locale())}</span>
 						<span class="what">{order.label} · {order.uris.length} songs{#if lost} · {lost} no longer in the playlist{/if}</span>
 						<Button onclick={() => restore(order)} disabled={!playlist.editable || !!operation}>Restore This Order</Button>
 						{#if lost}<Button onclick={() => addMissing(order)} disabled={!playlist.editable}>Add Missing Songs Back</Button>{/if}

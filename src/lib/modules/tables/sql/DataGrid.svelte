@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale, t } from '#lib/i18n/index.ts';
 	import { ContextMenu } from 'bits-ui';
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
@@ -214,7 +215,7 @@
 
 	/** The selected rows, read where they were not shown yet. */
 	async function selected() {
-		if (range.bottom - range.top >= MOST_SELECTED) throw new Error(`Select at most ${MOST_SELECTED.toLocaleString()} rows, or use an SQL statement.`);
+		if (range.bottom - range.top >= MOST_SELECTED) throw new Error(`Select at most ${MOST_SELECTED.toLocaleString(locale())} rows, or use an SQL statement.`);
 		const rows = await source.load(range.top, range.bottom - range.top + 1);
 		return rows.cells.map((cells, i) => ({ cells, key: rows.keys[i] ?? [] }));
 	}
@@ -283,7 +284,7 @@
 		event.preventDefault();
 		grid?.focus({ preventScroll: true });
 	}
-	const rowsWord = $derived(range.bottom > range.top ? `${(range.bottom - range.top + 1).toLocaleString()} Rows` : 'Row');
+	const rowsWord = $derived(range.bottom > range.top ? t(`${(range.bottom - range.top + 1).toLocaleString(locale())} Rows`) : 'Row');
 </script>
 
 {#snippet item(text: string, run: () => void, disabled = false)}

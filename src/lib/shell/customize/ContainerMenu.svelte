@@ -4,6 +4,7 @@
 	import Check from '@lucide/svelte/icons/check';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import ButtonStyleMenu from './ButtonStyleMenu.svelte';
+	import TutorialItem from './TutorialItem.svelte';
 	import { getApp } from '#lib/app/app-context.ts';
 	import type { CustomizableItem, ZoneArrangement } from '#lib/core/customization/customization-service.ts';
 
@@ -132,6 +133,7 @@
 				</ContextMenu.Item>
 			{/if}
 			<ButtonStyleMenu target={target?.item.space ? undefined : target?.item} ids={arrangement.flatMap((a) => a.visible.filter((i) => !i.space).map((i) => i.id))} {label} />
+			{#if target && !target.item.space}<TutorialItem id={target.item.id} />{/if}
 			{#if target}<ContextMenu.Separator class="cc-menu-separator" />{/if}
 			<ContextMenu.Sub>
 				<ContextMenu.SubTrigger class="cc-menu-item">

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale } from '#lib/i18n/index.ts';
 	import { getApp } from '#lib/app/app-context.ts';
 	import { git, nativeErrorMessage, type GitFileCommit } from '#lib/app/native-project.ts';
 	import DiffView from '#lib/components/diff/DiffView.svelte';
@@ -38,7 +39,7 @@
 			.catch((e) => !stale && (error = nativeErrorMessage(e)));
 		return () => void (stale = true);
 	});
-	const date = (t: number) => new Date(t * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+	const date = (t: number) => new Date(t * 1000).toLocaleString(locale(), { dateStyle: 'medium', timeStyle: 'short' });
 </script>
 
 {#if error}

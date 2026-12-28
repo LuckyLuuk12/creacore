@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.ts';
 	import { untrack } from 'svelte';
 	import { cssColor, parseHex, toHex, type Rgba } from '../image/raster';
 
@@ -103,7 +104,7 @@
 		role="slider"
 		tabindex="0"
 		aria-label="Saturation and brightness"
-		aria-valuetext={`saturation ${Math.round(hsv.s * 100)}%, brightness ${Math.round(hsv.v * 100)}%`}
+		aria-valuetext={t(`saturation ${Math.round(hsv.s * 100)}%, brightness ${Math.round(hsv.v * 100)}%`)}
 		aria-valuenow={Math.round(hsv.v * 100)}
 		use:drag={(x, y) => {
 			hsv = { ...hsv, s: x, v: 1 - y };

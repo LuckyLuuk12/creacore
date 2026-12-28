@@ -1,12 +1,12 @@
 //! What takes the space in a folder, and which files are the same.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{DirEntry, File, Metadata};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -124,6 +124,64 @@ pub fn usage(root: &Path, cancel: &AtomicBool, progress: &dyn Fn(Progress)) -> A
         prune(&mut tree, least);
     }
     Ok(Usage { tree, largest, unreadable: walk.unreadable, cancelled: cancel.load(Ordering::Relaxed) })
+}
+
+/// How many files there are of each kind, for the suggestions of the first start.
+#[derive(Serialize, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Kinds {
+    /// By extension, in lower case.
+    pub extensions: HashMap<String, usize>,
+    /// By name, for the names asked about.
+    pub names: HashMap<String, usize>,
+    pub files: usize,
+    /// False when time or the number of files ran out first.
+    pub complete: bool,
+}
+
+/// Folders full of files that a program put there.
+const MADE_BY_PROGRAMS: [&str; 9] = ["node_modules", "target", "build", "dist", "vendor", "venv", "__pycache__", "appdata", "library"];
+
+/// Counts the kinds of files in some folders by their names; no file is
+/// opened. Goes a level deeper at a time, so what a person sees first counts
+/// also when `limit` or `most` files end it.
+pub fn kinds(roots: &[PathBuf], names: &[String], limit: Duration, most: usize, cancel: &AtomicBool) -> Kinds {
+    let until = Instant::now() + limit;
+    let mut out = Kinds { complete: true, ..Default::default() };
+    // Documents can be a folder in another one of the list (OneDrive).
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut todo: VecDeque<PathBuf> = roots.iter().cloned().collect();
+    while let Some(dir) = todo.pop_front() {
+        if !seen.insert(dir.clone()) {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else { continue };
+        for entry in entries.flatten() {
+            if out.files >= most || Instant::now() >= until || cancel.load(Ordering::Relaxed) {
+                out.complete = false;
+                return out;
+            }
+            let Ok(kind) = entry.file_type() else { continue };
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            if kind.is_symlink() || name.starts_with('.') {
+                continue;
+            }
+            if kind.is_dir() {
+                if !MADE_BY_PROGRAMS.contains(&name.as_str()) {
+                    todo.push_back(entry.path());
+                }
+            } else if kind.is_file() {
+                out.files += 1;
+                if let Some((_, extension)) = name.rsplit_once('.') {
+                    *out.extensions.entry(extension.to_string()).or_default() += 1;
+                }
+                if names.contains(&name) {
+                    *out.names.entry(name).or_default() += 1;
+                }
+            }
+        }
+    }
+    out
 }
 
 #[derive(Serialize, Debug)]
@@ -267,6 +325,28 @@ pub fn duplicates(root: &Path, min_size: u64, extensions: &[String], skip: &[Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_kinds() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for name in ["a.PNG", "sub/b.png", "sub/deep/pack.mcmeta", "node_modules/x.js", ".git/config.txt", "noext"] {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"").unwrap();
+        }
+        let cancel = AtomicBool::new(false);
+        let long = Duration::from_secs(60);
+        // The same folder twice, and one inside the other, count once.
+        let roots = [root.to_path_buf(), root.join("sub"), root.to_path_buf(), root.join("missing")];
+        let k = kinds(&roots, &["pack.mcmeta".into(), "level.dat".into()], long, 1000, &cancel);
+        assert_eq!((k.files, k.complete), (4, true));
+        assert_eq!(k.extensions, HashMap::from([("png".to_string(), 2), ("mcmeta".to_string(), 1)]));
+        assert_eq!(k.names, HashMap::from([("pack.mcmeta".to_string(), 1)]));
+        let few = kinds(&roots, &[], long, 1, &cancel);
+        assert_eq!((few.files, few.complete), (1, false));
+        assert!(!kinds(&roots, &[], Duration::ZERO, 1000, &cancel).complete);
+    }
 
     #[test]
     fn measures_and_compares() {

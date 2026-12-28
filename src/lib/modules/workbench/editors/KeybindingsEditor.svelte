@@ -26,6 +26,8 @@
 					command,
 					label: commandLabel(command),
 					keys: bindings.map((b) => app.keybindings.format(b.key)),
+					// 'ctrl' finds them too where the key is called otherwise.
+					plain: bindings.map((b) => b.key),
 					source: bindings.some((b) => b.source === 'user') ? 'User' : bindings.length ? 'Default' : '',
 					when: command.when ?? ''
 				};
@@ -35,7 +37,7 @@
 					!query ||
 					r.label.toLowerCase().includes(query) ||
 					r.command.id.toLowerCase().includes(query) ||
-					r.keys.some((k) => k.toLowerCase().includes(query))
+					[...r.keys, ...r.plain].some((k) => k.toLowerCase().includes(query))
 			)
 			.sort((a, b) => a.label.localeCompare(b.label));
 	});

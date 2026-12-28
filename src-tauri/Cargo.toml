@@ -86,3 +86,7 @@ tauri-plugin-updater = "2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[dev-dependencies]
+# Windows without a screen (commands/app.rs).
+tauri = { version = "2", features = ["test"] }

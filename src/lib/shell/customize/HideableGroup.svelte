@@ -6,6 +6,7 @@
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
 	import { getApp } from '#lib/app/app-context.ts';
 	import ButtonStyleMenu from './ButtonStyleMenu.svelte';
+	import TutorialItem from './TutorialItem.svelte';
 	import { setHideableGroup } from './hideable-context';
 
 	/**
@@ -47,6 +48,7 @@
 				</ContextMenu.Item>
 			{/if}
 			<ButtonStyleMenu {target} ids={items.filter((i) => !i.hidden).map((i) => i.id)} {label} />
+			<TutorialItem id={target?.id ?? group} />
 			<ContextMenu.Separator class="cc-menu-separator" />
 			<ContextMenu.Sub>
 				<ContextMenu.SubTrigger class="cc-menu-item">

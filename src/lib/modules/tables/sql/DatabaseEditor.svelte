@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale } from '#lib/i18n/index.ts';
 	import Database from '@lucide/svelte/icons/database';
 	import Download from '@lucide/svelte/icons/download';
 	import Eye from '@lucide/svelte/icons/eye';
@@ -172,7 +173,7 @@
 		mode = 'rows';
 		choose(name);
 	}
-	const count = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
+	const count = (n: number, one: string) => `${n.toLocaleString(locale())} ${one}${n === 1 ? '' : 's'}`;
 	const newTable = 'CREATE TABLE "New Table" (\n\tid INTEGER PRIMARY KEY,\n\tname TEXT NOT NULL\n);';
 </script>
 
@@ -237,7 +238,7 @@
 					<footer>
 						{#if result.columns.length}<span>{result.more ? `The first ${count(QUERY_ROWS, 'row')}` : count(result.cells.length, 'row')}</span>{/if}
 						{#if result.wrote}<span>{count(result.changed, 'row')} changed</span>{/if}
-						<span>{Math.max(1, Math.round(result.milliseconds)).toLocaleString()} ms</span>
+						<span>{Math.max(1, Math.round(result.milliseconds)).toLocaleString(locale())} ms</span>
 					</footer>
 				{/if}
 			{:else if !table}

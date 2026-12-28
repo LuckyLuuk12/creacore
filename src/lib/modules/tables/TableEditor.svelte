@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale } from '#lib/i18n/index.ts';
 	import { ContextMenu } from 'bits-ui';
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
@@ -354,8 +355,8 @@
 		select(table.head.row, Math.max(0, Math.min(left, table.columns - 1)));
 	};
 
-	const plural = (n: number, one: string) => `${n.toLocaleString()} ${one}${n === 1 ? '' : 's'}`;
-	const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 });
+	const plural = (n: number, one: string) => `${n.toLocaleString(locale())} ${one}${n === 1 ? '' : 's'}`;
+	const number = new Intl.NumberFormat(locale(), { maximumFractionDigits: 4 });
 	const selectedRowCount = $derived(table.range.bottom - table.range.top + 1);
 	const selectedColumnCount = $derived(table.range.right - table.range.left + 1);
 </script>
@@ -507,10 +508,10 @@
 		</ContextMenu.Root>
 		{#if chart}<TableChart model={table} onclose={() => (chart = false)} />{/if}
 		<footer>
-			<span>{plural(table.visible.length, 'row')}{table.filter.trim() ? ` of ${(table.table.rows.length - table.headerRows).toLocaleString()}` : ''}, {plural(table.columns, 'column')}</span>
+			<span>{plural(table.visible.length, 'row')}{table.filter.trim() ? ` of ${(table.table.rows.length - table.headerRows).toLocaleString(locale())}` : ''}, {plural(table.columns, 'column')}</span>
 			<span class="grow"></span>
 			{#if table.stats}
-				<span>Filled {table.stats.filled.toLocaleString()}</span>
+				<span>Filled {table.stats.filled.toLocaleString(locale())}</span>
 				{#if table.stats.numbers}
 					<span>Sum {number.format(table.stats.sum)}</span>
 					<span>Average {number.format(table.stats.average)}</span>

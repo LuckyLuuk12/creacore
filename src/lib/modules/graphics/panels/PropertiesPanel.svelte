@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.ts';
 	import { getApp } from '#lib/app/app-context.ts';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import { dirname } from '#lib/core/paths/paths.ts';
@@ -32,7 +33,7 @@
 	const rows = $derived.by(() => {
 		if (!model) return [];
 		const steps = model.steps.length;
-		const edits = steps ? `${model.index} of ${steps} steps${model.dirty ? ', unsaved' : ''}` : '';
+		const edits = steps ? t(`${model.index} of ${steps} steps`) + (model.dirty ? t(', unsaved') : '') : '';
 		const ratio = model.width && model.height ? (model.width / model.height).toFixed(3) : '';
 		return [
 			['Aspect ratio', ratio],

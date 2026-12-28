@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import { commandNames, placesOf, wordsIn, type Expected } from './commands';
 import { gameIds, type IdKind } from './ids';
 import type { Kind, PackIndex, Resource } from './pack';
@@ -75,7 +76,7 @@ export function nearest(name: string, names: Iterable<string>): string | undefin
 	}
 	return best;
 }
-const maybe = (name: string | undefined) => (name ? ` Did you mean ${name}?` : '');
+const maybe = (name: string | undefined) => (name ? t(` Did you mean ${name}?`) : '');
 
 const NAME = /^#?([a-z0-9_.-]+:)?[a-z0-9_./-]+$/;
 /** What is wrong with the name of a thing of the game, or of a tag of those. */
@@ -85,7 +86,7 @@ function gameName(k: Known, kind: Exclude<IdKind, 'itemTag'>, written: string): 
 	const [name, space] = written.split(':').reverse() as [string, string | undefined];
 	if ((space && space !== 'minecraft') || k.ids[kind].has(name)) return undefined;
 	const former = FORMER[kind]?.[name];
-	if (former) return k.format <= former[0] ? undefined : `${name} is called ${former[1]} in the version this pack is for.`;
+	if (former) return k.format <= former[0] ? undefined : t(`${name} is called ${former[1]} in the version this pack is for.`);
 	return `There is no ${GAME_WORDS[kind]} ${name}.${maybe(nearest(name, k.ids[kind]))}`;
 }
 const TAG_OF: Record<string, string> = { entity: 'entity_type', biome: 'worldgen/biome' };

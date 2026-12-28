@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale } from '#lib/i18n/index.ts';
 	import { getApp } from '#lib/app/app-context.ts';
 	import { nativeErrorMessage, readBytes } from '#lib/app/native-project.ts';
 	import DiffView from '#lib/components/diff/DiffView.svelte';
@@ -72,7 +73,7 @@
 <div class="version">
 	<header>
 		<span class="path" title={model.path}>{app.project.relative(model.path)}</span>
-		<span class="when">{new Date(model.version.time).toLocaleString()}, {formatSize(model.version.size)}</span>
+		<span class="when">{new Date(model.version.time).toLocaleString(locale())}, {formatSize(model.version.size)}</span>
 		<Button size="sm" variant="primary" disabled={!service} onclick={() => service?.restore(model.path, model.version)}>Restore This Version</Button>
 	</header>
 	{#if !view}

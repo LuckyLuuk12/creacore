@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import { CommandRegistry } from '#lib/core/commands/command-registry.ts';
 import { ContextKeys, ContextKeyService } from '#lib/core/context/context-key-service.ts';
 import { DialogService } from '#lib/core/dialogs/dialog-service.ts';
@@ -462,17 +463,17 @@ export class Application {
 	/** For another window that is about to restart the app: saves state here and names what would be lost. */
 	async #saveAndNameLosses(): Promise<string[]> {
 		await this.flush();
-		return [...this.#runningWork(), ...this.#unsafeDocuments().map((d) => `“${d.title}” has unsaved changes.`)];
+		return [...this.#runningWork(), ...this.#unsafeDocuments().map((d) => t(`“${d.title}” has unsaved changes.`))];
 	}
 
-	/** Saves the state of every window before an update restarts the app. False when the user keeps working. */
+	/** Saves the state of every window before the app restarts for an update or another language. False when the user keeps working. */
 	async prepareRestart(): Promise<boolean> {
 		if (!(await this.#confirmLosses())) return false;
 		const others = await lossesInOtherWindows();
 		if (others.length) {
 			const choice = await this.dialogs.confirm({
 				title: 'Restart all windows?',
-				message: `The update restarts every CreaCore window. In other windows: ${others.join(' ')}`,
+				message: `This restarts every CreaCore window. In other windows: ${others.join(' ')}`,
 				buttons: [
 					{ id: 'restart', label: 'Restart Anyway', kind: 'danger' },
 					{ id: 'cancel', label: 'Cancel', kind: 'secondary' }

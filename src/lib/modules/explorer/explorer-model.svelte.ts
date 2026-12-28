@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { listDir, nativeErrorMessage, type FsEntry } from '#lib/app/native-project.ts';
@@ -310,7 +311,7 @@ export class ExplorerModel {
 		if (edit.kind === 'rename' && edit.row?.kind === 'group') return undefined;
 		const existing = this.children.get(edit.parent)?.find((e) => e.name.toLowerCase() === name.toLowerCase());
 		const self = edit.kind === 'rename' && edit.row && basename(edit.row.path).toLowerCase() === name.toLowerCase();
-		if (existing && !self && !name.includes('/') && !name.includes('\\')) return `"${name}" already exists here`;
+		if (existing && !self && !name.includes('/') && !name.includes('\\')) return t(`"${name}" already exists here`);
 		return undefined;
 	}
 
@@ -395,7 +396,7 @@ export class ExplorerModel {
 		paths = outermost(paths);
 		// Phones and browsers have no trash: deleting is always permanent there.
 		permanent ||= isMobile || !isTauri() || paths.some((p) => this.inArchive(p));
-		const names = paths.length === 1 ? `"${basename(paths[0]!)}"` : `${paths.length} items`;
+		const names = paths.length === 1 ? `"${basename(paths[0]!)}"` : t(`${paths.length} items`);
 		if (this.app.settings.get('explorer.confirmDelete') || permanent) {
 			const choice = await this.app.dialogs.confirm({
 				title: permanent ? `Permanently delete ${names}?` : `Move ${names} to the trash?`,

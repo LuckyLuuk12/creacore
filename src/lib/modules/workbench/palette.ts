@@ -2,6 +2,7 @@ import { commandLabel } from '#lib/core/commands/command-registry.ts';
 import type { QuickPickItem, QuickPickSource } from '#lib/core/quickinput/quick-input-service.ts';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { fuzzyMatch } from '#lib/core/search/fuzzy.ts';
+import { inEnglish } from '#lib/i18n/index.ts';
 import { basename, join } from '#lib/core/paths/paths.ts';
 import type { ProjectFileIndex } from './project-files.svelte';
 
@@ -65,6 +66,7 @@ function commandItems(app: Application, query: string): QuickPickSource<QuickPic
 		.map<QuickPickItem>((c) => ({
 			id: `command:${c.id}`,
 			label: commandLabel(c),
+			alias: inEnglish(c.title),
 			description: c.description,
 			hint: app.keybindings.labelFor(c.id),
 			icon: c.icon,
@@ -77,6 +79,7 @@ function commandItems(app: Application, query: string): QuickPickSource<QuickPic
 		.map<QuickPickItem>((d) => ({
 			id: `setting:${d.key}`,
 			label: `Preferences: ${d.title}`,
+			alias: inEnglish(d.title),
 			description: `${d.category} setting: ${String(app.settings.inspect(d.key).value)}`
 		}));
 

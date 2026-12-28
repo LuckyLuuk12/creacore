@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import GitBranch from '@lucide/svelte/icons/git-branch';
 import GitCompare from '@lucide/svelte/icons/git-compare';
 import type { ModuleDefinition } from '#lib/app/module.ts';
@@ -237,7 +238,7 @@ export const gitModule: ModuleDefinition = {
 		set('git.selectRepository', async () => {
 			const picked = await app.quickInput.show({
 				placeholder: 'Repository to work in',
-				items: m.repositories.map((r) => ({ id: r.root, label: r.name, description: [app.project.relative(r.root), r.branch, r.changed ? `${r.changed} changed` : ''].filter(Boolean).join(', ') }))
+				items: m.repositories.map((r) => ({ id: r.root, label: r.name, description: [app.project.relative(r.root), r.branch, r.changed ? t(`${r.changed} changed`) : ''].filter(Boolean).join(', ') }))
 			});
 			const repo = m.repositories.find((r) => r.root === picked?.id);
 			if (repo) m.select(repo);

@@ -1,3 +1,4 @@
+import { dockMessages } from './dockview/messages.ts';
 import { createDockview, type DockviewApi, type DockviewGroupPanel, type SerializedDockview } from 'dockview-core';
 import { ContextKeys, type ContextKeyService } from '#lib/core/context/context-key-service.ts';
 import { BackPriority, onBack } from '#lib/core/platform/back.ts';
@@ -151,6 +152,7 @@ export class WorkbenchService implements Disposable {
 			className: 'dockview-theme-creacore cc-workbench-dock',
 			theme: { name: 'creacore', className: 'dockview-theme-creacore', gap: 0 },
 			scrollbars: 'native',
+			messages: dockMessages,
 			noPanelsOverlay: 'emptyGroup',
 			proportionalLayout: false,
 			createComponent: (options) => {
@@ -530,7 +532,11 @@ export class WorkbenchService implements Disposable {
 			if (!api.getPanel(EDITOR_AREA_ID)) throw new Error('layout has no editor area');
 			// Panels whose module is gone are dropped.
 			for (const panel of [...api.panels]) {
-				if (panel.id !== EDITOR_AREA_ID && !this.deps.panels.get(panel.id)) panel.api.close();
+				if (panel.id === EDITOR_AREA_ID) continue;
+				const known = this.deps.panels.get(panel.id);
+				if (!known) panel.api.close();
+				// The layout may have been saved in another language.
+				else if (panel.title !== known.title) panel.api.setTitle(known.title);
 			}
 			this.#configureEditorGroup();
 			this.#collapse.restore(this.#store.value.collapsed[this.#restoringWorkspace ?? this.activeWorkspaceId]);

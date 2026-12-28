@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale } from '#lib/i18n/index.ts';
 	import { getApp } from '#lib/app/app-context.ts';
 	import { git, nativeErrorMessage, type GitBlameLine } from '#lib/app/native-project.ts';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
@@ -36,7 +37,7 @@
 	const uncommitted = (l: GitBlameLine) => /^0+$/.test(l.hash);
 	/** Recent lines stand out. */
 	const age = (l: GitBlameLine) => (newest > oldest ? (l.date - oldest) / (newest - oldest) : 1);
-	const date = (t: number) => new Date(t * 1000).toLocaleDateString();
+	const date = (t: number) => new Date(t * 1000).toLocaleDateString(locale());
 </script>
 
 {#if error}

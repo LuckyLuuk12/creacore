@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { graphicsCard } from '#lib/core/ml/gpu.ts';
 import { fileDocument } from '#lib/modules/text-files/index.ts';
@@ -33,7 +34,7 @@ export function openText(app: Application, text: string): void {
 /** "about 3 minutes", "less than a minute". */
 export function roughly(ms: number): string {
 	const minutes = Math.round(ms / 60_000);
-	return minutes < 1 ? 'less than a minute' : `about ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+	return minutes < 1 ? t('less than a minute') : t(`about ${minutes} minute${minutes === 1 ? '' : 's'}`);
 }
 
 /** Transparent pixels hold black, which would darken the edges next to them. */
@@ -94,7 +95,7 @@ export async function upscale(app: Application, model: ImageModel): Promise<void
 					else if (data.type === 'part') {
 						localStorage.setItem(AGREED, '1');
 						if (!data.done) started = performance.now();
-						const left = data.done ? `, ${roughly(((performance.now() - started) / data.done) * (data.count - data.done))} left` : '';
+						const left = data.done ? t(`, ${roughly(((performance.now() - started) / data.done) * (data.count - data.done))} left`) : '';
 						progress.report({ fraction: data.done / data.count, message: `Part ${Math.min(data.done + 1, data.count)} of ${data.count}${left}` });
 					} else if (data.type === 'done') resolve(data.pixels);
 					else reject(new Error(data.message));

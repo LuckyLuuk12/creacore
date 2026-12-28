@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale } from '#lib/i18n/index.ts';
 	import ArrowDownToLine from '@lucide/svelte/icons/arrow-down-to-line';
 	import Clock from '@lucide/svelte/icons/clock';
 	import Copy from '@lucide/svelte/icons/copy';
@@ -297,7 +298,7 @@
 		{#if !rows && busy === undefined && filtered === undefined && !error}<p class="none">{count ? 'No line passes the filter.' : 'This log is empty.'}</p>{/if}
 	</div>
 	<footer>
-		<span>{filtering ? `${found.length.toLocaleString()} of ${count.toLocaleString()}` : count.toLocaleString()} lines</span>
+		<span>{filtering ? `${found.length.toLocaleString(locale())} of ${count.toLocaleString(locale())}` : count.toLocaleString(locale())} lines</span>
 		{#if busy !== undefined}<span>Reading {Math.round(busy * 100)}%</span>{:else if filtered !== undefined}<span>Filtering {Math.round(filtered * 100)}%</span>{/if}
 		<span class="space"></span>
 		{#if filtering}<span>Click a line number to see the lines around it</span>{/if}

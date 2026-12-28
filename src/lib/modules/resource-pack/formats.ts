@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 /** Resource pack formats per Minecraft (Java Edition) version, and `pack.mcmeta`. */
 
 export interface GameVersion {
@@ -86,5 +87,5 @@ export function rangeLabel(from: number, to: number): string {
 	const inside = VERSIONS.filter((v) => v.format >= from && v.format <= to);
 	const first = inside[0]?.label.split(' to ')[0];
 	const last = inside.at(-1)?.label.split(' to ').at(-1);
-	return !first ? 'no released version' : first === last ? first : `${first} to ${last}`;
+	return !first ? t('no released version') : first === last ? first : t(`${first} to ${last}`);
 }

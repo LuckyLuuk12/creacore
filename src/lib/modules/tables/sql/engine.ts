@@ -1,3 +1,4 @@
+import { locale, t } from '#lib/i18n/index.ts';
 import type { BindParams, Database, SqlJsStatic, Statement } from 'sql.js';
 
 export type Value = null | number | bigint | string | Uint8Array;
@@ -59,6 +60,8 @@ export interface QueryResult {
 }
 
 const LONGEST = 1000;
+/** The name of the step for statements typed by a person. */
+const RUN_SQL = 'Run SQL';
 export const QUERY_ROWS = 10_000;
 const MAGIC = 'SQLite format 3\0';
 
@@ -66,7 +69,7 @@ export const quote = (name: string) => `"${name.replace(/"/g, '""')}"`;
 
 export function cellOf(value: Value): Cell {
 	if (value === null) return { type: 'null', text: 'NULL' };
-	if (value instanceof Uint8Array) return { type: 'blob', text: `${value.length.toLocaleString('en')} bytes` };
+	if (value instanceof Uint8Array) return { type: 'blob', text: t(`${value.length.toLocaleString(locale())} bytes`) };
 	if (typeof value === 'bigint') return { type: 'integer', text: String(value) };
 	if (typeof value === 'number') return { type: 'real', text: Number.isInteger(value) && Math.abs(value) < 1e15 ? value.toFixed(1) : String(value) };
 	return value.length > LONGEST ? { type: 'text', text: value.slice(0, LONGEST), cut: true } : { type: 'text', text: value };
@@ -306,7 +309,7 @@ export class Engine {
 
 	replay(entries: readonly { label: string; steps: Step[] }[]): void {
 		for (const { label, steps } of entries) {
-			if (label === 'Run SQL') this.query(steps[0]!.sql);
+			if (label === RUN_SQL) this.query(steps[0]!.sql);
 			else this.change(label, steps);
 		}
 	}
@@ -317,7 +320,7 @@ export class Engine {
 		const out: QueryResult = { columns: [], cells: [], more: false, changed: 0, wrote: false, milliseconds: 0 };
 		const total = () => Number(this.#all('SELECT total_changes()')[0]![0]);
 		this.#within(
-			'Run SQL',
+			RUN_SQL,
 			[{ sql }],
 			() => {
 				const before = total();

@@ -4,6 +4,7 @@
 	import { builtinModules } from '#lib/app/modules.ts';
 	import { isTauri } from '#lib/core/platform/platform.ts';
 	import { SITE_ROOT } from '#lib/site/bridge.ts';
+	import { keyNames } from '#lib/i18n/keys.ts';
 
 	const mod = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 
@@ -33,7 +34,7 @@
 	})();
 
 	const shortcuts: [string, string][] = [
-		[`${mod}+Shift+P or F1`, 'Command palette: every action by name'],
+		[`${mod}+Shift+P / F1`, 'Command palette: every action by name'],
 		[`${mod}+P`, 'Go to a file, open editor or layout'],
 		[`${mod}+S`, 'Save'],
 		[`${mod}+Shift+F`, 'Find in Files'],
@@ -101,7 +102,7 @@
 		<p>The window is built from a few parts that are the same everywhere:</p>
 		<ul>
 			<li><strong>Title bar and menus</strong> at the top: File, View and Help, plus the CreaCore button with the version and what's new.</li>
-			<li><strong>Toolbar</strong>: buttons for panels and actions. Right-click it to move it to another side, hide and show buttons, or show them as an icon, as text or both. Add Space puts room between buttons, which you can drag and size. Buttons without use in the open folder are left out; Always Show keeps one. The buttons of an editor's own tools can be hidden and styled too.</li>
+			<li><strong>Toolbar</strong>: buttons for panels and actions. Right-click it to move it to another side, hide and show buttons, or show them as an icon, as text or both. Add Space puts room between buttons, which you can drag and size. Buttons without use in the open folder are left out; Always Show keeps one. The buttons of an editor's own tools can be hidden and styled too. Show in Tutorial, in the same menu, explains what a button belongs to.</li>
 			<li><strong>Side panels</strong>: Explorer, File Explorer, Source Control, Devices and others. Drag a panel's tab to move it to the other side or the bottom.</li>
 			<li><strong>Editors</strong> in the middle, as tabs. Drag a tab next to another to split, or use <kbd>{mod}+\</kbd>. A tab can also move to a new window.</li>
 			<li><strong>Bottom panel</strong> for output, notifications and the terminal; <kbd>{mod}+J</kbd> hides it.</li>
@@ -121,7 +122,7 @@
 		</p>
 		<p>Dropping or pasting files into the window opens them, even from outside the open folder.</p>
 		<ul>
-			<li><strong>Find in Files</strong> (<kbd>{mod}+Shift+F</kbd>) searches the text of the whole folder. Replacing shows every change first and can be undone.</li>
+			<li><strong>Find in Files</strong> (<kbd>{keyNames(`${mod}+Shift+F`)}</kbd>) searches the text of the whole folder. Replacing shows every change first and can be undone.</li>
 			<li><strong>Local History</strong> keeps earlier versions of the files you save in CreaCore for a month: right-click a file or its tab to compare them and put one back.</li>
 			<li><strong>File Tools</strong> rename many files at once, find duplicates and show what takes the space.</li>
 			<li><strong>Automations</strong> resize, convert, rename and sort many files with steps you save. You see every result before it is made.</li>
@@ -155,7 +156,7 @@
 
 		<h2 id="plugins">Plugins</h2>
 		<p>
-			Every feature is a plugin you can turn on or off in Plugins (<kbd>{mod}+Shift+X</kbd>), immediately and without restarting. A plugin that is off adds nothing to the window and
+			Every feature is a plugin you can turn on or off in Plugins (<kbd>{keyNames(`${mod}+Shift+X`)}</kbd>), immediately and without restarting. A plugin that is off adds nothing to the window and
 			does no work in the background. These are the plugins in this version of CreaCore:
 		</p>
 		{#each categories as [category, modules] (category)}
@@ -177,6 +178,8 @@
 			Settings (<kbd>{mod}+,</kbd>) are grouped by feature and searchable; changes apply at once. The theme button picks one of the built-in themes, and the
 			<strong>Theme Editor</strong> changes any colour. How fast tooltips appear is a setting too. Keyboard shortcuts can be changed in Help, Keyboard Shortcuts Reference: click a command and press the new keys, one combination or two after each other.
 		</p>
+		<p>CreaCore speaks English, Dutch, French, German and Spanish. It follows the language of your device; choose another under General in the settings, or at the top of this website.</p>
+		<p>The first start asks what you work with and turns on the plugins for it. <strong>Set Up CreaCore</strong> in the Help menu shows it again.</p>
 
 		<h2 id="sync">Device Sync</h2>
 		<p>Device Sync lets CreaCore on your phone and your computer use each other's files, directly over your network.</p>
@@ -215,7 +218,7 @@
 			<thead><tr><th>Keys</th><th>Does</th></tr></thead>
 			<tbody>
 				{#each shortcuts as [keys, what] (keys)}
-					<tr><td><kbd>{keys}</kbd></td><td>{what}</td></tr>
+					<tr><td><kbd>{keyNames(keys)}</kbd></td><td>{what}</td></tr>
 				{/each}
 			</tbody>
 		</table>

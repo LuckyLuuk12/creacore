@@ -37,8 +37,6 @@ pub mod accounts;
 pub mod discord;
 pub mod external_files;
 
-#[cfg(desktop)]
-use tauri::Emitter;
 use tauri::Manager;
 
 /// State shared with command handlers.
@@ -75,20 +73,13 @@ pub fn run() {
     let mut builder = tauri::Builder::default();
 
     // Must be registered first: a second launch focuses the running instance
-    // instead of opening another window on the same state files.
+    // (or opens its main window again) instead of using the same state files twice.
     #[cfg(desktop)]
     {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             // Files opened from Explorer while CreaCore runs go to the running window.
             let paths = file_types::paths_from_args(args.into_iter().skip(1), std::path::Path::new(&cwd));
-            if !paths.is_empty() {
-                let _ = app.emit_to("main", commands::file_types::OPEN_PATHS_EVENT, paths);
-            }
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.unminimize();
-                let _ = window.show();
-                let _ = window.set_focus();
-            }
+            commands::app::launched_again(app, paths);
         }));
     }
 
@@ -230,6 +221,7 @@ pub fn run() {
             commands::search::search_start,
             commands::search::search_cancel,
             commands::search::folder_usage,
+            commands::search::file_kinds,
             commands::search::folder_duplicates,
             commands::net_tools::http_send,
             commands::app::window_open,

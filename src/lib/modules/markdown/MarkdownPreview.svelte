@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.ts';
 	import { getApp } from '#lib/app/app-context.ts';
 	import { mediaUrl } from '#lib/app/media-url.ts';
 	import { openExternalUrl } from '#lib/app/native.ts';
@@ -177,7 +178,7 @@
 		if (gen !== generation) return;
 		if (!file) {
 			el.classList.add('missing');
-			el.setAttribute('title', `"${src}" was not found`);
+			el.setAttribute('title', t(`"${src}" was not found`));
 			return;
 		}
 		try {
@@ -235,7 +236,7 @@
 		if (gen !== generation) return;
 		if (!file) {
 			embed.classList.add('missing');
-			embed.title = `"${target}" was not found`;
+			embed.title = t(`"${target}" was not found`);
 			return;
 		}
 		if (kind === 'audio' || kind === 'video') {
@@ -318,7 +319,7 @@
 		}
 		const resolved = await resolveLink(app, path, target);
 		if (resolved) await app.run('file.openPath', resolved);
-		else notice(`"${file}" was not found`, 'The note or file does not exist in this folder.');
+		else notice(t(`"${file}" was not found`), 'The note or file does not exist in this folder.');
 	}
 
 	function scrollTo(anchor: string) {

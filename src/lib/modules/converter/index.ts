@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import Repeat from '@lucide/svelte/icons/repeat';
 import type { Application } from '#lib/app/application.svelte.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
@@ -168,7 +169,7 @@ export const converterModule: ModuleDefinition = {
 				const target = await freeTarget(source, route.extension);
 				try {
 					const result = await runConversion(app, source, target, route);
-					const what = result.outputs.length > 1 ? `${result.outputs.length} files in ${basename(dirname(result.outputs[0]!))}` : basename(result.outputs[0]!);
+					const what = result.outputs.length > 1 ? t(`${result.outputs.length} files in ${basename(dirname(result.outputs[0]!))}`) : basename(result.outputs[0]!);
 					app.notifications.success(`Converted to ${route.label}`, `${what} (${result.via})`);
 				} catch (error) {
 					if (error instanceof OperationCancelledError) return;

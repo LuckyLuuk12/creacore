@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.ts';
 	import Hideable from '#lib/shell/customize/Hideable.svelte';
 	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
 	import ImagePlus from '@lucide/svelte/icons/image-plus';
@@ -20,7 +21,7 @@
 		{ command: 'graphics.newImage', label: 'NEW IMG', kind: 'image', icon: ImagePlus, detail: 'Transparent PNG' },
 		{ command: 'file.newTextFile', label: 'NEW TXT', kind: 'text', icon: FilePlus, detail: 'Empty text file' }
 	] as const;
-	const where = $derived(app.project.root ? `in ${app.project.name}` : 'choose where on save');
+	const where = $derived(app.project.root ? t(`in ${app.project.name}`) : t('choose where on save'));
 
 	const favorites = $derived(app.project.favorites);
 	// Starred folders are listed on the right, so the recent list leaves them out.

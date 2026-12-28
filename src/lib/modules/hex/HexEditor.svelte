@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { t } from '#lib/i18n/index.ts';
 	import ArrowDown from '@lucide/svelte/icons/arrow-down';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
 	import Binary from '@lucide/svelte/icons/binary';
@@ -210,7 +211,7 @@
 			field.value = value(r);
 		}
 	}
-	const sizeText = $derived(model.size < 1024 ? `${model.size} bytes` : `${(model.size / 1024 ** Math.min(3, Math.floor(Math.log2(model.size) / 10))).toFixed(1)} ${['', 'KB', 'MB', 'GB'][Math.min(3, Math.floor(Math.log2(model.size) / 10))]}`);
+	const sizeText = $derived(model.size < 1024 ? t(`${model.size} bytes`) : `${(model.size / 1024 ** Math.min(3, Math.floor(Math.log2(model.size) / 10))).toFixed(1)} ${['', 'KB', 'MB', 'GB'][Math.min(3, Math.floor(Math.log2(model.size) / 10))]}`);
 </script>
 
 <div class="hex">

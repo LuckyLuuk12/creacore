@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale } from '#lib/i18n/index.ts';
 	import ChartColumn from '@lucide/svelte/icons/chart-column';
 	import ChartLine from '@lucide/svelte/icons/chart-line';
 	import X from '@lucide/svelte/icons/x';
@@ -19,8 +20,8 @@
 	let height = $state(240);
 	let hover = $state<number>();
 
-	const compact = new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 2 });
-	const full = new Intl.NumberFormat(undefined, { maximumFractionDigits: 6 });
+	const compact = new Intl.NumberFormat(locale(), { notation: 'compact', maximumFractionDigits: 2 });
+	const full = new Intl.NumberFormat(locale(), { maximumFractionDigits: 6 });
 
 	const flat = $derived(data.series.flatMap((s) => s.values.filter((v) => v !== undefined)));
 	const ticks = $derived(flat.length ? axis(Math.min(...flat), Math.max(...flat), kind === 'bar') : [0, 1]);

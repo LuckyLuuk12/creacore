@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale } from '#lib/i18n/index.ts';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import X from '@lucide/svelte/icons/x';
 	import { getApp } from '#lib/app/app-context.ts';
@@ -15,7 +16,7 @@
 		if (app.notifications.unreadCount() > 0) app.notifications.markAllRead();
 	});
 
-	const time = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour12: false });
+	const time = (t: number) => new Date(t).toLocaleTimeString(locale(), { hour12: false });
 </script>
 
 <div class="notifications">

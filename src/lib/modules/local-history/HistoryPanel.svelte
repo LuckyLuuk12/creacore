@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale } from '#lib/i18n/index.ts';
 	import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
 	import Trash from '@lucide/svelte/icons/trash-2';
 	import { getApp } from '#lib/app/app-context.ts';
@@ -43,8 +44,8 @@
 		};
 	});
 
-	const time = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
-	const day = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+	const time = new Intl.DateTimeFormat(locale(), { hour: '2-digit', minute: '2-digit' });
+	const day = new Intl.DateTimeFormat(locale(), { weekday: 'short', day: 'numeric', month: 'short' });
 	const dayOf = (t: number) => (new Date(t).toDateString() === new Date().toDateString() ? 'Today' : day.format(t));
 
 	async function putBack(file: DeletedFile) {
@@ -79,7 +80,7 @@
 		{#each versions as version, i (version.id)}
 			{#if i === 0 || dayOf(versions[i - 1]!.time) !== dayOf(version.time)}<h3>{dayOf(version.time)}</h3>{/if}
 			<div class="row">
-				<button type="button" class="open" title={new Date(version.time).toLocaleString()} onclick={() => app.editorArea.open(versionDocument({ path, version }))}>
+				<button type="button" class="open" title={new Date(version.time).toLocaleString(locale())} onclick={() => app.editorArea.open(versionDocument({ path, version }))}>
 					<span class="time">{time.format(version.time)}</span>
 					<span class="reason">{REASONS[version.reason]}</span>
 					<span class="size">{formatSize(version.size)}</span>

@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import { columnName, numberOf } from './csv';
 import type { TableModel } from './table-model.svelte';
 
@@ -30,7 +31,7 @@ export function chartData(model: TableModel): ChartData {
 	const others = [...columns.filter((c) => !numeric.includes(c)), ...(numeric.includes(0) || columns.includes(0) ? [] : [0])];
 	const label = others[0];
 	const plotted = numeric.slice(0, MAX_SERIES);
-	const left_ = [numeric.length > plotted.length ? `${numeric.length - plotted.length} more columns` : '', all.length > rows.length ? `${all.length - rows.length} more rows` : ''].filter(Boolean).join(' and ');
+	const left_ = [numeric.length > plotted.length ? t(`${numeric.length - plotted.length} more columns`) : '', all.length > rows.length ? t(`${all.length - rows.length} more rows`) : ''].filter(Boolean).join(t(' and '));
 	return {
 		labels: rows.map((r) => (label === undefined ? String(r + 1) : model.cell(r, label))),
 		series: plotted.map((c) => ({ name: model.titles[c]?.trim() || `Column ${columnName(c)}`, values: rows.map((r) => numberOf(model.cell(r, c))) })),

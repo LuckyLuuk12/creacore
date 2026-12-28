@@ -1,5 +1,5 @@
 /** Days as "2026-12-31", which sort as text and have no time zone. */
-
+import { locale as appLocale } from '#lib/i18n/index.ts';
 const two = (n: number) => String(n).padStart(2, '0');
 const DAY = 86_400_000;
 
@@ -39,13 +39,13 @@ export function monthDays(year: number, month: number, firstWeekday: number): st
 export type DayOrder = 'dmy' | 'mdy' | 'ymd';
 
 /** In which order this system writes dates. */
-export function dayOrder(locale?: string): DayOrder {
+export function dayOrder(locale: string | undefined = appLocale()): DayOrder {
 	const parts = new Intl.DateTimeFormat(locale).formatToParts(new Date(2026, 11, 31)).map((p) => p.type[0]);
 	const order = parts.filter((p) => p === 'd' || p === 'm' || p === 'y').join('');
 	return order === 'mdy' || order === 'ymd' ? order : 'dmy';
 }
 
-export function firstWeekday(locale?: string): number {
+export function firstWeekday(locale: string | undefined = appLocale()): number {
 	const l = new Intl.Locale(locale ?? new Intl.DateTimeFormat().resolvedOptions().locale) as Intl.Locale & { getWeekInfo?: () => { firstDay: number }; weekInfo?: { firstDay: number } };
 	return ((l.getWeekInfo?.() ?? l.weekInfo)?.firstDay ?? 1) % 7;
 }
@@ -65,7 +65,7 @@ const find = (lists: string[][], word: string) => {
  * "today", "tomorrow", "friday", "+3", "2w". Without a year it is the next
  * time that day comes.
  */
-export function readDay(input: string, from: string, order: DayOrder = dayOrder(), locale?: string): string | undefined {
+export function readDay(input: string, from: string, order: DayOrder = dayOrder(), locale: string | undefined = appLocale()): string | undefined {
 	const text = input.trim().toLowerCase();
 	if (!text) return undefined;
 	const ok = (y: number, m: number, d: number) => {
@@ -112,7 +112,7 @@ export function readDay(input: string, from: string, order: DayOrder = dayOrder(
 }
 
 /** A day for reading: "Today", "Tomorrow", "31 Dec", with the year when it is another one. */
-export function showDay(day: string, now: string, locale?: string): string {
+export function showDay(day: string, now: string, locale: string | undefined = appLocale()): string {
 	const away = Math.round((Date.parse(day) - Date.parse(now)) / DAY);
 	if (away === 0) return 'Today';
 	if (away === 1) return 'Tomorrow';

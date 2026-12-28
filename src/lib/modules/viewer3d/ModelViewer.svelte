@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale, t } from '#lib/i18n/index.ts';
 	import Box from '@lucide/svelte/icons/box';
 	import Camera from '@lucide/svelte/icons/camera';
 	import Download from '@lucide/svelte/icons/download';
@@ -57,7 +58,7 @@
 	let needsRender = true;
 	const invalidate = () => (needsRender = true);
 
-	const round = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 4 });
+	const round = new Intl.NumberFormat(locale(), { maximumSignificantDigits: 4 });
 
 	function box(): THREE.Box3 {
 		stand.updateMatrixWorld(true);
@@ -285,7 +286,7 @@
 				const { OBJExporter } = await import('three/examples/jsm/exporters/OBJExporter.js');
 				blob = new Blob([new OBJExporter().parse(stand)], { type: 'text/plain' });
 			}
-			const saved = await saveFile('Export Model', `${stem(basename(path))}.${format}`, { name: `${format.toUpperCase()} Model`, extensions: [format] }, blob);
+			const saved = await saveFile('Export Model', `${stem(basename(path))}.${format}`, { name: t(`${format.toUpperCase()} Model`), extensions: [format] }, blob);
 			if (saved) app.notifications.success(`Exported "${basename(saved)}"`);
 		} catch (error) {
 			app.reportError(error, 'Could not export the model');
@@ -317,11 +318,11 @@
 			<div class="message">Loading…</div>
 		{:else if info && stats}
 			<dl>
-				<dt>Triangles</dt><dd>{stats.triangles.toLocaleString()}</dd>
-				<dt>Vertices</dt><dd>{stats.vertices.toLocaleString()}</dd>
-				<dt>Meshes</dt><dd>{stats.meshes.toLocaleString()}</dd>
-				<dt>Materials</dt><dd>{stats.materials.toLocaleString()}</dd>
-				<dt>Textures</dt><dd>{stats.textures.toLocaleString()}</dd>
+				<dt>Triangles</dt><dd>{stats.triangles.toLocaleString(locale())}</dd>
+				<dt>Vertices</dt><dd>{stats.vertices.toLocaleString(locale())}</dd>
+				<dt>Meshes</dt><dd>{stats.meshes.toLocaleString(locale())}</dd>
+				<dt>Materials</dt><dd>{stats.materials.toLocaleString(locale())}</dd>
+				<dt>Textures</dt><dd>{stats.textures.toLocaleString(locale())}</dd>
 				{#if size}<dt>Size</dt><dd>{round.format(size.x)} × {round.format(size.y)} × {round.format(size.z)}</dd>{/if}
 			</dl>
 		{/if}

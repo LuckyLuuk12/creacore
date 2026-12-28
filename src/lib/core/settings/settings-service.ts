@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import { Emitter } from '../events/emitter';
 import { ChangeTracker } from '../events/reactive';
 import { toDisposable, type Disposable } from '../lifecycle/disposable';
@@ -252,14 +253,14 @@ export function validateValue(def: SettingDefinition, value: unknown): string | 
 			return typeof value === 'string' ? undefined : 'expected a string';
 		case 'number':
 			if (typeof value !== 'number' || Number.isNaN(value)) return 'expected a number';
-			if (def.min !== undefined && value < def.min) return `must be at least ${def.min}`;
-			if (def.max !== undefined && value > def.max) return `must be at most ${def.max}`;
+			if (def.min !== undefined && value < def.min) return t(`must be at least ${def.min}`);
+			if (def.max !== undefined && value > def.max) return t(`must be at most ${def.max}`);
 			return undefined;
 		case 'enum':
 			if (typeof def.options === 'function') return typeof value === 'string' ? undefined : 'expected a string';
 			return def.options.some((o) => o.value === value)
 				? undefined
-				: `expected one of ${def.options.map((o) => o.value).join(', ')}`;
+				: t(`expected one of ${def.options.map((o) => o.value).join(', ')}`);
 		case 'json':
 			return value === undefined ? 'expected a value' : undefined;
 	}

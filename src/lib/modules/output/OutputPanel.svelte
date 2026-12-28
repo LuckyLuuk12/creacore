@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale } from '#lib/i18n/index.ts';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import ArrowDownToLine from '@lucide/svelte/icons/arrow-down-to-line';
 	import { tick } from 'svelte';
@@ -36,7 +37,7 @@
 		}
 	});
 
-	const time = (t: number) => new Date(t).toLocaleTimeString(undefined, { hour12: false });
+	const time = (t: number) => new Date(t).toLocaleTimeString(locale(), { hour12: false });
 </script>
 
 <div class="output">

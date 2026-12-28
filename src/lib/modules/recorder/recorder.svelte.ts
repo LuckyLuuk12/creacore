@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { pickSavePath } from '#lib/app/native.ts';
 import { createPath, freePath, readBytes, statPath, writeImage } from '#lib/app/native-project.ts';
@@ -134,7 +135,7 @@ export class Recorder {
 	addScene(copy = false): void {
 		const { scenes } = this.setup;
 		const id = freshId('scene', scenes);
-		scenes.push({ id, name: freshName(copy ? `${this.scene.name} copy` : `Scene ${scenes.length + 1}`, scenes), items: copy ? $state.snapshot(this.scene.items) : [] });
+		scenes.push({ id, name: freshName(copy ? t(`${this.scene.name} copy`) : `Scene ${scenes.length + 1}`, scenes), items: copy ? $state.snapshot(this.scene.items) : [] });
 		this.showScene(id);
 	}
 

@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import { adopt, type DataNode, type Kind } from '#lib/modules/data-tree/node.ts';
 
 /** Minecraft's own data format (NBT), as Java and Bedrock write it. */
@@ -29,6 +30,7 @@ const KINDS: Record<Type, Kind> = { end: 'null', byte: 'number', short: 'number'
 const SHOWN = 4096;
 const MOST = 1024 * 1024 * 1024;
 const DEPTH = 512;
+const TOO_LARGE = 'The data is too large';
 
 export function make(type: Type, value?: string | Numbers): NbtNode {
 	const node: NbtNode = { kind: KINDS[type], type, from: 0, to: 0, keyFrom: 0 };
@@ -40,7 +42,7 @@ export function make(type: Type, value?: string | Numbers): NbtNode {
 export function setNumbers(node: NbtNode, data: Numbers): void {
 	node.data = data;
 	node.locked = data.length > SHOWN;
-	node.value = node.locked ? `${data.length} numbers` : data.join(', ');
+	node.value = node.locked ? t(`${data.length} numbers`) : data.join(', ');
 }
 
 /** Java's own kind of UTF-8: no zero bytes, and pairs written as two times three. */
@@ -183,7 +185,7 @@ async function pump(bytes: Uint8Array, stream: CompressionStream | Decompression
 		size += value.length;
 		if (size > MOST) {
 			await reader.cancel().catch(() => undefined);
-			throw new Error('The data is too large');
+			throw new Error(TOO_LARGE);
 		}
 		parts.push(value as Uint8Array<ArrayBuffer>);
 	}
@@ -206,7 +208,7 @@ export async function readNbt(bytes: Uint8Array): Promise<NbtFile> {
 	else if (bytes[0] === 0x78 && bytes[0] * 256 + bytes[1]! > 0 && (bytes[0] * 256 + bytes[1]!) % 31 === 0) packing = 'deflate';
 	if (packing !== 'none') {
 		data = await pump(bytes, new DecompressionStream(packing)).catch((error: Error) => {
-			throw new Error(/too large/.test(error.message) ? error.message : 'The packed data is damaged');
+			throw new Error(error.message === TOO_LARGE ? TOO_LARGE : 'The packed data is damaged');
 		});
 	}
 	const attempt = (little: boolean, header?: number): NbtFile => {

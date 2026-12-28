@@ -13,6 +13,7 @@
 	import Button from '#lib/components/ui/Button.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import { enumOptions, type SettingDefinition, type SettingKey, type SettingTarget } from '#lib/core/settings/settings-service.ts';
+	import { inEnglish } from '#lib/i18n/index.ts';
 	import { markWords, searchWords } from '#lib/core/search/words.ts';
 	import type { EditorProps } from '#lib/workspace/registry/editor-registry.ts';
 	import type { SingletonEditorModel } from './open.svelte';
@@ -60,6 +61,7 @@
 		const from = definitions.filter((def) => (!modified || isModified(def)) && (!category || def.category.toLowerCase().startsWith(category)));
 		return searchWords(text, from, (def) => [
 			{ text: def.title, weight: 100, fuzzy: true },
+			{ text: inEnglish(def.title), weight: 60 },
 			{ text: def.category, weight: 60, fuzzy: true },
 			{ text: def.key, weight: 40, fuzzy: true },
 			{ text: def.keywords ?? '', weight: 40, fuzzy: true },

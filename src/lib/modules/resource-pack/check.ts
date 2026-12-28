@@ -4,6 +4,7 @@
  * game's own files are not known here, so a missing file under `minecraft`
  * is counted, not reported: most packs lean on the game for those.
  */
+import { t } from '#lib/i18n/index.ts';
 import { readMeta } from './formats';
 
 export interface Issue {
@@ -155,10 +156,10 @@ export async function checkPack(source: PackSource): Promise<Report> {
 			if (!isObject(event) || !Array.isArray(event.sounds)) continue;
 			for (const s of event.sounds) {
 				const id = isObject(s) ? s.name : s;
-				if (typeof id !== 'string') add('error', file, `"${name}" has a sound without a name`);
+				if (typeof id !== 'string') add('error', file, t(`"${name}" has a sound without a name`));
 				else if (isObject(s) && s.type === 'event') {
 					const to = parseId(id);
-					if (to.ns !== 'minecraft' && !(to.path in (events.get(to.ns) ?? {}))) add('error', file, `"${name}" plays the event "${id}", which does not exist`);
+					if (to.ns !== 'minecraft' && !(to.path in (events.get(to.ns) ?? {}))) add('error', file, t(`"${name}" plays the event "${id}", which does not exist`));
 				} else need(file, id, 'sound', 'sounds/', '.ogg');
 			}
 		}
@@ -175,7 +176,7 @@ export async function checkPack(source: PackSource): Promise<Report> {
 			if (missing.length) add('info', file, `${missing.length} of ${Object.keys(base).length} texts are not translated`);
 			for (const [key, text] of Object.entries(texts)) {
 				const from = base[key];
-				if (typeof from === 'string' && typeof text === 'string' && placeholders(from) !== placeholders(text)) add('warning', file, `"${key}" has other placeholders (%s) than the English text`);
+				if (typeof from === 'string' && typeof text === 'string' && placeholders(from) !== placeholders(text)) add('warning', file, t(`"${key}" has other placeholders (%s) than the English text`));
 			}
 		}
 	}

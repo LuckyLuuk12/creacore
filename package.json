@@ -25,6 +25,7 @@
 		"build:node-host": "bun build src/lib/modules/vscode/host/node-host.ts --target=node --format=cjs --outfile=src-tauri/resources/vscode-node-host.cjs",
 		"preview": "vite preview",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+		"i18n": "bun scripts/i18n.ts",
 		"test": "vitest run",
 		"test:watch": "vitest",
 		"tauri": "tauri",

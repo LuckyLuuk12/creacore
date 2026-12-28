@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import DOMPurify from 'dompurify';
 import { indentUnit } from '@codemirror/language';
 import type { Text } from '@codemirror/state';
@@ -390,7 +391,7 @@ export class ExtensionService {
 				this.app.log.warn(`${ext.id}: command ${c.command}: ${nativeErrorMessage(error)}`);
 			}
 		}
-		if (commands.length) contributed.push(`${commands.length} command${commands.length === 1 ? '' : 's'}`);
+		if (commands.length) contributed.push(t(`${commands.length} command${commands.length === 1 ? '' : 's'}`));
 		const submenus = new Map((Array.isArray(contributes.submenus) ? (contributes.submenus as { id?: string; label?: string }[]) : []).map((s) => [s?.id, s?.label]));
 		const menuEntries = (list: ManifestMenuItem[] | undefined, menu: string, subject: Subject, depth: number): MenuEntry[] =>
 			(Array.isArray(list) ? list : []).flatMap((m): MenuEntry[] => {
@@ -408,7 +409,7 @@ export class ExtensionService {
 			store.add(this.app.menus.registerItems(menuEntries(menus[from], menu, subject, 0)));
 		}
 		const views = this.views.contribute(ext, store);
-		if (views) contributed.push(`${views} view${views === 1 ? '' : 's'}`);
+		if (views) contributed.push(t(`${views} view${views === 1 ? '' : 's'}`));
 		await this.#loadSnippets(ext, contributes.snippets, store);
 		const editors = this.runnable(ext.manifest) ? customEditorsOf(ext.manifest) : [];
 		for (const editor of editors) {
@@ -437,7 +438,7 @@ export class ExtensionService {
 				})
 			);
 		}
-		if (editors.length) contributed.push(`${editors.length} editor${editors.length === 1 ? '' : 's'} for files`);
+		if (editors.length) contributed.push(t(`${editors.length} editor${editors.length === 1 ? '' : 's'} for files`));
 		if (contributes.configuration) contributed.push('Settings');
 		if (Array.isArray(contributes.languages) && contributes.languages.length) contributed.push('Languages');
 		if (Array.isArray(contributes.grammars) && contributes.grammars.length) contributed.push('Highlighting');
@@ -1026,7 +1027,7 @@ export class ExtensionService {
 				this.#askTrust(root, `"${name}"`);
 				throw new Error('This folder is not trusted, and the extension can run code from it');
 			}
-			if (kind === 'node' && !(await this.#node(`"${name}" needs Node.js.`))) kind = ext.manifest.browser ? 'web' : undefined;
+			if (kind === 'node' && !(await this.#node(t(`"${name}" needs Node.js.`)))) kind = ext.manifest.browser ? 'web' : undefined;
 			if (!kind) throw new Error(ext.manifest.main ? 'It needs Node.js: choose one with "Extensions: Choose Node.js"' : 'It has no code that CreaCore can run');
 			const host = await this.#host(kind);
 			if (!host.loaded.has(id)) {
@@ -1833,7 +1834,7 @@ export class ExtensionService {
 		// A Node.js extension: make sure there is a Node.js (asks now, not at first use).
 		if (installed.manifest.main && nodeAvailable() && !(await (this.#nodeLookup ??= resolveNode(this.app)))) {
 			this.#askedForNode = true;
-			if (await pickNode(this.app, `"${installed.manifest.displayName ?? installed.manifest.name}" needs Node.js.`)) this.#nodeLookup = undefined;
+			if (await pickNode(this.app, t(`"${installed.manifest.displayName ?? installed.manifest.name}" needs Node.js.`))) this.#nodeLookup = undefined;
 		}
 		const missing = [...new Set([...(installed.manifest.extensionDependencies ?? []), ...(installed.manifest.extensionPack ?? [])])].filter((id) => !id.startsWith('vscode.') && !this.installed.some((e) => e.id === id.toLowerCase()));
 		if (missing.length) {

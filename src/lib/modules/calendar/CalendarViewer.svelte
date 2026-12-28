@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale, t } from '#lib/i18n/index.ts';
 	import CalendarDays from '@lucide/svelte/icons/calendar-days';
 	import ChevronLeft from '@lucide/svelte/icons/chevron-left';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -97,15 +98,15 @@
 		return out;
 	});
 
-	const time = (d: Date) => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-	const date = (d: Date) => d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+	const time = (d: Date) => d.toLocaleTimeString(locale(), { hour: 'numeric', minute: '2-digit' });
+	const date = (d: Date) => d.toLocaleDateString(locale(), { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 	function when(e: CalendarEvent): string {
 		if (e.allDay) {
 			const last = day(e.end, -1);
-			return key(last) > key(e.start) ? `${date(e.start)} to ${date(last)}` : date(e.start);
+			return key(last) > key(e.start) ? t(`${date(e.start)} to ${date(last)}`) : date(e.start);
 		}
 		if (+e.end === +e.start) return `${date(e.start)}, ${time(e.start)}`;
-		return key(e.start) === key(e.end) ? `${date(e.start)}, ${time(e.start)} to ${time(e.end)}` : `${date(e.start)}, ${time(e.start)} to ${date(e.end)}, ${time(e.end)}`;
+		return key(e.start) === key(e.end) ? t(`${date(e.start)}, ${time(e.start)} to ${time(e.end)}`) : t(`${date(e.start)}, ${time(e.start)} to ${date(e.end)}, ${time(e.end)}`);
 	}
 	const move = (by: number) => (month = new Date(month.getFullYear(), month.getMonth() + by, 1));
 	const canTask = $derived(!!app.editors.get('tasks.editor') && !!app.project.root);
@@ -140,7 +141,7 @@
 					<IconButton icon={ChevronLeft} size={16} label="Previous Month" onclick={() => move(-1)} />
 					<IconButton icon={ChevronRight} size={16} label="Next Month" onclick={() => move(1)} />
 					<button type="button" class="today" onclick={() => (month = new Date(today.getFullYear(), today.getMonth(), 1))}>Today</button>
-					<b>{month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</b>
+					<b>{month.toLocaleDateString(locale(), { month: 'long', year: 'numeric' })}</b>
 				{/if}
 				<span class="name">{calendar.name}</span>
 				<Hideable id="calendar.search" label="Find"><SearchInput bind:value={query} placeholder="Find events" label="Find events" /></Hideable>
@@ -163,7 +164,7 @@
 				</div>
 			{:else}
 				<div class="month" style:grid-template-rows="auto repeat({weeks}, minmax(0, 1fr))" class:small={width < 560}>
-					{#each days.slice(0, 7) as d (d.getDay())}<div class="weekday">{d.toLocaleDateString(undefined, { weekday: width < 560 ? 'narrow' : 'short' })}</div>{/each}
+					{#each days.slice(0, 7) as d (d.getDay())}<div class="weekday">{d.toLocaleDateString(locale(), { weekday: width < 560 ? 'narrow' : 'short' })}</div>{/each}
 					{#each days as d (key(d))}
 						{@const events = byDay.get(key(d)) ?? []}
 						<div class="date" class:other={d.getMonth() !== month.getMonth()} class:now={key(d) === key(today)}>

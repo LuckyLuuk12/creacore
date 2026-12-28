@@ -1,3 +1,4 @@
+import { locale, t } from '#lib/i18n/index.ts';
 import { filesState } from './state.svelte';
 
 /**
@@ -50,7 +51,7 @@ export function crumbs(path: string): Crumb[] {
 
 /** Readable size: 0 bytes, 12 KB, 3.4 MB. */
 export function formatSize(bytes: number): string {
-	if (bytes < 1024) return `${bytes} bytes`;
+	if (bytes < 1024) return t(`${bytes} bytes`);
 	const units = ['KB', 'MB', 'GB', 'TB'];
 	let value = bytes / 1024;
 	let unit = 0;
@@ -58,12 +59,12 @@ export function formatSize(bytes: number): string {
 		value /= 1024;
 		unit++;
 	}
-	return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
+	return `${value < 10 ? value.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : Math.round(value)} ${units[unit]}`;
 }
 
 /** Type column text: "PNG File", "File folder", "File". */
 export function typeLabel(name: string, isDir: boolean): string {
 	if (isDir) return 'File folder';
 	const dot = name.lastIndexOf('.');
-	return dot > 0 ? `${name.slice(dot + 1).toUpperCase()} File` : 'File';
+	return dot > 0 ? t(`${name.slice(dot + 1).toUpperCase()} File`) : 'File';
 }

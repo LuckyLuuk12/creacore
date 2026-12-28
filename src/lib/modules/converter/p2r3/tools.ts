@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import { isTauri } from '#lib/core/platform/platform.ts';
 
 /**
@@ -61,7 +62,7 @@ export function megabytes(bytes: number): string {
 	return `${mb < 1 ? Math.max(0.1, mb).toFixed(1) : Math.round(mb)} MB`;
 }
 
-const list = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''));
+const list = (names: string[]) => (names.length > 1 ? t(`${names.slice(0, -1).join(', ')} and ${names.at(-1)}`) : (names[0] ?? ''));
 
 /** Short text for a format that needs `tools`. */
 export const needsText = (tools: WebTool[]) => `needs ${list(tools.map((t) => t.label))}, ${megabytes(tools.reduce((sum, t) => sum + t.download, 0))}`;
@@ -69,12 +70,14 @@ export const needsText = (tools: WebTool[]) => `needs ${list(tools.map((t) => t.
 /** The question before downloading `tools` to convert to `target`. */
 export function downloadQuestion(tools: WebTool[], target: string, without: boolean): { title: string; message: string } {
 	const several = tools.length > 1;
-	const about = tools.map((t) => `${t.label} (${megabytes(t.download)} to download, ${megabytes(t.size)} on disk): ${t.description}${t.caution ? `\n${t.caution}` : ''}`);
+	const about = tools.map((tool) => t(`${tool.label} (${megabytes(tool.download)} to download, ${megabytes(tool.size)} on disk): ${tool.description}`) + (tool.caution ? `\n${tool.caution}` : ''));
 	return {
 		title: `Download ${list(tools.map((t) => t.label))} to convert to ${target}?`,
 		message: [
 			...about,
-			`${several ? 'They come' : 'It comes'} from CreaCore's releases on GitHub, and CreaCore checks every file before using it. You can remove ${several ? 'them' : 'it'} again under "Show Conversion Tools".`,
+			several
+				? 'They come from CreaCore\'s releases on GitHub, and CreaCore checks every file before using it. You can remove them again under "Show Conversion Tools".'
+				: 'It comes from CreaCore\'s releases on GitHub, and CreaCore checks every file before using it. You can remove it again under "Show Conversion Tools".',
 			...(without ? [`The conversion is also possible without ${several ? 'them' : 'it'}, but the result may be worse.`] : [])
 		].join('\n\n')
 	};

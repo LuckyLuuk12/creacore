@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale } from '#lib/i18n/index.ts';
 	import Star from '@lucide/svelte/icons/star';
 	import X from '@lucide/svelte/icons/x';
 	import { untrack } from 'svelte';
@@ -128,7 +129,7 @@
 		</span>
 		<input type="range" min="80" max="320" step="20" aria-label="Size of the previews" bind:value={size} />
 		{#if library?.loading}
-			<span class="count" aria-live="off">{library.found.toLocaleString()} found, {library.folders.toLocaleString()} folders…</span>
+			<span class="count" aria-live="off">{library.found.toLocaleString(locale())} found, {library.folders.toLocaleString(locale())} folders…</span>
 			<Button size="sm" onclick={() => library?.stop()}>Stop</Button>
 		{:else if library?.stopped}
 			<Button size="sm" onclick={() => void library?.scan()}>Look Again</Button>
@@ -157,7 +158,7 @@
 			<aside aria-label="Selected">
 				<div class="top"><strong>{one ? basename(one.path) : `${selected.length} files`}</strong><IconButton icon={X} size={14} label="Close" onclick={() => selection.clear()} /></div>
 				{#if one}<div class="big"><Thumb name={one.path} path={library!.full(one.path)} folder={false} size={200} version={one.modified || undefined} /></div>{/if}
-				<p>{one ? `${one.path}, ` : ''}{formatSize(selected.reduce((n, f) => n + f.size, 0))}{one?.modified ? `, ${new Date(one.modified).toLocaleString()}` : ''}</p>
+				<p>{one ? `${one.path}, ` : ''}{formatSize(selected.reduce((n, f) => n + f.size, 0))}{one?.modified ? `, ${new Date(one.modified).toLocaleString(locale())}` : ''}</p>
 				<div class="stars" role="group" aria-label="Rating">
 					{#each [1, 2, 3, 4, 5] as n (n)}<button type="button" class:on={n <= stars} aria-label="{n} stars" aria-pressed={n === stars} onclick={() => rate(n === stars ? 0 : n)}><Star size={18} fill={n <= stars ? 'currentColor' : 'none'} /></button>{/each}
 				</div>

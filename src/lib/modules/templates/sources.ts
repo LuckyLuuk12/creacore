@@ -1,6 +1,7 @@
 import { copyPath, deletePaths, git, listDir, listFiles, readText, statPath, writeBytes, writeText } from '#lib/app/native-project.ts';
 import { join } from '#lib/core/paths/paths.ts';
 import { isTauri } from '#lib/core/platform/platform.ts';
+import { t } from '#lib/i18n/index.ts';
 import { MANIFEST, parseManifest, plainManifest, readBundle, type Manifest } from './template';
 import type { RepositoryAddress } from './repository';
 
@@ -17,6 +18,18 @@ export const MAX_FILES = 10_000;
 /** What tools make again, and what is private. */
 export const LEFT_OUT = ['.git', 'node_modules', '.svelte-kit', '.gradle', '.venv', '__pycache__', '.DS_Store', 'Thumbs.db'];
 
+/** The texts of a template of CreaCore in the chosen language; `scripts/i18n.ts` collects them. */
+function translated(m: Manifest): Manifest {
+	const say = (text: string | undefined) => (text ? t(text) : text) as string;
+	return {
+		...m,
+		name: say(m.name),
+		description: say(m.description),
+		category: say(m.category),
+		fields: m.fields.map((f) => ({ ...f, label: say(f.label), help: say(f.help), message: say(f.message) }))
+	};
+}
+
 /** The templates that come with CreaCore. */
 export async function builtinTemplates(): Promise<{ id: string; manifest: Manifest; files: TemplateFiles }[]> {
 	const found = import.meta.glob<string>('./builtin/*.txt', { query: '?raw', import: 'default' });
@@ -28,7 +41,7 @@ export async function builtinTemplates(): Promise<{ id: string; manifest: Manife
 				text: async (path) => texts.get(path),
 				copy: async (path, to) => writeText(to, texts.get(path)!)
 			};
-			return { id: file.replace(/^.*\/|\.txt$/g, ''), manifest: parseManifest(texts.get(MANIFEST)!), files };
+			return { id: file.replace(/^.*\/|\.txt$/g, ''), manifest: translated(parseManifest(texts.get(MANIFEST)!)), files };
 		})
 	);
 }

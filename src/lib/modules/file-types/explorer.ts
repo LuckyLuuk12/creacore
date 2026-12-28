@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { ICON_COLLECTIONS, type IconCollection } from '#lib/core/icons/collections.ts';
 import { codeExtensions } from '#lib/modules/text-files/code/languages.ts';
@@ -60,7 +61,7 @@ async function iconsFor(app: Application, exts: string[]) {
 		const ref = own ?? collectionIcon(collection, `file.${ext}`);
 		const icon = iconFileName(ref);
 		refs.set(icon, ref);
-		return { ext, description: `${ext.toUpperCase()} File`, icon };
+		return { ext, description: t(`${ext.toUpperCase()} File`), icon };
 	});
 	const svgs = async () => {
 		const icons: Record<string, string> = {};

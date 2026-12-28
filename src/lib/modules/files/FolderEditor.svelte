@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale, t } from '#lib/i18n/index.ts';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import ArrowRight from '@lucide/svelte/icons/arrow-right';
 	import ArrowUp from '@lucide/svelte/icons/arrow-up';
@@ -103,7 +104,7 @@
 		{ value: 'size', label: 'Size' }
 	];
 
-	const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
+	const dateFormat = new Intl.DateTimeFormat(locale(), { dateStyle: 'short', timeStyle: 'short' });
 	const date = (ms?: number) => (ms ? dateFormat.format(ms) : '');
 
 	// ---- address bar -------------------------------------------------------
@@ -251,7 +252,7 @@
 	async function remove(permanent = false) {
 		const entries = model.selectedEntries();
 		if (!entries.length) return;
-		const what = entries.length === 1 ? `"${entries[0]!.name}"` : `${entries.length} items`;
+		const what = entries.length === 1 ? `"${entries[0]!.name}"` : t(`${entries.length} items`);
 		// Phones and browsers have no trash: deleting is always permanent there.
 		const forever = permanent || isMobile || !isTauri();
 		const answer = await app.dialogs.confirm({

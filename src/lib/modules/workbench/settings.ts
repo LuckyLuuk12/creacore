@@ -1,10 +1,12 @@
 import type { Application } from '#lib/app/application.svelte.ts';
 import type { AnySettingDefinition } from '#lib/core/settings/settings-service.ts';
 import { ICON_COLLECTIONS, type ChosenIcons, type IconCollection } from '#lib/core/icons/collections.ts';
+import { LANGUAGES, detectLanguage, type LanguageChoice } from '#lib/i18n/index.ts';
 import type { UserKeybinding } from '#lib/core/keybindings/keybinding-service.ts';
 
 declare module '#lib/core/settings/settings-service.ts' {
 	interface SettingValues {
+		'workbench.language': LanguageChoice;
 		'workbench.colorTheme': string;
 		'workbench.startupWorkspace': string;
 		'workbench.restoreEditors': boolean;
@@ -14,6 +16,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'workbench.toolbar.visible': boolean;
 		'workbench.toolbar.position': 'left' | 'right' | 'top';
 		'workbench.toolbar.hideUnused': boolean;
+		'workbench.tutorialInMenus': boolean;
 		'workbench.settings.expanded': boolean;
 		'window.titleBar': 'custom' | 'native';
 		'workbench.iconTheme': IconCollection | 'none';
@@ -26,6 +29,19 @@ declare module '#lib/core/settings/settings-service.ts' {
 
 /** Settings of the workbench. Some option lists are dynamic and read from the app. */
 export const workbenchSettings = (app: Application): AnySettingDefinition[] => [
+	{
+		key: 'workbench.language',
+		title: 'Language',
+		description: 'The language of CreaCore. Automatic takes the language of your device. A change shows after a restart.',
+		keywords: 'language taal langue sprache idioma nederlands français deutsch español english',
+		category: 'General',
+		type: 'enum',
+		default: 'auto',
+		options: () => [
+			{ value: 'auto', label: `Automatic (${LANGUAGES[detectLanguage()]})` },
+			...Object.entries(LANGUAGES).map(([value, label]) => ({ value, label }))
+		]
+	},
 	{
 		key: 'workbench.phoneEditing',
 		title: 'Editing Tools on This Phone',
@@ -110,6 +126,14 @@ export const workbenchSettings = (app: Application): AnySettingDefinition[] => [
 		key: 'workbench.toolbar.hideUnused',
 		title: 'Leave Out Toolbar Buttons Without Use',
 		description: 'For example no Media Library button in a folder without pictures, videos or sounds. Right-click the toolbar to always show one of them.',
+		category: 'Appearance',
+		type: 'boolean',
+		default: true
+	},
+	{
+		key: 'workbench.tutorialInMenus',
+		title: 'Show in Tutorial',
+		description: 'Offers the matching part of the tutorial when you right-click a button.',
 		category: 'Appearance',
 		type: 'boolean',
 		default: true

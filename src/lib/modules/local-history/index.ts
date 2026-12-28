@@ -1,3 +1,4 @@
+import { locale } from '#lib/i18n/index.ts';
 import History from '@lucide/svelte/icons/history';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import { basename } from '#lib/core/paths/paths.ts';
@@ -11,7 +12,7 @@ export const VERSION_EDITOR = 'localHistory.version';
 export function versionDocument(model: VersionModel) {
 	return {
 		typeId: VERSION_EDITOR,
-		title: `${basename(model.path)} (${new Date(model.version.time).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' })})`,
+		title: `${basename(model.path)} (${new Date(model.version.time).toLocaleString(locale(), { dateStyle: 'short', timeStyle: 'short' })})`,
 		resource: undefined,
 		singletonKey: `${VERSION_EDITOR}:${model.version.id}`,
 		model

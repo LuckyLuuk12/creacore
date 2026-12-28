@@ -1,3 +1,4 @@
+import { t } from '#lib/i18n/index.ts';
 import FileText from '@lucide/svelte/icons/file-text';
 import Keyboard from '@lucide/svelte/icons/keyboard';
 import Shapes from '@lucide/svelte/icons/shapes';
@@ -15,6 +16,7 @@ import { workbenchCommands, panelToggleCommand, workspaceSwitchCommand } from '.
 import { WorkbenchMenus, workbenchMenuDefinitions, workbenchMenuItems, workbenchToolbarItems } from './menus';
 import { drawnIcons } from '#lib/core/icons/drawn.svelte.ts';
 import { materialIcons } from '#lib/core/icons/material.svelte.ts';
+import { followLanguage } from './language';
 import { workbenchSettings } from './settings';
 import { EditorTypes, PanelIds } from './ids';
 import { createSingletonModel } from './editors/open.svelte';
@@ -40,6 +42,7 @@ export const workbenchModule: ModuleDefinition = {
 	register(ctx: ModuleContext) {
 		const { app, subscriptions: subs } = ctx;
 		subs.add(app.settings.register(workbenchSettings(app)));
+		subs.add(followLanguage(app));
 		// Asked for early, so that they are there with the first files.
 		const icons = app.settings.get('workbench.iconTheme');
 		if (icons === 'material' || icons === 'material-gray') materialIcons();
@@ -290,7 +293,7 @@ function registerStatusBarItems(ctx: ModuleContext): void {
 				const document = app.editorArea.activeDocument;
 				if (!document) return '';
 				const type = app.editors.get(document.typeId)?.label ?? document.typeId;
-				return document.dirty ? `${type} · unsaved` : type;
+				return document.dirty ? t(`${type} · unsaved`) : type;
 			}
 		})
 	)	// The collapsed bottom panel lives in the status bar: its name and a chevron that expands it.

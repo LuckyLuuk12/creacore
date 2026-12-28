@@ -189,9 +189,13 @@ html:has(.site) {
 	box-shadow: 0 12px 36px -8px rgba(124, 108, 245, 0.85);
 }
 .site .btn.small {
-	height: 34px;
-	padding: 0 14px;
+	height: auto;
+	min-height: 34px;
+	max-width: 100%;
+	padding: 4px 14px;
 	font-size: 0.85rem;
+	/* Longer in some languages than a phone is wide. */
+	white-space: normal;
 }
 .site .btn:disabled {
 	opacity: 0.45;

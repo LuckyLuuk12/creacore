@@ -4,6 +4,10 @@ use tauri::Manager;
 use crate::error::{AppError, AppResult};
 use crate::AppState;
 
+/// The window of the configuration; others are `window-1` and on.
+#[cfg(desktop)]
+const MAIN: &str = "main";
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppInfo {
@@ -69,6 +73,42 @@ pub fn updater_available(app: tauri::AppHandle) -> bool {
     cfg!(desktop) && updater_configured(&app)
 }
 
+/// CreaCore was started while it runs: its main window comes to the front.
+/// When that one was closed and only others are left, it opens again, with
+/// the folder and files it had. The files of the second start wait in
+/// `LaunchPaths` until the page asks for them, also when it still loads.
+#[cfg(desktop)]
+pub fn launched_again<R: tauri::Runtime>(app: &tauri::AppHandle<R>, paths: Vec<String>) {
+    use super::file_types::{LaunchPaths, OPEN_PATHS_EVENT};
+    use tauri::Emitter;
+
+    let files = !paths.is_empty();
+    app.state::<LaunchPaths>().0.lock().unwrap_or_else(|e| e.into_inner()).extend(paths);
+    if let Some(window) = app.get_webview_window(MAIN) {
+        if files {
+            let _ = app.emit_to(MAIN, OPEN_PATHS_EVENT, ());
+        }
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    // Not here: this runs on the main thread, which building a window waits for on Windows.
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(error) = open_main(&app) {
+            log::error!("the main window could not be opened again: {error}");
+        }
+    });
+}
+
+/// Builds the main window as it is configured. It starts hidden, and its page shows it.
+#[cfg(desktop)]
+fn open_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
+    let config = app.config().app.windows.iter().find(|w| w.label == MAIN).cloned().unwrap_or_default();
+    tauri::WebviewWindowBuilder::from_config(app, &config)?.build().map(|_| ())
+}
+
 /// Opens another application window, optionally on a folder, at a screen
 /// position, with documents handed over from another window. The window
 /// copies the main window's configuration; the folder and documents reach
@@ -113,4 +153,45 @@ pub async fn window_open(
         .build()
         .map_err(|e| AppError::Internal(e.to_string()))?;
     Ok(label)
+}
+
+#[cfg(all(test, desktop))]
+mod tests {
+    use super::*;
+    use crate::commands::file_types::{LaunchPaths, OPEN_PATHS_EVENT};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use tauri::test::{mock_builder, mock_context, noop_assets};
+    use tauri::Listener;
+
+    #[test]
+    fn a_second_launch_opens_the_main_window_again() {
+        let app = mock_builder().manage(LaunchPaths::default()).build(mock_context(noop_assets())).unwrap();
+        let handle = app.handle().clone();
+        // The main window was closed, another one is still there.
+        tauri::WebviewWindowBuilder::new(&app, "window-1", Default::default()).build().unwrap();
+        assert!(handle.get_webview_window(MAIN).is_none());
+        launched_again(&handle, vec!["a.txt".into()]);
+        for _ in 0..200 {
+            if handle.get_webview_window(MAIN).is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let window = handle.get_webview_window(MAIN).expect("the main window is back");
+        let waiting = || handle.state::<LaunchPaths>().0.lock().unwrap().clone();
+        assert_eq!(waiting(), ["a.txt"]);
+
+        // Now that it is there, it is told, and what it has not taken yet stays.
+        let told = Arc::new(AtomicUsize::new(0));
+        let count = told.clone();
+        window.listen(OPEN_PATHS_EVENT, move |_| {
+            count.fetch_add(1, Ordering::Relaxed);
+        });
+        launched_again(&handle, vec!["b.txt".into()]);
+        launched_again(&handle, vec![]);
+        assert_eq!(told.load(Ordering::Relaxed), 1);
+        assert_eq!(waiting(), ["a.txt", "b.txt"]);
+        assert_eq!(handle.webview_windows().len(), 2);
+    }
 }

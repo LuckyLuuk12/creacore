@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { locale } from '#lib/i18n/index.ts';
 	import Download from '@lucide/svelte/icons/download';
 	import FileCode from '@lucide/svelte/icons/file-code';
 	import Paperclip from '@lucide/svelte/icons/paperclip';
@@ -106,7 +107,7 @@
 				<dt>From</dt><dd>{mail.from || 'Unknown'}</dd>
 				{#if mail.to}<dt>To</dt><dd>{mail.to}</dd>{/if}
 				{#if mail.cc}<dt>Copy to</dt><dd>{mail.cc}</dd>{/if}
-				{#if mail.date}<dt>Date</dt><dd>{mail.date.toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'short' })}</dd>{/if}
+				{#if mail.date}<dt>Date</dt><dd>{mail.date.toLocaleString(locale(), { dateStyle: 'full', timeStyle: 'short' })}</dd>{/if}
 			</dl>
 			<details>
 				<summary>All {mail.headers.length} headers</summary>
