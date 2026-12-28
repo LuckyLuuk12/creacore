@@ -9,6 +9,7 @@ import type { Logger } from '#lib/core/logging/log-service.ts';
 import { MenuIds, isSubmenu, type MenuRegistry } from '#lib/core/menus/menu-registry.ts';
 import { evaluateWhen } from '#lib/core/context/when.ts';
 import { extname } from '#lib/core/paths/paths.ts';
+import { isLivePath } from '#lib/app/remote-fs.ts';
 import type { DocumentInit, DocumentService, EditorDocument } from './documents/document-service.svelte';
 import type { EditorHandle, EditorRegistry } from './registry/editor-registry';
 import { SvelteContentRenderer, SvelteTabRenderer } from './dockview/svelte-renderer.svelte';
@@ -406,7 +407,7 @@ export class EditorAreaService implements Disposable {
 		for (const document of this.deps.documents.all()) {
 			const session = this.deps.editors.get(document.typeId)?.session;
 			const viewIds = this.viewsOfDocument(document.id);
-			if (!session || viewIds.length === 0) continue;
+			if (!session || viewIds.length === 0 || (document.resource && isLivePath(document.resource))) continue;
 			try {
 				documents.push({ viewIds, typeId: document.typeId, title: document.title, state: session.save(document) });
 			} catch (error) {

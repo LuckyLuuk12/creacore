@@ -24,6 +24,19 @@ export function isRemotePath(path: string): boolean {
 	return path === DEVICE_ROOT || path.startsWith(`${DEVICE_ROOT}/`);
 }
 
+/** Files of the host of a Live Share session (docs/decisions/0073), which are only there as long as it lasts. */
+export function isLivePath(path: string): boolean {
+	return path.startsWith(`${DEVICE_ROOT}/live-`);
+}
+
+type Call = (device: string, method: string, params: Record<string, unknown>) => Promise<unknown>;
+let liveCall: Call | undefined;
+
+/** Set while this window is a guest of a Live Share session. */
+export function setLiveCall(call: Call | undefined): void {
+	liveCall = call;
+}
+
 export function deviceRoot(id: string): string {
 	return `${DEVICE_ROOT}/${id}`;
 }
@@ -36,6 +49,10 @@ export function parseRemotePath(path: string): RemotePath | undefined {
 }
 
 async function call<T>(device: string, method: string, params: Record<string, unknown>): Promise<T> {
+	if (device.startsWith('live-')) {
+		if (!liveCall) throw new Error('This Live Share session has ended.');
+		return (await liveCall(device, method, params)) as T;
+	}
 	const { remoteCall } = await import('#lib/modules/sync/api.ts');
 	return remoteCall<T>(device, method, params);
 }

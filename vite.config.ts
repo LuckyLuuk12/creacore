@@ -217,7 +217,7 @@ export default defineConfig({
 		sourcemap: !!process.env.TAURI_ENV_DEBUG
 	},
 	test: {
-		include: ['src/**/*.test.ts', 'scripts/**/*.test.ts'],
+		include: ['src/**/*.test.ts', 'scripts/**/*.test.ts', 'worker/**/*.test.ts'],
 		environment: 'node'
 	}
 });

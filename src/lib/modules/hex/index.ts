@@ -1,6 +1,6 @@
 import Binary from '@lucide/svelte/icons/binary';
 import type { Application } from '#lib/app/application.svelte.ts';
-import { isLockedInArchive } from '#lib/app/archives.ts';
+import { isReadOnlyPath } from '#lib/app/archives.ts';
 import { openFile } from '#lib/app/editor-resolver.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import { nativeErrorMessage, statPath } from '#lib/app/native-project.ts';
@@ -20,7 +20,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 
 function hexDocument(app: Application, path: string, size: number, edits?: [number, number][]): DocumentInit {
 	const model = new HexModel(path, size, edits);
-	model.readOnly = isLockedInArchive(app, path);
+	model.readOnly = isReadOnlyPath(app, path);
 	return {
 		typeId: HEX_EDITOR,
 		title: basename(path),

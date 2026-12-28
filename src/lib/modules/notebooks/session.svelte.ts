@@ -1,4 +1,5 @@
 import type { Application } from '#lib/app/application.svelte.ts';
+import { isRemotePath } from '#lib/app/remote-fs.ts';
 import { nativeErrorMessage } from '#lib/app/native-project.ts';
 import { basename, dirname } from '#lib/core/paths/paths.ts';
 import type { TextFileModel } from '#lib/modules/text-files/model.svelte.ts';
@@ -242,6 +243,7 @@ export class NotebookSession {
 			if (!python) throw new Error('Python 3 was not found on this computer. Install it from python.org, or set its place in the settings under Notebooks.');
 			this.python = python;
 			const folder = this.document.resource ? dirname(this.document.resource) : this.app.project.root;
+			if (folder && isRemotePath(folder)) throw new Error('The cells of a notebook on another device are not run here.');
 			const kernel = await startKernel(python.path, folder, {
 				message: (m) => this.#kernel === kernel && this.#message(m),
 				log: (line) => this.#kernel === kernel && this.#running && this.#stream(this.#running, 'stderr', `${line}\n`),

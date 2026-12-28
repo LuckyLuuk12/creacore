@@ -1,6 +1,6 @@
 /**
  * Builds the web version (docs/decisions/0044) into build-web/, ready for
- * Cloudflare (wrangler.jsonc serves it as static files, no Worker code):
+ * Cloudflare (wrangler.jsonc serves it as static files; worker/ only runs for /api/):
  *
  *   bun scripts/build-web.ts
  *
@@ -130,7 +130,7 @@ const csp = [
 	"media-src 'self' blob: data:",
 	"font-src 'self' data:",
 	// Models for Remove Background; Spotify's sign-in and Web API; versions and repositories for project templates.
-	"connect-src 'self' blob: data: https://huggingface.co https://*.huggingface.co https://*.hf.co https://accounts.spotify.com https://api.spotify.com https://api.github.com https://raw.githubusercontent.com https://registry.npmjs.org https://fill.papermc.io https://meta.fabricmc.net https://maven.fabricmc.net https://maven.neoforged.net",
+	"connect-src 'self' wss://creacore.kablan.nl blob: data: https://huggingface.co https://*.huggingface.co https://*.hf.co https://accounts.spotify.com https://api.spotify.com https://api.github.com https://raw.githubusercontent.com https://registry.npmjs.org https://fill.papermc.io https://meta.fabricmc.net https://maven.fabricmc.net https://maven.neoforged.net",
 	// Previews run in sandboxed frames without the site's origin (HtmlPreview.svelte).
 	"frame-src 'self' blob: data:",
 	"object-src 'none'",

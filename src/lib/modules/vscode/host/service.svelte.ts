@@ -3,6 +3,7 @@ import DOMPurify from 'dompurify';
 import { indentUnit } from '@codemirror/language';
 import type { Text } from '@codemirror/state';
 import type { Application } from '#lib/app/application.svelte.ts';
+import { isLivePath } from '#lib/app/remote-fs.ts';
 import { openFile } from '#lib/app/editor-resolver.ts';
 import { openExternalUrl, pickOpenPath, pickSavePath } from '#lib/app/native.ts';
 import { gitModel } from '#lib/modules/git/state.svelte.ts';
@@ -868,6 +869,8 @@ export class ExtensionService {
 
 	/** Whether extensions with Node.js may see a file or folder: they can load code from beside it. */
 	#trusts(path: string | undefined): boolean {
+		// Nothing of a Live Share session runs on the computer of a guest, whatever the settings say.
+		if (path && isLivePath(path)) return false;
 		return !path || this.app.settings.get('vscode.askTrust') === false || isTrusted(path, this.app.settings.get('vscode.trustedFolders'));
 	}
 
@@ -880,7 +883,7 @@ export class ExtensionService {
 	/** Asks once per folder, without holding anything up. */
 	#askTrust(folder: string, extension: string): void {
 		const key = keyOf(folder);
-		if (this.#askedTrust.has(key)) return;
+		if (this.#askedTrust.has(key) || isLivePath(folder)) return;
 		this.#askedTrust.add(key);
 		this.app.notifications.notify({
 			severity: 'warning',

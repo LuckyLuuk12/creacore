@@ -1,5 +1,6 @@
 import type { Application } from '#lib/app/application.svelte.ts';
 import { listDir, listFiles, readText } from '#lib/app/native-project.ts';
+import { isRemotePath } from '#lib/app/remote-fs.ts';
 import { Rescan } from '#lib/core/events/rescan.ts';
 import { basename, dirname, join } from '#lib/core/paths/paths.ts';
 import { TERMINAL_PANEL, terminalService } from '#lib/modules/terminal/index.ts';
@@ -32,7 +33,8 @@ export class ProjectScripts {
 	async load(): Promise<void> {
 		const run = ++this.#run;
 		const { root } = this.app.project;
-		if (!root) return void (this.groups = []);
+		// Scripts of another device are not run here.
+		if (!root || isRemotePath(root)) return void (this.groups = []);
 		this.loading = !this.groups.length;
 		const { files } = await listFiles(root, { exclude: ['node_modules', 'target', 'dist', 'build', 'vendor', '.git', '.svelte-kit'] }).catch(() => ({ files: [] as string[] }));
 		const found = files.filter((f) => SCRIPT_FILES.includes(basename(f))).sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));

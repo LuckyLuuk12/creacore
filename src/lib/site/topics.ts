@@ -510,6 +510,15 @@ export const TOPIC_GROUPS: { title: string; topics: Topic[] }[] = [
 				action: { label: 'Open Devices', command: 'sync.show' }
 			},
 			{
+				id: 'live-share',
+				title: 'Work together',
+				text: 'Share a folder or one file with a link that works for a few minutes. You let each person in after comparing a code, and type in the same files. It goes directly between your devices, encrypted.',
+				tips: ['Guests start with viewing; you decide who can edit.', 'Undo only takes back your own typing.', 'Follow somebody to see what they see.', 'Files such as .env stay hidden.'],
+				hint: 'Let Grace in, then type in the note.',
+				modules: ['live-share'],
+				action: { label: 'Open Live Share', command: 'liveShare.show' }
+			},
+			{
 				id: 'accounts',
 				title: 'Sign in once',
 				text: 'Sign in to GitHub, GitLab or another git host once, and use it to publish and push everywhere in CreaCore.',

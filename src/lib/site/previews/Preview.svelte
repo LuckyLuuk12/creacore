@@ -14,7 +14,7 @@
 		[Studio, 'image compare vector icons video sound recorder model'],
 		[Papers, 'notes links tasks boards diagrams pdf ebooks mail calendar'],
 		[Work, 'data tables hex logs code git terminal scripts snippets templates notebooks api extensions'],
-		[More, 'midi spotify nbt datapacks resource-pack sync accounts discord']
+		[More, 'midi spotify nbt datapacks resource-pack sync live-share accounts discord']
 	];
 </script>
 

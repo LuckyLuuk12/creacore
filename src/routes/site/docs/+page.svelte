@@ -16,6 +16,7 @@
 		{ id: 'plugins', title: 'Plugins' },
 		{ id: 'customize', title: 'Settings and themes' },
 		{ id: 'sync', title: 'Device Sync' },
+		{ id: 'live', title: 'Live Share' },
 		{ id: 'web', title: 'The web version' },
 		{ id: 'shortcuts', title: 'Keyboard shortcuts' },
 		{ id: 'data', title: 'Where your data lives' },
@@ -202,6 +203,27 @@
 			The web version can pair too: it opens the folders your computer or phone shares with it, connecting directly on the same network without any server, and can send files to them. It shares nothing
 			itself.
 		</div>
+
+		<h2 id="live">Live Share</h2>
+		<p>Live Share lets others work in your folder with you, from the app or from a browser. Nobody needs an account.</p>
+		<ol>
+			<li>Open the folder and choose <strong>File, Share This Folder</strong>. To share one file only, right-click it.</li>
+			<li>Send the link to the other person. It works for 5 minutes; the settings let you choose 1 to 15.</li>
+			<li>Both of you see a code of six digits. Compare it, for example in a call, and let them in to view or to edit.</li>
+			<li>They are asked whether they trust the folder before anything of it opens.</li>
+		</ol>
+		<ul>
+			<li>Text files are edited together, and undo takes back your own typing only. Other files can be viewed.</li>
+			<li><strong>Follow</strong>, next to a name, opens the files that person opens and scrolls along.</li>
+			<li>The panel lists what guests changed. Local History keeps what the files were before.</li>
+			<li>Files that often hold passwords, such as <code>.env</code>, are hidden, and <code>.git</code> always is. The settings say which names.</li>
+			<li>Guests get no terminal, no Git and cannot run anything on your computer. A guest who may edit can change a script though, so look at it before you run it.</li>
+			<li>When you open another folder, sharing pauses until you choose to share that one too.</li>
+		</ul>
+		<p>
+			The connection goes directly between your devices and is encrypted, so the people in a session can see each other's internet address. Some networks, often of companies and
+			schools, allow no direct connection; try another one, or fill in your own relay server in the settings. The Linux app cannot make these connections; use the web version there.
+		</p>
 
 		<h2 id="web">The web version</h2>
 		<p>The web version is the same app, running entirely in your browser:</p>

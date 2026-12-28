@@ -1,7 +1,7 @@
 import { t } from '#lib/i18n/index.ts';
 import type { Application } from '#lib/app/application.svelte.ts';
 import { git, nativeErrorMessage, type GitBranch, type GitChange, type GitRemoteAction, type GitStatus } from '#lib/app/native-project.ts';
-import { isRemotePath } from '#lib/app/remote-fs.ts';
+import { isLivePath, isRemotePath } from '#lib/app/remote-fs.ts';
 import type { FileDecoration } from '#lib/core/decorations/file-decorations.ts';
 import { DisposableStore } from '#lib/core/lifecycle/disposable.ts';
 import { basename, dirname, isUnder, samePath } from '#lib/core/paths/paths.ts';
@@ -228,7 +228,7 @@ export class GitModel {
 			this.checked = false;
 			this.#rebuildDecorations();
 		}
-		if (!folder || !git.available()) {
+		if (!folder || isLivePath(folder) || !git.available()) {
 			this.checked = true;
 			return;
 		}

@@ -7,6 +7,7 @@ pub mod channel;
 pub mod config;
 pub mod fs_api;
 pub mod identity;
+pub mod live;
 pub mod service;
 pub mod transfer;
 pub mod webrtc;

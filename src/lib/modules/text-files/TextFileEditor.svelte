@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { Annotation, Compartment, EditorState, Transaction, type Extension } from '@codemirror/state';
 	import {
 		EditorView,
@@ -24,7 +24,7 @@
 	import { codeTheme } from './code/theme';
 	import { registerCodeView } from './code/views';
 	import { languageFeatures } from './code/intelligence.svelte';
-	import type { TextFileModel } from './model.svelte';
+	import type { LiveView, TextFileModel } from './model.svelte';
 	import { textFileBars, type TextFileBar } from './bars.svelte';
 	import { extname } from '#lib/core/paths/paths.ts';
 	import X from '@lucide/svelte/icons/x';
@@ -69,7 +69,8 @@
 		wrap: new Compartment(),
 		gutter: new Compartment(),
 		features: new Compartment(),
-		readOnly: new Compartment()
+		readOnly: new Compartment(),
+		live: new Compartment()
 	};
 
 	/** Tabs when the file mostly indents with tabs, else spaces (with detection on). */
@@ -182,10 +183,12 @@
 				compartments.gutter.of(gutterExtension()),
 				compartments.features.of(featureExtension()),
 				compartments.readOnly.of(EditorState.readOnly.of(!model.loaded || model.readOnly)),
+				compartments.live.of(untrack(() => model.live)?.extension ?? []),
 				EditorView.updateListener.of((update) => {
 					latest = update.state;
 					if (update.docChanged) {
 						const text = withEol(update.state);
+						if (!update.transactions.some((t) => t.annotation(fromModel))) model.live?.edit(update.changes, liveView);
 						if (text !== model.text && !update.transactions.some((t) => t.annotation(fromModel))) {
 							model.text = text;
 							editor.document.dirty = true;
@@ -200,6 +203,12 @@
 				EditorView.contentAttributes.of({ 'aria-label': editor.document.title })
 		];
 	}
+
+	/** With Live Share: the changes of others, made one by one, so that the cursor and the undo steps here stay right. */
+	const liveView: LiveView = {
+		text: () => view?.state.doc.toString() ?? '',
+		apply: (changes) => view?.dispatch({ changes, annotations: [Transaction.addToHistory.of(false), Transaction.remote.of(true), fromModel.of(true)] })
+	};
 
 	/** Brings back the undo history of an earlier tab or session, if the text still matches. */
 	async function restoreHistory() {
@@ -254,6 +263,15 @@
 		void restoreHistory();
 	});
 
+	$effect(() => {
+		const live = model.live;
+		if (!view) return;
+		// First the same text as the others have (the effect below may not have run yet).
+		untrack(() => syncText());
+		view.dispatch({ effects: compartments.live.reconfigure(live?.extension ?? []) });
+		return live?.show(liveView);
+	});
+
 	// Load the grammar for the file type.
 	$effect(() => {
 		const lang = language;
@@ -286,7 +304,8 @@
 	});
 
 	// Text changed elsewhere (another view of the document, a reload): replace only what differs.
-	$effect(() => {
+	$effect(syncText);
+	function syncText() {
 		let text = model.text;
 		const loaded = model.loaded;
 		const locked = !loaded || model.readOnly;
@@ -309,9 +328,9 @@
 		}
 		// The file arriving after the editor opened is not an edit to undo.
 		const initial = !loadedText;
-		view.dispatch({ changes: { from: start, to: endA, insert: text.slice(start, endB) }, annotations: [Transaction.addToHistory.of(!initial), isolateHistory.of('full'), fromModel.of(true)] });
+		view.dispatch({ changes: { from: start, to: endA, insert: text.slice(start, endB) }, annotations: [Transaction.addToHistory.of(!initial && !model.live), isolateHistory.of('full'), fromModel.of(true)] });
 		if (!loaded || view.state.doc.length === text.length) view.dispatch({ effects: compartments.indent.reconfigure(indentExtension(text)) });
-	});
+	}
 
 	// Focus the text when the tab is shown.
 	$effect(() => {

@@ -7,8 +7,8 @@ import { ContextKeys } from '#lib/core/context/context-key-service.ts';
 import { basename, pickOpenPath, pickSavePath, revealInFileManager } from '#lib/app/native.ts';
 import { freePath, nativeErrorMessage, readHead, readText as readTextFileAt, writeText as writeTextFileAt } from '#lib/app/native-project.ts';
 import { dirname, extname, samePath } from '#lib/core/paths/paths.ts';
-import { isLockedInArchive } from '#lib/app/archives.ts';
-import { isRemotePath } from '#lib/app/remote-fs.ts';
+import { isReadOnlyPath } from '#lib/app/archives.ts';
+import { isLivePath, isRemotePath } from '#lib/app/remote-fs.ts';
 import { isTauri } from '#lib/core/platform/platform.ts';
 import { openFile as openInEditor } from '#lib/app/editor-resolver.ts';
 import type { DocumentInit, EditorDocument } from '#lib/workspace/documents/document-service.svelte.ts';
@@ -110,7 +110,8 @@ async function reloadChanged(app: Application, which: (path: string) => boolean)
 	for (const document of app.documents.all()) {
 		const { model, resource: path } = document;
 		const busy = () => document.dirty || !!document.saving || document.resource !== path;
-		if (!(model instanceof TextFileModel) || !path || !model.loaded || busy() || !which(path)) continue;
+		// Guests of Live Share get changes as they are made.
+		if (!(model instanceof TextFileModel) || !path || !model.loaded || model.live?.save || busy() || !which(path)) continue;
 		await document.stamping;
 		const stamp = await app.documents.stampOf?.(path).catch(() => undefined);
 		if (!stamp || stamp === document.stamp) continue;
@@ -145,7 +146,7 @@ export function textSession(app: Application, typeId: string) {
 		restore: (state: unknown) => {
 			const s = state as { path?: unknown; title?: unknown; dirty?: unknown; text?: unknown; stamp?: unknown };
 			const path = typeof s?.path === 'string' ? s.path : undefined;
-			if (!path && typeof s?.text !== 'string') return undefined;
+			if (path ? isLivePath(path) : typeof s?.text !== 'string') return undefined;
 			const model = new TextFileModel(typeof s.text === 'string' ? s.text : '', typeof s.text === 'string');
 			if (path && typeof s.text !== 'string') {
 				readTextFileAt(path)
@@ -175,6 +176,7 @@ export function fileDocument(app: Application, path: string | undefined, model: 
 		singletonKey: existing?.singletonKey ?? (path ? `${prefix}:${path}` : undefined),
 		model,
 		dirty,
+		checksFile: () => !!model.live?.save,
 		save: async (document) => {
 			if (!document.resource) {
 				const saved = await saveAs(app, document);
@@ -184,6 +186,7 @@ export function fileDocument(app: Application, path: string | undefined, model: 
 			if (!model.loaded) throw new Error('The file has not been read, so there is nothing to save');
 			if (model.readOnly) throw new Error('This file cannot be changed');
 			model.flush?.();
+			if (model.live?.save) return model.live.save();
 			const { text } = model;
 			await writeTextFileAt(document.resource, text);
 			model.saved.mark(text);
@@ -244,7 +247,7 @@ export async function textDocument(app: Application, path: string, typeId = TEXT
 		app.notifications.warn(`Cannot open "${basename(path)}" as text`, `${nativeErrorMessage(error)}. It may be a binary file; "Open With…" lists other editors.`);
 		return undefined;
 	}
-	return fileDocument(app, path, new TextFileModel(text, true, isLockedInArchive(app, path)), undefined, false, typeId);
+	return fileDocument(app, path, new TextFileModel(text, true, isReadOnlyPath(app, path)), undefined, false, typeId);
 }
 
 /** Saves a document's text under a new path. Returns false when cancelled. */

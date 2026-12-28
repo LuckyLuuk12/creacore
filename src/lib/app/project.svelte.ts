@@ -5,6 +5,7 @@ import { PersistedDocument } from '#lib/core/persistence/persisted-document.ts';
 import type { StateStorage } from '#lib/core/persistence/state-storage.ts';
 import { basename, isUnder, relative, samePath } from '#lib/core/paths/paths.ts';
 import { statPath, stopListing, watchProject } from './native-project';
+import { isLivePath } from './remote-fs';
 
 interface ProjectData {
 	/** Folder that was open when the app closed. */
@@ -75,11 +76,14 @@ export class ProjectService implements Disposable {
 		this.#unwatch = undefined;
 		if (this.root && this.root !== folder) stopListing(this.root);
 		this.root = folder;
-		this.recent = [folder, ...this.recent.filter((r) => !samePath(r, folder))].slice(0, MAX_RECENT);
-		this.#store.update((d) => {
-			d.current = folder;
-			d.recent = [...this.recent];
-		});
+		// The folder of a Live Share session is gone when that ends: the next start opens the one before.
+		if (!isLivePath(folder)) {
+			this.recent = [folder, ...this.recent.filter((r) => !samePath(r, folder))].slice(0, MAX_RECENT);
+			this.#store.update((d) => {
+				d.current = folder;
+				d.recent = [...this.recent];
+			});
+		}
 		// The watcher starts in the background: opening the folder never waits for it.
 		// Starts are chained so a slow one cannot replace the watcher of a later folder.
 		this.#watching = this.#watching.then(async () => {

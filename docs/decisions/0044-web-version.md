@@ -51,6 +51,7 @@ system.
   app is installable (`manifest.webmanifest`, written by the build).
 - **Hosting.** `wrangler.jsonc` serves `build-web/` as static assets with a
   single-page fallback and no Worker script, so requests cost nothing.
+  (Since 0073 a small Worker runs for `/api/` only, for Live Share links.)
   The `web` job of `.github/workflows/release.yml` deploys on every push to
   master (except for docs and Markdown only) when the
   repository has the `CLOUDFLARE_API_TOKEN` secret and the

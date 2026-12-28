@@ -214,6 +214,7 @@ pub fn run() {
             commands::net::net_send_clipboard,
             commands::net::net_set_peer_options,
             commands::net::net_set_receive_folder,
+            commands::net::live_files,
             commands::external_files::clipboard_set_text,
             commands::mobile_update::mobile_update_check,
             commands::mobile_update::mobile_update_download,

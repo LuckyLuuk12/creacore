@@ -1,5 +1,6 @@
 import { isTauri } from '#lib/core/platform/platform.ts';
 import type { Application } from './application.svelte';
+import { isLivePath } from './remote-fs';
 
 /** Kinds of archive that open as folders. All but the zip-based ones need the desktop app's reader (project/unpack.rs). */
 export const DEFAULT_ARCHIVES = ['zip', 'jar', 'war', 'ear', 'aar', 'apk', 'whl', 'nupkg', 'vsix', 'mrpack', 'cbz', 'tar', 'tar.gz', 'tgz', 'tar.bz2', 'tbz2', 'tar.xz', 'txz', 'tar.zst', '7z', 'rar', 'cbr'];
@@ -35,6 +36,11 @@ export function canChangeArchive(app: Application, name: string): boolean {
 export function isLockedInArchive(app: Application, path: string): boolean {
 	const archive = archiveOf(app, path);
 	return archive !== undefined && !canChangeArchive(app, archive);
+}
+
+/** Whether an editor can only show a file: it is in such an archive, or belongs to the host of a Live Share session (text is edited together there, the rest is viewed). */
+export function isReadOnlyPath(app: Application, path: string): boolean {
+	return isLivePath(path) || isLockedInArchive(app, path);
 }
 
 /** Whether a file is an archive that can be extracted here. The web version reads only zip files. */

@@ -23,6 +23,17 @@
 		return () => clearInterval(t);
 	});
 
+	// live-share
+	let inside = $state(false);
+	let note = $state('Shopping for the party');
+	let turn = $state('');
+	$effect(() => {
+		if (!inside) return;
+		const words = ' balloons, cake, music';
+		const t = setInterval(() => (turn = words.slice(0, (turn.length + 1) % (words.length + 12))), 160);
+		return () => clearInterval(t);
+	});
+
 	// spotify
 	const SONGS = ['Above the Clouds', 'Blue Morning', 'Carry Me', 'Drift', 'Evening Wind'];
 	const START = [SONGS[2]!, SONGS[0]!, SONGS[4]!, SONGS[1]!, SONGS[3]!];
@@ -125,6 +136,16 @@
 		</div>
 		<div class="row center-row">{#if paired}<button type="button" class="main" onclick={() => (sending = 0)}>Send a photo</button><button type="button" onclick={() => ((paired = false), (sending = -1))}>Forget device</button>{:else}<button type="button" class="main" onclick={() => (paired = true)}>Pair</button>{/if}</div>
 		<p class="dim small mid" aria-live="polite">{!paired ? 'Not connected' : sending >= 100 ? 'The photo is in Downloads on the computer' : 'Connected: both show the same six digits'}</p>
+	</div>
+{:else if id === 'live-share'}
+	<div class="col pad gap">
+		{#if inside}
+			<div class="box pad row"><strong>Grace</strong><span class="dim small">Can edit</span><button type="button" class="grow" onclick={() => ((inside = false), (turn = ''))}>Remove</button></div>
+			<div class="row"><span class="small dim">You</span><input class="grow" aria-label="You" bind:value={note} /></div>
+			<div class="box pad" aria-live="off"><div>{note}</div><div>Grace:{turn}|</div></div>
+		{:else}
+			<div class="box pad col gap"><strong>Grace wants to join</strong><span class="small dim">Both see 418 205</span><button type="button" class="main" onclick={() => (inside = true)}>Same code: let in</button></div>
+		{/if}
 	</div>
 {:else if id === 'accounts'}
 	<div class="col pad gap">{#each accounts as a (a.name)}<div class="box pad row"><strong>{a.name}</strong><span class="dim small">{a.on ? 'Signed in: push and publish work' : 'Not signed in'}</span><button type="button" class="grow" class:main={!a.on} onclick={() => (a.on = !a.on)}>{a.on ? 'Sign out' : 'Sign in'}</button></div>{/each}</div>

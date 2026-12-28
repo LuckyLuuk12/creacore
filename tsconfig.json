@@ -1,6 +1,6 @@
 {
 	"extends": "$app/tsconfig",
-	"include": ["src", "*"],
+	"include": ["src", "worker", "*"],
 	"exclude": ["src/service-worker", "src-tauri", "build"],
 	"compilerOptions": {
 		"allowJs": false,

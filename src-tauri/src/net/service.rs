@@ -303,6 +303,11 @@ fn str_param<'a>(p: &'a Value, key: &str) -> AppResult<&'a str> {
 }
 
 impl NetService {
+    /// CreaCore's own folders, which nobody else gets to see.
+    pub fn protected(&self) -> Vec<PathBuf> {
+        self.inner.protected.clone()
+    }
+
     /// Loads the identity and settings from `dir` (the app's private config folder).
     /// `protected`: CreaCore's own folders (config, data, cache, logs), which
     /// no shared folder exposes.

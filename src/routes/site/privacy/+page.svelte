@@ -12,7 +12,8 @@
 		['VS Code Extensions plugin', 'Open VSX, nodejs.org', 'Searches and downloads the extensions you install.'],
 		['Pushing, pulling and publishing with git', 'The git host you chose', 'Only the repositories you push or pull.'],
 		['Discord Rich Presence plugin', 'The Discord app on your computer', 'Shows what you are working on in your Discord status, while the plugin is on.'],
-		['Device Sync', 'Your own devices', 'Directly over your network, encrypted. No server in between. Files you send, and copied text if you turn on the shared clipboard, go the same way.']
+		['Device Sync', 'Your own devices', 'Directly over your network, encrypted. No server in between. Files you send, and copied text if you turn on the shared clipboard, go the same way.'],
+		['Live Share, while you share or join', 'CreaCore\'s link service at Cloudflare, and the people in the session', 'The service brings the two of you together and passes on messages it cannot read. It keeps a link for some minutes and no names or files. After that everything goes directly between your devices, which see each other\'s IP address.']
 	];
 </script>
 
@@ -25,7 +26,7 @@
 		<span class="eyebrow">Legal</span>
 		<h1>Privacy</h1>
 		<p class="lead">Short version: your files never leave your device unless you send them somewhere yourself, and CreaCore collects nothing about you.</p>
-		<p class="muted">Last updated: 22 December 2026</p>
+		<p class="muted">Last updated: 28 December 2026</p>
 	</div>
 </section>
 
@@ -42,7 +43,7 @@
 			<ul>
 				<li><strong>Your files</strong>, where you keep them.</li>
 				<li>
-					<strong>CreaCore's own state</strong>: settings, layouts, recent folders, undo histories, earlier versions of files (Local History), paired devices and their keys. On desktop and Android this is in CreaCore's
+					<strong>CreaCore's own state</strong>: settings, layouts, recent folders, undo histories, earlier versions of files (Local History), paired devices and their keys, and your name and picture for Live Share. On desktop and Android this is in CreaCore's
 					data folder; in the web version, in this browser's storage for this site.
 				</li>
 				<li><strong>Sign-ins</strong> you make in CreaCore (git hosts, Spotify): in your system's credential store on desktop, or in this browser on the web.</li>
@@ -64,7 +65,7 @@
 			<h2>The web version and this website</h2>
 			<p>
 				The web version and this website are plain files served by Cloudflare. Like any web host, Cloudflare handles your IP address and the pages requested in order to deliver
-				them, under its own privacy policy. CreaCore runs no code on the server and sets no cookies.
+				them, under its own privacy policy. The only code CreaCore runs there is the link service of Live Share, described above. CreaCore sets no cookies.
 			</p>
 
 			<h2>Children</h2>

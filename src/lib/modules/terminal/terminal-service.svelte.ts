@@ -3,6 +3,7 @@ import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import type { Application } from '#lib/app/application.svelte.ts';
+import { isRemotePath } from '#lib/app/remote-fs.ts';
 import { basename, dirname, getKnownPaths, spawnTerminal, type TerminalProcess } from '#lib/app/native.ts';
 import type { Disposable } from '#lib/core/lifecycle/disposable.ts';
 
@@ -188,10 +189,12 @@ export class TerminalService implements Disposable {
 	 * folder of any open file, else the home folder.
 	 */
 	preferredCwd(): string | undefined {
-		const active = this.app.editorArea.activeDocument?.resource;
+		// A shell runs on this computer, so it cannot start in a folder of another one.
+		const here = (path: string | undefined) => (path && !isRemotePath(path) ? path : undefined);
+		const active = here(this.app.editorArea.activeDocument?.resource);
 		if (active) return dirname(active);
-		if (this.app.project.root) return this.app.project.root;
-		const any = this.app.documents.all().find((d) => d.resource)?.resource;
+		if (here(this.app.project.root)) return this.app.project.root;
+		const any = this.app.documents.all().find((d) => here(d.resource))?.resource;
 		return any ? dirname(any) : this.#home;
 	}
 
@@ -222,6 +225,7 @@ export class TerminalService implements Disposable {
 	 * shell restarts), otherwise a new session is created.
 	 */
 	async openIn(folder: string): Promise<TerminalSession> {
+		if (isRemotePath(folder)) return this.create();
 		const current = this.active;
 		if (current && !current.used && !current.exited) {
 			if (!samePath(current.cwd, folder)) await current.start(folder);
@@ -232,6 +236,7 @@ export class TerminalService implements Disposable {
 
 	/** Runs a command in `folder`. A terminal that already ran it is asked about: it may still be busy. */
 	async run(command: string, folder: string): Promise<void> {
+		if (isRemotePath(folder)) return void this.app.notifications.warn('Commands cannot run in a folder of another device', 'Its files are not on this computer.');
 		let before = this.sessions.find((s) => !s.drawn && s.command === command && samePath(s.cwd, folder));
 		if (before) {
 			this.activeId = before.id;

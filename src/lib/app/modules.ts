@@ -55,6 +55,7 @@ import { resourcePackModule } from '#lib/modules/resource-pack/about.ts';
 import { filesModule } from '#lib/modules/files/index.ts';
 import { pluginHostModule } from '#lib/modules/plugin-host/index.ts';
 import { syncModule } from '#lib/modules/sync/index.ts';
+import { liveShareModule } from '#lib/modules/live-share/index.ts';
 
 /**
  * Internal modules compiled into the application. Every module except the
@@ -71,6 +72,7 @@ const allModules: ModuleDefinition[] = [
 	searchModule,
 	localHistoryModule,
 	syncModule,
+	liveShareModule,
 	accountsModule,
 	gitModule,
 	converterModule,

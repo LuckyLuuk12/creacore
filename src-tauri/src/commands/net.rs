@@ -159,6 +159,14 @@ pub fn net_stop(net: State<'_, NetService>) {
     net.stop();
 }
 
+/// A file request of a guest of a Live Share session (docs/decisions/0073).
+/// The page knows who may change what; `net::live` keeps it in the folder.
+#[tauri::command]
+pub async fn live_files(net: State<'_, NetService>, shared: crate::net::live::Shared, request: crate::net::live::Request) -> AppResult<Value> {
+    let protected = net.protected();
+    tauri::async_runtime::spawn_blocking(move || shared.run(protected, request)).await.map_err(|e| AppError::Internal(e.to_string()))?
+}
+
 /// The service, idle: nothing listens until `net_start` with sync turned on.
 pub fn setup(app: &AppHandle) -> AppResult<NetService> {
     use tauri::{Emitter, Manager};

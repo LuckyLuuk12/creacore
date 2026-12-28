@@ -1,6 +1,6 @@
 import Blocks from '@lucide/svelte/icons/blocks';
 import type { Application } from '#lib/app/application.svelte.ts';
-import { isLockedInArchive } from '#lib/app/archives.ts';
+import { isReadOnlyPath } from '#lib/app/archives.ts';
 import type { ModuleParts } from '#lib/app/module.ts';
 import { readPart } from '#lib/app/native-project.ts';
 import { basename, dirname, samePath } from '#lib/core/paths/paths.ts';
@@ -20,7 +20,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 
 function nbtDocument(app: Application, path: string): DocumentInit {
 	const model = new NbtModel(path);
-	model.readOnly = isLockedInArchive(app, path);
+	model.readOnly = isReadOnlyPath(app, path);
 	return {
 		typeId: NBT_EDITOR,
 		title: basename(path),
