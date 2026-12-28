@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::ipc::Channel;
-use tauri::{Manager, State};
+use tauri::State;
 
 use crate::error::{AppError, AppResult};
 use crate::project::scan::{self, Duplicates, Kinds, Progress, Usage};
@@ -51,7 +51,7 @@ pub async fn folder_usage(searches: State<'_, Searches>, id: String, root: Strin
 /// the first start (docs/decisions/0072). Only counts leave this function.
 #[tauri::command]
 pub async fn file_kinds(app: tauri::AppHandle, searches: State<'_, Searches>, id: String, names: Vec<String>) -> AppResult<Kinds> {
-    let roots: Vec<PathBuf> = [app.path().desktop_dir(), app.path().document_dir()].into_iter().flatten().collect();
+    let roots = crate::places::folders_of(&app, &["desktop", "documents"]);
     cancellable(&searches, id, move |cancel| Ok(scan::kinds(&roots, &names, Duration::from_secs(4), 200_000, cancel))).await
 }
 

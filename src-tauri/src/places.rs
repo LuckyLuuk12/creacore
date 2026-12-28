@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use std::path::Path;
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, Runtime};
+#[cfg(not(target_os = "android"))]
+use tauri::Manager;
+use tauri::{AppHandle, Runtime};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,6 +41,12 @@ pub fn places<R: Runtime>(app: &AppHandle<R>) -> Places {
     Places { places: standard_folders(app), drives: drives() }
 }
 
+/// The standard folders of these kinds that this system has (a phone has no Desktop).
+pub fn folders_of<R: Runtime>(app: &AppHandle<R>, kinds: &[&str]) -> Vec<PathBuf> {
+    standard_folders(app).into_iter().filter(|p| kinds.contains(&p.kind)).map(|p| p.path.into()).collect()
+}
+
+#[cfg(not(target_os = "android"))]
 fn place(kind: &'static str, name: &str, path: PathBuf) -> Option<Place> {
     path.is_dir().then(|| Place { kind, name: name.to_string(), path: path.display().to_string() })
 }
