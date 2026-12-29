@@ -519,6 +519,20 @@ export const TOPIC_GROUPS: { title: string; topics: Topic[] }[] = [
 				action: { label: 'Open Live Share', command: 'liveShare.show' }
 			},
 			{
+				id: 'assistant',
+				title: 'Work with an AI',
+				text: 'Chat with an AI about the open folder. It can read and search your files, and change notes, code, boards, tables and video edits. You choose which AI: one with an API key, a model on your own computer, or a program such as Claude Code. It is off until you turn it on in the plugins.',
+				tips: [
+					'You see each change first and accept it or not. Local History keeps what was before.',
+					'Files such as .env, and everything outside the folder, stay hidden from it.',
+					'With an API key you pay the service for what you use, apart from a subscription such as ChatGPT Plus or Claude Pro.',
+					'AI programs outside CreaCore can be let in too, with a secret token.'
+				],
+				hint: 'Send the question, then accept the change or refuse it.',
+				modules: ['assistant'],
+				action: { label: 'Open the AI Assistant', command: 'assistant.show' }
+			},
+			{
 				id: 'accounts',
 				title: 'Sign in once',
 				text: 'Sign in to GitHub, GitLab or another git host once, and use it to publish and push everywhere in CreaCore.',

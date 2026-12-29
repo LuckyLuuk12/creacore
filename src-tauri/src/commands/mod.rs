@@ -5,6 +5,7 @@
 
 pub mod accounts;
 pub mod app;
+pub mod assistant;
 pub mod images;
 pub mod convert;
 pub mod extensions;

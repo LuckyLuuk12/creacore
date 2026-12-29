@@ -8,6 +8,7 @@
 //! - `discord`:  Discord Rich Presence over Discord's local IPC.
 //! - `external_files`: paths of dropped files and of files on the clipboard.
 
+mod assistant;
 mod commands;
 mod error;
 mod guard;
@@ -166,6 +167,8 @@ pub fn run() {
             app.manage(node::NodeHosts::default());
             app.manage(convert_tools::Downloads::default());
             app.manage(spotify::Spotify::default());
+            app.manage(assistant::Running::default());
+            app.manage(assistant::mcp::McpServers::default());
             app.manage(commands::net::setup(app.handle())?);
 
             // The updater needs a signing public key and an endpoint in
@@ -186,6 +189,7 @@ pub fn run() {
                 window.state::<project::ProjectWatcher>().stop(window.label());
                 window.state::<external_files::DropBridge>().forget(window.label());
                 window.state::<node::NodeHosts>().stop_window(window.label());
+                window.state::<assistant::mcp::McpServers>().stop_window(window.label());
             }
         })
         .invoke_system(guard::ipc_script())
@@ -327,6 +331,20 @@ pub fn run() {
             commands::node::node_host_start,
             commands::node::node_host_send,
             commands::node::node_host_stop,
+            commands::assistant::ai_key_set,
+            commands::assistant::ai_key_delete,
+            commands::assistant::ai_key_origin,
+            commands::assistant::ai_send,
+            commands::assistant::ai_run,
+            commands::assistant::ai_cancel,
+            commands::assistant::ai_mcp_start,
+            commands::assistant::ai_mcp_answer,
+            commands::assistant::ai_mcp_stop,
+            commands::assistant::ai_mcp_copy_setup,
+            commands::assistant::ai_mcp_renew,
+            commands::assistant::ai_agent_find,
+            commands::assistant::ai_agent_check,
+            commands::assistant::ai_agent_start,
             commands::spotify::spotify_info,
             commands::spotify::spotify_sign_in,
             commands::spotify::spotify_cancel_sign_in,
@@ -363,6 +381,9 @@ pub fn run() {
                 }
                 if let Some(hosts) = handle.try_state::<node::NodeHosts>() {
                     hosts.stop_all();
+                }
+                if let Some(running) = handle.try_state::<assistant::Running>() {
+                    running.cancel_all();
                 }
             }
         }),

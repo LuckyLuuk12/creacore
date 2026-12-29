@@ -72,6 +72,8 @@ export interface ModuleDefinition extends ModuleParts {
 	};
 	/** Needs the native side (a shell, git, Node, local networking): left out of the web version. */
 	desktopOnly?: boolean;
+	/** Left out on phones too, which lack something it needs. */
+	computerOnly?: boolean;
 	/** Modules that must be active before this one activates. */
 	dependencies?: string[];
 	/** `startup` activates immediately after initialization; default is lazy. */

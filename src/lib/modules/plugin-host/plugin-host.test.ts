@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { allowedUrl, safeParts } from './api';
+import { safeParts } from '#lib/app/inside-folder.ts';
+import { allowedUrl } from './api';
 import { FRAME_HASH, FRAME_SCRIPT } from './frame';
 import { describePermission, morePermissions, parseManifest } from './manifest';
 import template from './template/creacore.json?raw';

@@ -351,6 +351,8 @@ struct Host {
     input: mpsc::Sender<String>,
     /// Label of the window the host works for.
     owner: String,
+    /// Ends at once and with everything it started, as it has nothing to finish.
+    tree: bool,
 }
 
 #[derive(Default)]
@@ -386,7 +388,16 @@ impl NodeHosts {
 
     /// Starts a program that takes a message per line, and answers with lines
     /// that start with `\u{1}`; its other lines are its log.
-    pub fn run(&self, owner: &str, mut command: Command, cwd: Option<&Path>, events: Channel<HostEvent>) -> AppResult<u32> {
+    pub fn run(&self, owner: &str, command: Command, cwd: Option<&Path>, events: Channel<HostEvent>) -> AppResult<u32> {
+        self.spawn(owner, command, cwd, events, false)
+    }
+
+    /// As `run`, for a program that starts others (the command has its own group, see `run::own_group`).
+    pub fn run_tree(&self, owner: &str, command: Command, cwd: Option<&Path>, events: Channel<HostEvent>) -> AppResult<u32> {
+        self.spawn(owner, command, cwd, events, true)
+    }
+
+    fn spawn(&self, owner: &str, mut command: Command, cwd: Option<&Path>, events: Channel<HostEvent>, tree: bool) -> AppResult<u32> {
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(dir) = cwd.filter(|d| d.is_dir()) {
             command.current_dir(dir);
@@ -452,7 +463,7 @@ impl NodeHosts {
         });
 
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        self.hosts.lock().map_err(|_| AppError::Internal("lock".into()))?.insert(id, Host { child, input, owner: owner.to_string() });
+        self.hosts.lock().map_err(|_| AppError::Internal("lock".into()))?.insert(id, Host { child, input, owner: owner.to_string(), tree });
         Ok(id)
     }
 
@@ -462,11 +473,26 @@ impl NodeHosts {
         host.input.send(message.to_string()).map_err(|_| AppError::Command("the extension host has stopped".into()))
     }
 
+    /// Closes the host's input; it can go on writing.
+    pub fn finish_input(&self, id: u32) {
+        if let Some(host) = self.hosts.lock().ok().as_mut().and_then(|h| h.get_mut(&id)) {
+            host.input = mpsc::channel().0;
+        }
+    }
+
     /// Closes the host's input so it stops its extensions, and ends it if it has not after a few seconds.
     pub fn stop(&self, id: u32) {
         let host = self.hosts.lock().ok().and_then(|mut h| h.remove(&id));
-        if let Some(Host { child, input, .. }) = host {
+        if let Some(Host { child, input, tree, .. }) = host {
             drop(input);
+            if tree {
+                if let Ok(mut c) = child.lock() {
+                    if matches!(c.try_wait(), Ok(None)) {
+                        crate::assistant::run::kill_tree(&mut c);
+                    }
+                }
+                return;
+            }
             std::thread::spawn(move || {
                 let started = Instant::now();
                 while started.elapsed() < Duration::from_secs(4) {

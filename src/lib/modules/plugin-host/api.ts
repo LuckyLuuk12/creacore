@@ -1,24 +1,12 @@
 import type { Application } from '#lib/app/application.svelte.ts';
+import { insideFolder } from '#lib/app/inside-folder.ts';
 import { listFiles, readBytes, statPath, writeBytes } from '#lib/app/native-project.ts';
 import { isTauri } from '#lib/core/platform/platform.ts';
-import { basename, dirname, join, relative, samePath } from '#lib/core/paths/paths.ts';
+import { basename, dirname, relative, samePath } from '#lib/core/paths/paths.ts';
 import { activeCodeView } from '#lib/modules/text-files/code/views.ts';
 import type { PluginManifest } from './manifest';
 
 const MOST_BYTES = 50 * 1024 * 1024;
-
-/** A path in the open folder as a plugin gives it: relative, with slashes, and nothing hidden. */
-export function safeParts(path: unknown): string[] {
-	if (typeof path !== 'string' || !path || path.length > 1000) throw new Error('A path is needed.');
-	const parts = path.replace(/\\/g, '/').split('/');
-	for (const part of parts) {
-		if (!part || part === '..' || part === '.') throw new Error(`"${path}" is not a path inside the open folder.`);
-		// Hidden files hold keys and what other programs run (.git, .env, .vscode). `~1` is a short name for one on Windows.
-		if (part.startsWith('.') || /~\d/.test(part)) throw new Error(`"${path}" is hidden, so plugins cannot use it.`);
-		if (/[<>:"|?*\u0000-\u001f]|[. ]$/.test(part)) throw new Error(`"${path}" is not a valid path.`);
-	}
-	return parts;
-}
 
 /** The address when the plugin may use it. */
 export function allowedUrl(url: unknown, permissions: readonly string[]): URL {
@@ -32,18 +20,6 @@ const text = (value: unknown, most: number) => String(value ?? '').slice(0, most
 const need = (manifest: PluginManifest, permission: string) => {
 	if (!manifest.permissions.includes(permission)) throw new Error(`This plugin has no permission "${permission}". It has to be in creacore.json.`);
 };
-
-/** A path of the open folder that does not leave it through a link. */
-async function insideFolder(app: Application, path: unknown): Promise<string> {
-	const root = app.project.root;
-	if (!root) throw new Error('No folder is open.');
-	let at = root;
-	for (const part of safeParts(path)) {
-		at = join(at, part);
-		if ((await statPath(at).catch(() => null))?.isSymlink) throw new Error(`"${String(path)}" is a link, which plugins cannot follow.`);
-	}
-	return at;
-}
 
 async function request(manifest: PluginManifest, address: unknown, options: { method?: unknown; headers?: unknown; body?: unknown }) {
 	if (!isTauri()) throw new Error('Plugins can only use the internet in the desktop app.');
@@ -160,13 +136,13 @@ export class PluginApi {
 			}
 			case 'files.read': {
 				need(manifest, 'files.read');
-				const path = await insideFolder(app, args[0]);
+				const path = await insideFolder(app.project.root, args[0]);
 				if (((await statPath(path))?.size ?? 0) > MOST_BYTES) throw new Error('This file is too large for a plugin.');
 				return new Uint8Array(await readBytes(path));
 			}
 			case 'files.write': {
 				need(manifest, 'files.write');
-				const path = await insideFolder(app, args[0]);
+				const path = await insideFolder(app.project.root, args[0]);
 				if (!(args[1] instanceof Uint8Array) || args[1].length > MOST_BYTES) throw new Error('There is nothing to write, or too much.');
 				if (app.documents.all().some((d) => d.dirty && d.resource && samePath(d.resource, path))) throw new Error('This file is open with changes that are not saved.');
 				const before = await statPath(path).catch(() => null);

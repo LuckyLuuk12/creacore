@@ -34,6 +34,9 @@
 		return () => clearInterval(t);
 	});
 
+	// assistant
+	let step = $state<'ask' | 'wait' | 'yes' | 'no'>('ask');
+
 	// spotify
 	const SONGS = ['Above the Clouds', 'Blue Morning', 'Carry Me', 'Drift', 'Evening Wind'];
 	const START = [SONGS[2]!, SONGS[0]!, SONGS[4]!, SONGS[1]!, SONGS[3]!];
@@ -147,6 +150,25 @@
 			<div class="box pad col gap"><strong>Grace wants to join</strong><span class="small dim">Both see 418 205</span><button type="button" class="main" onclick={() => (inside = true)}>Same code: let in</button></div>
 		{/if}
 	</div>
+{:else if id === 'assistant'}
+	<div class="col pad gap">
+		{#if step === 'ask'}
+			<div class="box pad row"><span>Add candles to the shopping list</span><button type="button" class="main grow" onclick={() => (step = 'wait')}>Send</button></div>
+		{:else}
+			<div class="box pad">Add candles to the shopping list</div>
+			<span class="small dim">Read shopping.md</span>
+			{#if step === 'wait'}
+				<div class="box pad col gap">
+					<strong>Change shopping.md?</strong>
+					<div><div class="dim">- Balloons</div><div class="dim">- Cake</div><div class="plus">+ - Candles</div></div>
+					<div class="row"><button type="button" class="main" onclick={() => (step = 'yes')}>Accept</button><button type="button" onclick={() => (step = 'no')}>Refuse</button></div>
+				</div>
+			{:else}
+				<div>{step === 'yes' ? 'Candles are on the list now.' : 'Nothing was changed. What do you want instead?'}</div>
+				<div><button type="button" onclick={() => (step = 'ask')}>Start again</button></div>
+			{/if}
+		{/if}
+	</div>
 {:else if id === 'accounts'}
 	<div class="col pad gap">{#each accounts as a (a.name)}<div class="box pad row"><strong>{a.name}</strong><span class="dim small">{a.on ? 'Signed in: push and publish work' : 'Not signed in'}</span><button type="button" class="grow" class:main={!a.on} onclick={() => (a.on = !a.on)}>{a.on ? 'Sign out' : 'Sign in'}</button></div>{/each}</div>
 {:else if id === 'discord'}
@@ -155,6 +177,9 @@
 {/if}
 
 <style>
+	.plus {
+		color: #3fb950;
+	}
 	.gap {
 		gap: 10px;
 	}

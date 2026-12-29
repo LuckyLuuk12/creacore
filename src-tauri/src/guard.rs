@@ -16,7 +16,7 @@ pub fn ipc_script() -> String {
 }
 
 /// Arguments that hold text of a file or a message, not a place.
-const NOT_PLACES: [&str; 14] = ["text", "html", "contents", "content", "message", "data", "query", "url", "body", "patch", "value", "title", "pattern", "replace"];
+const NOT_PLACES: [&str; 15] = ["text", "prompt", "html", "contents", "content", "message", "data", "query", "url", "body", "patch", "value", "title", "pattern", "replace"];
 
 /// The other computer a Windows path is on (`\\server\share\...`), in lower case.
 pub(crate) fn server_of(path: &str) -> Option<String> {

@@ -36,6 +36,8 @@ const COMPARES = /^(includes|startsWith|endsWith|indexOf|has|get|set|delete|spli
 const LOGS = /^(log|logs|logger|console|performance)$/;
 /** The value of these is for code: a default folder must keep its name in another language. */
 const CODE_KEYS = new Set(['key', 'keybinding', 'id', 'type', 'kind', 'mode', 'family', 'default']);
+/** What an AI reads stays English: only what stands in a `t()` is for people. */
+const FOR_AI = /modules\/assistant\/(tools\/|prompt\.|told\.|mcp\.|run-tool\.)/;
 /** Thrown when a person stops something; code looks for the word. */
 const STOPPED = /cancelled$/i;
 const HAS_WORD = /\p{L}{2}/u;
@@ -59,6 +61,7 @@ export function transform(code: string, id: string): Result | undefined {
 	const example = /\/site\/previews\//.test(path);
 	const edits: { start: number; end: number; text: string }[] = [];
 	const site = SITE.test(path);
+	const forAi = FOR_AI.test(path);
 	const keys = new Set(TEXT_KEYS);
 	const words = !VALUES.test(path);
 	if (site) keys.add('text');
@@ -88,7 +91,7 @@ export function transform(code: string, id: string): Result | undefined {
 
 	/** This expression ends up in front of people: its texts are translated. */
 	function mark(node: Node): void {
-		if (!node || seen.has(node)) return;
+		if (!node || forAi || seen.has(node)) return;
 		switch (node.type) {
 			case 'Literal':
 			case 'StringLiteral':

@@ -1,5 +1,6 @@
 import Users from '@lucide/svelte/icons/users';
 import type { Application } from '#lib/app/application.svelte.ts';
+import { SECRET_FILES } from '#lib/app/inside-folder.ts';
 import type { ModuleDefinition } from '#lib/app/module.ts';
 import { nativeErrorMessage } from '#lib/app/native-project.ts';
 import { basename, dirname } from '#lib/core/paths/paths.ts';
@@ -21,10 +22,6 @@ declare module '#lib/core/settings/settings-service.ts' {
 }
 
 export const LIVE_PANEL = 'liveShare.panel';
-
-/** Names of files that often hold passwords or keys. */
-export const HIDDEN =
-	'.env, .env.*, *.pem, *.key, *.pfx, *.p12, *.kdbx, *.keystore, *.jks, id_rsa*, id_ed25519*, id_ecdsa*, .ssh, .aws, .gnupg, .npmrc, .pypirc, .netrc, .git-credentials, secrets.*, credentials*.json';
 
 async function people(app: Application) {
 	if (!live.people) live.people = await new (await import('./people.svelte')).People(app).load();
@@ -161,7 +158,7 @@ export const liveShareModule: ModuleDefinition = {
 					description: 'Names of files and folders, separated by commas; * stands for any text. Guests cannot see, open or make them. The .git folder is always hidden.',
 					category,
 					type: 'string',
-					default: HIDDEN,
+					default: SECRET_FILES,
 					keywords: 'secret password env key',
 					owner: id
 				},

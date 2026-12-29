@@ -12,7 +12,7 @@ const AGAIN = 60_000;
 const told = new Map<string, number>();
 
 /** Wait for a person, or go on for as long as something is used. */
-const LONG = /^(pick_|plugin:|kernel_|node_|terminal_|video_|convert_|net_|git_(clone|push|pull|fetch|sync)|spotify_sign|fs_(find|duplicates|usage))/;
+const LONG = /^(pick_|plugin:|kernel_|node_|terminal_|video_|convert_|net_|git_(clone|push|pull|fetch|sync)|spotify_sign|ai_|fs_(find|duplicates|usage))/;
 
 /** Names the file or folder; other arguments can be private (tokens, texts). */
 function about(command: string, args: unknown): string {

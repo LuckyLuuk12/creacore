@@ -1,5 +1,5 @@
 import type { ModuleDefinition } from './module';
-import { isTauri } from '#lib/core/platform/platform.ts';
+import { isMobile, isTauri } from '#lib/core/platform/platform.ts';
 import { workbenchModule } from '#lib/modules/workbench/index.ts';
 import { explorerModule } from '#lib/modules/explorer/index.ts';
 import { searchModule } from '#lib/modules/search/index.ts';
@@ -39,6 +39,7 @@ import { fileToolsModule } from '#lib/modules/file-tools/index.ts';
 import { mediaLibraryModule } from '#lib/modules/media-library/about.ts';
 import { iconsFontsModule } from '#lib/modules/icons-fonts/about.ts';
 import { apiClientModule } from '#lib/modules/api-client/about.ts';
+import { assistantModule } from '#lib/modules/assistant/about.ts';
 import { snippetsModule } from '#lib/modules/snippets/about.ts';
 import { scriptsModule } from '#lib/modules/scripts/about.ts';
 import { templatesModule } from '#lib/modules/templates/about.ts';
@@ -106,6 +107,7 @@ const allModules: ModuleDefinition[] = [
 	mediaLibraryModule,
 	iconsFontsModule,
 	apiClientModule,
+	assistantModule,
 	snippetsModule,
 	scriptsModule,
 	templatesModule,
@@ -123,4 +125,4 @@ const allModules: ModuleDefinition[] = [
 	resourcePackModule
 ];
 
-export const builtinModules: ModuleDefinition[] = allModules.filter((m) => isTauri() || !m.desktopOnly);
+export const builtinModules: ModuleDefinition[] = allModules.filter((m) => (isTauri() || !m.desktopOnly) && !(isMobile && m.computerOnly));
