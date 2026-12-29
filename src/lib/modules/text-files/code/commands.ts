@@ -13,6 +13,7 @@ import { readText, statPath, writeText } from '#lib/app/native-project.ts';
 import type { ModuleContext } from '#lib/app/module.ts';
 import type { AnySettingDefinition } from '#lib/core/settings/settings-service.ts';
 import { dirname, join, samePath } from '#lib/core/paths/paths.ts';
+import { escapeRegExp } from '#lib/core/text/escape-reg-exp.ts';
 import type { Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { DisposableStore } from '#lib/core/lifecycle/disposable.ts';
 import type { SymbolKind } from './navigation';
@@ -100,7 +101,7 @@ async function resolveImport(app: Application, from: string, spec: string): Prom
 
 /** The module a name is imported from: `import { a, b as c } from './x'`, `import d from './y'`. */
 export function importSourceOf(text: string, name: string): string | undefined {
-	const escaped = name.replace(/[$]/g, '\\$');
+	const escaped = escapeRegExp(name);
 	const re = /import\s+(?:type\s+)?([\s\S]*?)\s+from\s+['"]([^'"]+)['"]/g;
 	for (let m = re.exec(text); m; m = re.exec(text)) {
 		const clause = m[1]!;

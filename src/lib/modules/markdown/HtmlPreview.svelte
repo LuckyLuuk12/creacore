@@ -11,7 +11,7 @@
 	 */
 	let { text, path, reloadKey = 0 }: { text: string; path: string | undefined; reloadKey?: number } = $props();
 
-	const id = `p${Math.random().toString(36).slice(2, 10)}`;
+	const id = `p${crypto.randomUUID()}`;
 	let src = $state<string>();
 	let srcdoc = $state<string>();
 	let version = 0;

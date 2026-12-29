@@ -4,6 +4,7 @@
  * with the clip. Others (from a subtitle file, over a gap) keep the times of
  * the timeline. Plain data and pure functions, like `timeline.ts`.
  */
+import { htmlText } from '#lib/core/html/html-text.ts';
 import type { TextStyle } from './text';
 import { assetOf, clipEnd, cutOut, newId, trackOf, type Clip, type Project, type Range } from './timeline';
 
@@ -231,7 +232,7 @@ export function toCues(placed: readonly Placed[]): Cue[] {
 
 export const writeSrt = (cues: readonly Cue[]) => cues.map((c, i) => `${i + 1}\n${stamp(c.start, ',')} --> ${stamp(c.end, ',')}\n${cueText(c.text)}\n`).join('\n');
 export const writeVtt = (cues: readonly Cue[]) =>
-	`WEBVTT\n\n${cues.map((c) => `${stamp(c.start, '.')} --> ${stamp(c.end, '.')}\n${cueText(c.text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/-->/g, '--&gt;')}\n`).join('\n')}`;
+	`WEBVTT\n\n${cues.map((c) => `${stamp(c.start, '.')} --> ${stamp(c.end, '.')}\n${cueText(c.text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}\n`).join('\n')}`;
 
 function seconds(stampText: string): number | undefined {
 	const m = /^(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?$/.exec(stampText.trim());
@@ -240,8 +241,8 @@ function seconds(stampText: string): number | undefined {
 }
 
 const plain = (text: string) =>
-	text
-		.replace(/<[^>]*>|\{\\[^}]*\}/g, '')
+	htmlText(text)
+		.replace(/\{\\[^{}]*\}/g, '')
 		.replace(/&lt;/g, '<')
 		.replace(/&gt;/g, '>')
 		.replace(/&nbsp;/g, ' ')

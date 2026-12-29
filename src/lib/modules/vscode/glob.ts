@@ -1,3 +1,5 @@
+import { escapeRegExp } from '#lib/core/text/escape-reg-exp.ts';
+
 /**
  * VS Code style glob patterns (`**​/*.{ts,tsx}`, `src/**`, `?`, `[abc]`) as
  * regular expressions over paths with forward slashes.
@@ -36,7 +38,7 @@ export function globToRegExp(glob: string): RegExp {
 				i = end;
 			}
 		} else if (c === '\\' || c === '/') re += '/';
-		else re += c.replace(/[.+^$()|]/g, '\\$&');
+		else re += escapeRegExp(c);
 	}
 	const result = new RegExp(`^${re}$`, 'i');
 	cache.set(glob, result);

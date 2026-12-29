@@ -52,10 +52,11 @@ function read(source: string, keep: boolean): XmlElement {
 	kept(top, { gap: '', tail: '' });
 	let gap = '';
 	const open = [top];
-	const token = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE(?:[^[>]|\[[\s\S]*?\])*>|<\/([^\s>]+)\s*>|<([^\s/>!?]+)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|[^<]+/gi;
+	const token = /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>|<\?[\s\S]*?\?>|<!DOCTYPE[^[>]*(?:\[[^\]]*\][^[>]*)*>|<\/([^\s>]+)\s*>|<([^\s/>!?]+)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|[^<]+/giy;
 	let at = 0;
-	for (let m = token.exec(source); m; m = token.exec(source)) {
-		if (m.index !== at) throw new Error(`The XML is not valid near "${source.slice(at, at + 30)}"`);
+	while (at < source.length) {
+		const m = token.exec(source);
+		if (!m) throw new Error(`The XML is not valid near "${source.slice(at, at + 30)}"`);
 		at = token.lastIndex;
 		const parent = open.at(-1)!;
 		const before = gap;
@@ -73,7 +74,7 @@ function read(source: string, keep: boolean): XmlElement {
 			if (!m[5]) open.push(el);
 		} else if (!m[0].startsWith('<')) parent.text += decodeEntities(m[0]);
 	}
-	if (at !== source.length || open.length > 1 || !top.children.length) throw new Error('The XML is not complete');
+	if (open.length > 1 || !top.children.length) throw new Error('The XML is not complete');
 	kept(top, { tail: gap });
 	return top;
 }

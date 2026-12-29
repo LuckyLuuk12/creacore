@@ -57,7 +57,8 @@ export function toCodeMirrorSnippet(text: string, variables: Readonly<Record<str
 	/** Reads up to an unescaped "}" (inside a tab stop) or the end, as plain text or as a template. */
 	const read = (nested: boolean): string => {
 		let out = '';
-		const literal = (s: string) => (out += nested ? s.replace(/[{}]/g, '') : s.replace(/[{}]/g, '\\$&'));
+		// CodeMirror knows only "\{" and "\}": a backslash before anything else is just a backslash.
+		const literal = (s: string) => (out += s.replace(/[{}]/g, (brace) => (nested ? '' : `\\${brace}`)));
 		while (at < text.length) {
 			const c = text[at]!;
 			if (nested && c === '}') break;
@@ -97,8 +98,8 @@ export function toCodeMirrorSnippet(text: string, variables: Readonly<Record<str
 		}
 		return out;
 	};
-	// Every place of a tab stop starts with its text.
-	return read(false).replace(/(?<!\\)\$\{(\d+)\}/g, (whole, number: string) => (defaults.has(number) ? `\${${number}:${defaults.get(number)}}` : whole));
+	// Every place of a tab stop starts with its text. A "${" from the text itself cannot be here: its brace is escaped.
+	return read(false).replace(/\$\{(\d+)\}/g, (whole, number: string) => (defaults.has(number) ? `\${${number}:${defaults.get(number)}}` : whole));
 }
 
 /** What VS Code's snippet variables stand for right now. */

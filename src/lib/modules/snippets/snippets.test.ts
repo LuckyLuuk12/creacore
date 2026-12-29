@@ -43,3 +43,7 @@ it('keeps every prefix of a snippet', () => {
 	expect(list.map((s) => s.name)).toEqual(['Log', 'Log (cl)']);
 	expect(Object.keys(toStored(list))).toHaveLength(2);
 });
+
+it('fills in a tab stop after a backslash', () => {
+	expect(toCodeMirrorSnippet('${1:a}\\\\${1}')).toBe('${1:a}\\${1:a}');
+});

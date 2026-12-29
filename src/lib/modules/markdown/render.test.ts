@@ -74,3 +74,9 @@ describe('markdown rendering', () => {
 		expect(sectionOf(note, undefined)).toContain('# Two');
 	});
 });
+
+it('finds a block whatever its name holds', () => {
+	expect(sectionOf('one ^a(b\ntwo ^a.c  ', '^a(b')).toBe('one ^a(b');
+	expect(sectionOf('one ^abc', '^a.c')).toBe('');
+	expect(sectionOf('x^abc', '^abc')).toBe('');
+});

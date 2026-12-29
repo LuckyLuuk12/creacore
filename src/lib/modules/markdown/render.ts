@@ -404,9 +404,8 @@ export function sectionOf(text: string, sub: string | undefined): string {
 	if (!sub) return body;
 	const lines = body.split('\n');
 	if (sub.startsWith('^')) {
-		const id = sub.slice(1);
-		const line = lines.find((l) => new RegExp(`\\s\\^${id.replace(/[-]/g, '\\-')}\\s*$`).test(l));
-		return line ?? '';
+		const mark = sub.trimEnd();
+		return lines.map((l) => ({ l, text: l.trimEnd() })).find(({ text }) => text.endsWith(mark) && /\s/.test(text.charAt(text.length - mark.length - 1)))?.l ?? '';
 	}
 	const target = sub.trim().toLowerCase();
 	const start = lines.findIndex((l) => /^#{1,6}\s/.test(l) && l.replace(/^#+\s*/, '').trim().toLowerCase() === target);

@@ -3,6 +3,7 @@
  * by line, and replacing. The native search (project/search.rs) follows the
  * same rules and result shape.
  */
+import { escapeRegExp } from '#lib/core/text/escape-reg-exp.ts';
 
 export interface SearchQuery {
 	pattern: string;
@@ -29,7 +30,7 @@ const WORD = /[\p{L}\p{N}_]/u;
 
 /** Throws a SyntaxError for an invalid regular expression. */
 export function toRegExp(query: SearchQuery, flags = 'g'): RegExp {
-	const source = query.regex ? query.pattern : query.pattern.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&');
+	const source = query.regex ? query.pattern : escapeRegExp(query.pattern);
 	return new RegExp(source, `${flags}u${query.matchCase ? '' : 'i'}`);
 }
 
@@ -128,7 +129,7 @@ function globRegExp(glob: string): RegExp {
 		else if (c === '{') source += '(?:';
 		else if (c === '}') source += ')';
 		else if (c === ',') source += '|';
-		else source += c.replace(/[.+^$()|\\[\]]/, '\\$&');
+		else source += escapeRegExp(c);
 	}
 	return new RegExp(`^${source}$`);
 }

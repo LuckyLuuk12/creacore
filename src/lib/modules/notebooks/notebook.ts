@@ -1,5 +1,7 @@
 /** The Jupyter notebook format, version 4 (https://nbformat.readthedocs.io). */
 
+import { htmlText } from '#lib/core/html/html-text.ts';
+
 export type CellType = 'code' | 'markdown' | 'raw';
 export type MimeData = Record<string, unknown>;
 export type Output =
@@ -85,7 +87,7 @@ export function bestOf(data: MimeData): string | undefined {
 	const html = joined(data['text/html']);
 	const order = ['image/svg+xml', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'text/markdown', 'text/latex', 'text/plain', 'application/json'];
 	// Only a script: there is nothing to see without running it.
-	const shows = html && html.replace(/<(script|style)[\s\S]*?<\/\1>/gi, '').replace(/<div[^>]*>|<\/div>/gi, '').trim();
+	const shows = html && htmlText(html, { without: ['script', 'style'], tag: (name) => (name === 'div' ? '' : name) }).trim();
 	if (shows) return 'text/html';
 	return order.find((mime) => data[mime] !== undefined);
 }

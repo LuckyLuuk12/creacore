@@ -218,3 +218,12 @@ describe('json', () => {
 		expect(stringify({ a: [1, -2.5, 3], b: ['x', 'y'], c: [{ d: 1 }] })).toBe('{\n\t"a": [1, -2.5, 3],\n\t"b": ["x", "y"],\n\t"c": [\n\t\t{\n\t\t\t"d": 1\n\t\t}\n\t]\n}');
 	});
 });
+
+it('writes JSON with short arrays on one line, quickly', () => {
+	expect(stringify({ a: [0, -1.5], b: ['x "y"', null], c: [], d: {}, e: [{ f: 1 }, [2]], g: undefined, h: 'a [ 1,2 ]' })).toBe(
+		'{\n\t"a": [0, -1.5],\n\t"b": ["x \\"y\\"", null],\n\t"c": [],\n\t"d": {},\n\t"e": [\n\t\t{\n\t\t\t"f": 1\n\t\t},\n\t\t[2]\n\t],\n\t"h": "a [ 1,2 ]"\n}'
+	);
+	const start = performance.now();
+	stringify({ a: [...Array(40).fill(-1), {}] });
+	expect(performance.now() - start).toBeLessThan(1000);
+});

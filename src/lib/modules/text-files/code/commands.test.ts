@@ -11,3 +11,9 @@ describe('importSourceOf', () => {
 		expect(importSourceOf(text, 'missing')).toBeUndefined();
 	});
 });
+
+it('takes a name as it is written', () => {
+	expect(importSourceOf("import { $a } from './x'", '$a')).toBe('./x');
+	expect(importSourceOf("import { ab } from './x'", 'a.')).toBeUndefined();
+	expect(importSourceOf("import { ab } from './x'", '(')).toBeUndefined();
+});

@@ -117,9 +117,9 @@ export function parseNote(text: string): ParsedNote {
 			fence = mark;
 			continue;
 		}
-		let line = raw.replace(/(`+)(?!`).*?[^`]\1(?!`)/g, ' ').replace(/%%.*?%%|<!--.*?-->/g, ' ');
+		let line = raw.replace(/(`+)(?!`).*?[^`]\1(?!`)/g, ' ').replace(/%%.*?%%|<!--.*?--!?>/g, ' ');
 		if (comment) {
-			const end = /%%|-->/.exec(line);
+			const end = /%%|--!?>/.exec(line);
 			if (!end) continue;
 			line = line.slice(end.index + end[0].length);
 			comment = false;

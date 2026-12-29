@@ -1,3 +1,4 @@
+import { htmlText } from '#lib/core/html/html-text.ts';
 import { findAll, findFirst, parseXml, type XmlElement } from '#lib/core/xml/xml.ts';
 import { unzip } from '#lib/modules/vscode/unzip.ts';
 
@@ -52,10 +53,7 @@ export function pathOf(from: string, href: string): { path: string; anchor?: str
 
 /** Only the visible words of a page. */
 export function plain(html: string): string {
-	return html
-		.replace(/<(head|script|style)\b[\s\S]*?<\/\1\s*>/gi, ' ')
-		.replace(/<\/?(p|div|h\d|li|br|tr|blockquote|section)\b[^>]*>/gi, '\n')
-		.replace(/<[^>]*>/g, '')
+	return htmlText(html, { without: ['head', 'script', 'style'], tag: (name) => (/^(p|div|h\d|li|br|tr|blockquote|section)$/.test(name) ? '\n' : '') })
 		.replace(/&(?:#x([\da-f]{1,6})|#(\d{1,7})|(amp|lt|gt|quot|apos|nbsp));/gi, (_, x?: string, d?: string, n?: string) => (n ? { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }[n.toLowerCase()]! : String.fromCodePoint(Math.min(x ? parseInt(x, 16) : Number(d), 0x10ffff))))
 		.replace(/[^\S\n]+/g, ' ')
 		.replace(/\s*\n\s*/g, '\n')

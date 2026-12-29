@@ -1,3 +1,4 @@
+import { htmlText } from '#lib/core/html/html-text.ts';
 import { decodeEntities, findAll, findFirst, parseXml, type XmlElement } from '#lib/core/xml/xml.ts';
 import type { Point } from '#lib/modules/vector/path.ts';
 import type { Dash, Head, Item } from './edit';
@@ -70,12 +71,9 @@ export function styleOf(text = ''): Record<string, string> {
 /** A label written in HTML, as lines of text. */
 export function labelLines(value: string, html: boolean): string {
 	if (!html || !/[<&]/.test(value)) return value.replace(/\r/g, '');
-	const text = value
-		.replace(/\s*\n\s*/g, ' ')
-		.replace(/<(br|hr)\s*\/?>/gi, '\n')
-		.replace(/<li[^>]*>/gi, '\n• ')
-		.replace(/<\/?(div|p|h\d|ul|ol|table|tr)(\s[^>]*)?>/gi, '\n')
-		.replace(/<[^>]*>/g, '');
+	const text = htmlText(value.replace(/\s*\n\s*/g, ' '), {
+		tag: (name, closing) => (name === 'li' ? (closing ? '' : '\n• ') : /^(br|hr|div|p|h\d|ul|ol|table|tr)$/.test(name) ? '\n' : '')
+	});
 	return decodeEntities(text)
 		.replace(/\u00a0/g, ' ')
 		.replace(/[ \t]*\n[ \t]*/g, '\n')

@@ -1,3 +1,4 @@
+import { parseXml } from './xml/xml';
 import { describe, expect, it, vi } from 'vitest';
 import { CommandRegistry, CommandUnavailableError } from './commands/command-registry';
 import { ContextKeyService } from './context/context-key-service';
@@ -397,4 +398,12 @@ describe('fuzzyMatch', () => {
 		const scattered = fuzzyMatch('theme', 'The Help Menu Entry')!;
 		expect(direct.score).toBeGreaterThan(scattered.score);
 	});
+});
+
+it('reads or refuses XML quickly', () => {
+	expect(parseXml('<!DOCTYPE a [ <!ENTITY b "c"> ]><a>x</a>').text).toBe('x');
+	expect(() => parseXml('<a>x</a><b')).toThrow('not valid near "<b"');
+	const start = performance.now();
+	for (const bad of [`<!DOCTYPE${'[]]'.repeat(5000)}`, '<!DOCTYPE'.repeat(5000), '<!--'.repeat(5000), '<a b="c"'.repeat(5000)]) expect(() => parseXml(bad)).toThrow();
+	expect(performance.now() - start).toBeLessThan(1000);
 });
