@@ -15,6 +15,8 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'audio.a4': number;
 		'audio.tuneSnap': string;
 		'audio.hearDrag': boolean;
+		'audio.notesView': string;
+		'audio.notesScale': string;
 		'audio.notesSpectrum': boolean;
 		'audio.loudnessTarget': string;
 	}
@@ -22,7 +24,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 
 export const VIEWS = [
 	{ id: 'waveform', label: 'Waveform', description: 'How loud the sound is over time.', on: true },
-	{ id: 'notes', label: 'Notes', description: 'Which notes and chords are heard. Drag them to tune the sound.', on: true },
+	{ id: 'notes', label: 'Notes', description: 'The pitch as a line over time, with the chords above it. Drag it to tune the sound.', on: true },
 	{ id: 'spectrogram', label: 'Spectrogram', description: 'All pitches over time: hum, hiss and overtones.', on: false },
 	{ id: 'loudness', label: 'Loudness', description: 'How loud it is to the ear, in LUFS, against a target.', on: false },
 	{ id: 'live', label: 'Live', description: 'What is heard now: spectrum, wave, left and right.', on: false }
@@ -85,7 +87,31 @@ export function registerAudioSettings(settings: SettingsService) {
 				{ value: 'free', label: 'Any pitch' }
 			]
 		},
-		{ key: 'audio.notesSpectrum', title: 'Spectrum Behind the Notes', description: 'Shows faintly everything that sounds, also where several notes sound at once.', category, type: 'boolean', default: true },
+		{
+			key: 'audio.notesView',
+			title: 'Notes View',
+			description: 'As a line through one octave, or as a cloud of everything that sounds with each note as a block.',
+			category,
+			type: 'enum',
+			default: 'curve',
+			options: [
+				{ value: 'curve', label: 'Curve' },
+				{ value: 'cloud', label: 'Cloud' }
+			]
+		},
+		{
+			key: 'audio.notesScale',
+			title: 'Beside the Curve',
+			description: 'Notes: from A up to G♯, every octave on the same rows. Hertz: the real frequency.',
+			category,
+			type: 'enum',
+			default: 'notes',
+			options: [
+				{ value: 'notes', label: 'Notes' },
+				{ value: 'hertz', label: 'Hertz' }
+			]
+		},
+		{ key: 'audio.notesSpectrum', title: 'Spectrum Behind the Notes', description: 'In the cloud: shows faintly everything that sounds, also where several notes sound at once.', category, type: 'boolean', default: true },
 		{ key: 'audio.hearDrag', title: 'Hear Notes While Dragging', description: 'Plays a tone at the pitch a note is dragged to.', category, type: 'boolean', default: true },
 		{
 			key: 'audio.loudnessTarget',

@@ -6,9 +6,10 @@
 	import HideableGroup from '#lib/shell/customize/HideableGroup.svelte';
 	import { assetOf, clipEnd, setTune, transpose, tuneBy, type Clip, type Project } from '../timeline';
 	import type { VideoModel } from '../video-model.svelte';
+	import { drawLine, foldedScale, hertzLines, lineIn, scaleFor, scaleY, type Scale } from './curve';
 	import { drawSpectrum } from './draw';
 	import { SPECTRUM_HIGH, SPECTRUM_LOW } from './work';
-	import { colorsOf, drawGrid, fileTime, lineTime, prepare, timeOf, wheel, xOf } from './axis';
+	import { colorsOf, drawGrid, type Colors, fileTime, lineTime, prepare, timeOf, wheel, xOf } from './axis';
 	import { chordName, className, frequencyOf, HOP, nearestInKey, noteName, NOTE_RATE, pitchOf, type Heard, type Key, type Naming } from './notes';
 	import { heardIn, monoOf, spectrumOf } from './sound';
 	import { shiftAt, shiftOver } from './tune';
@@ -16,12 +17,16 @@
 	import { choices } from '#lib/components/ui/options.ts';
 
 	/**
-	 * The notes of the sound, drawn as they sound in time, with chords above.
+	 * The notes of the sound, drawn as they sound in time, with chords above:
+	 * as one line (curve), or as blocks over everything that sounds (cloud).
 	 * Dragging a note or a chord up or down tunes that part of the sound.
 	 */
 	let { model, clips }: { model: VideoModel; clips: Clip[] } = $props();
 	const app = getApp();
 	const CHORDS = 26;
+	/** The rows of the curve: A up to G♯. */
+	const OCTAVE = Array.from({ length: 12 }, (_, i) => 9 + i);
+	const isBlack = (pitch: number) => [1, 3, 6, 8, 10].includes(((pitch % 12) + 12) % 12);
 
 	let canvas = $state<HTMLCanvasElement>();
 	let width = $state(0);
@@ -51,7 +56,9 @@
 			void monoOf(path).then((s) => (samples = { ...samples, [path]: s }), () => {});
 		}
 	});
-	const behind = $derived(app.settings.get('audio.notesSpectrum') !== false);
+	const curved = $derived(app.settings.get('audio.notesView') !== 'cloud');
+	const hertz = $derived(app.settings.get('audio.notesScale') === 'hertz');
+	const behind = $derived(!curved && app.settings.get('audio.notesSpectrum') !== false);
 	$effect(() => {
 		if (behind) for (const path of paths) void spectrumOf(path).then((s) => (spectra = { ...spectra, [path]: s }), () => {});
 	});
@@ -64,7 +71,20 @@
 		top = (pitches[pitches.length >> 1] ?? 62) + (height - CHORDS) / untrack(() => tall) / 2;
 	});
 	const upper = $derived(top ?? 74);
-	const yOf = (pitch: number) => CHORDS + (upper - pitch) * tall;
+	const scale = $derived.by<Scale>(() => {
+		const room = Math.max(1, height - CHORDS);
+		if (!hertz) return foldedScale(CHORDS, room);
+		const pitches: number[] = [];
+		for (const clip of clips) {
+			const line = heard[pathOf(clip)]?.line ?? [];
+			const [from, to] = [Math.floor(clip.in / HOP), Math.min(line.length, clip.out / HOP)];
+			for (let i = from, step = Math.max(1, Math.floor((to - from) / 5000)); i < to; i += step) if (line[i]) pitches.push(line[i]! + shiftAt(clip.tune, i * HOP) / 100);
+		}
+		return scaleFor(pitches, CHORDS, room);
+	});
+	/** Pixels per semitone. */
+	const step = $derived(curved ? scale.height / (scale.high - scale.low) : tall);
+	const yOf = (pitch: number) => (curved ? scaleY(scale, pitch) : CHORDS + (upper - pitch) * tall);
 	const pitchAt = (y: number) => upper - (y - CHORDS) / tall;
 
 	const found = $derived(paths.map((p) => heard[p]?.key).find(Boolean));
@@ -107,6 +127,56 @@
 		void app.settings.get('workbench.colorTheme');
 		const g = prepare(canvas, width, height);
 		const colors = colorsOf(canvas);
+		if (curved) drawCurve(g, colors);
+		else drawCloud(g, colors);
+		drawChords(g, colors);
+	});
+
+	function drawCurve(g: CanvasRenderingContext2D, colors: Colors) {
+		const line = (y: number, alpha: number) => {
+			g.globalAlpha = alpha;
+			g.fillStyle = colors.border;
+			g.fillRect(0, Math.round(y), width, 1);
+		};
+		if (hertz) for (const f of hertzLines(scale, a4)) line(yOf(pitchOf(f, a4)), 0.6);
+		else
+			for (const p of OCTAVE) {
+				const y = yOf(p) - step / 2;
+				g.globalAlpha = key ? (nearestInKey(p, key) === p ? 0.07 : 0) : isBlack(p) ? 0 : 0.05;
+				g.fillStyle = colors.fg;
+				g.fillRect(0, y, width, step);
+				line(y + step, 0.35);
+			}
+		g.globalAlpha = 1;
+		drawGrid(g, model, width, height, colors.border);
+		g.save();
+		g.beginPath();
+		g.rect(0, CHORDS, width, height - CHORDS);
+		g.clip();
+		// What a drag would take hold of.
+		const tallest = Math.min(28, Math.max(10, step));
+		for (const b of blocks) {
+			const on = chosen.includes(b.id);
+			if (b.kind !== 'note' || !(on || b.id === pointed?.id)) continue;
+			const [x0, x1] = xs(b);
+			g.globalAlpha = on ? 0.3 : 0.15;
+			g.fillStyle = colors.accent;
+			g.beginPath();
+			g.roundRect(x0, yOf(b.pitch + moved(b)) - tallest / 2, Math.max(3, x1 - x0), tallest, 4);
+			g.fill();
+		}
+		g.globalAlpha = 1;
+		for (const clip of clips) {
+			const h = heard[pathOf(clip)];
+			if (!h) continue;
+			const dragged = drag ? blocks.filter((b) => b.clip.id === clip.id && drag!.ids.includes(b.id)) : [];
+			const stretches = lineIn(model, clip, h, width, (at) => (shiftAt(clip.tune, at) + (dragged.some((b) => at >= b.from && at < b.to) ? drag!.cents : 0)) / 100);
+			drawLine(g, scale, stretches, colors);
+		}
+		g.restore();
+	}
+
+	function drawCloud(g: CanvasRenderingContext2D, colors: Colors) {
 		// Rows: the black keys darker, the notes of the key lighter.
 		for (let p = Math.floor(pitchAt(height)); p <= upper + 1; p++) {
 			const y = yOf(p + 0.5);
@@ -202,6 +272,10 @@
 			}
 		}
 		g.restore();
+	}
+
+	function drawChords(g: CanvasRenderingContext2D, colors: Colors) {
+		g.textBaseline = 'middle';
 		g.fillStyle = colors.bg;
 		g.fillRect(0, 0, width, CHORDS);
 		g.fillStyle = colors.border;
@@ -228,13 +302,13 @@
 				g.restore();
 			}
 		}
-	});
+	}
 
 	function hit(x: number, y: number): Block | undefined {
 		return blocks.findLast((b) => {
 			const [x0, x1] = xs(b);
 			if (x < x0 || x > Math.max(x1, x0 + 4)) return false;
-			return b.kind === 'chord' ? y < CHORDS : y >= CHORDS && Math.abs(y - yOf(b.pitch)) <= Math.max(6, tall / 2);
+			return b.kind === 'chord' ? y < CHORDS : y >= CHORDS && Math.abs(y - yOf(b.pitch)) <= Math.max(6, step / 2);
 		});
 	}
 	const local = (event: MouseEvent) => {
@@ -266,7 +340,7 @@
 		hover = local(event);
 		if (scrubbing) model.time = Math.min(model.length, timeOf(model, hover.x));
 		if (!drag) return;
-		const by = (drag.y - event.clientY) / tall;
+		const by = (drag.y - event.clientY) / step;
 		if (!drag.moved && Math.abs(drag.y - event.clientY) < 3) return;
 		const { main } = drag;
 		const free = event.shiftKey || snapping === 'free';
@@ -300,6 +374,10 @@
 	function onwheel(event: WheelEvent) {
 		event.preventDefault();
 		const { x, y } = local(event);
+		if (curved) {
+			if (x >= 0) wheel(model, event, x, app.settings.get('audio.wheelZoom'));
+			return;
+		}
 		if (event.altKey) {
 			const at = pitchAt(y);
 			tall = Math.min(48, Math.max(8, tall * (event.deltaY < 0 ? 1.15 : 1 / 1.15)));
@@ -350,20 +428,35 @@
 	const now = $derived.by(() => {
 		const clip = clips.find((c) => model.time >= c.start && model.time < clipEnd(c));
 		const t = clip && fileTime(clip, model.time);
-		const pitch = clip && heard[pathOf(clip)]?.curve[Math.round(t! / HOP)];
+		const pitch = clip && heard[pathOf(clip)]?.[curved ? 'line' : 'curve'][Math.round(t! / HOP)];
 		return pitch ? pitch + shiftAt(clip.tune, t!) / 100 : undefined;
 	});
 	const pointed = $derived(hover && !drag ? hit(hover.x, hover.y) : undefined);
 	const say = $derived.by(() => {
 		const b = drag?.main ?? pointed;
-		if (!b) return undefined;
+		if (!b) return curved && hover && hover.y > CHORDS && !drag ? heardAt(hover.x) : undefined;
 		const pitch = b.pitch + (drag ? drag.cents / 100 : 0);
 		const name = b.kind === 'chord' ? chordName({ root: Math.round(pitch), minor: b.minor }, naming) : noteName(pitch, naming);
 		const off = b.kind === 'note' ? Math.round((pitch - Math.round(pitch)) * 100) : 0;
 		const by = drag?.cents ? t(` (${drag.cents > 0 ? '+' : ''}${drag.cents / 100} semitones)`) : '';
-		return `${name}${off ? ` ${off > 0 ? '+' : ''}${off} cents` : ''}${by}`;
+		return `${name}${curved && b.kind === 'note' ? ` · ${hertzOf(pitch)}` : ''}${off ? ` ${off > 0 ? '+' : ''}${off} cents` : ''}${by}`;
 	});
+	const hertzOf = (pitch: number) => `${Math.round(frequencyOf(pitch, a4))} Hz`;
+	/** The pitch of the line above or below the pointer. */
+	function heardAt(x: number): string | undefined {
+		const time = timeOf(model, x);
+		const clip = clips.find((c) => time >= c.start && time < clipEnd(c));
+		if (!clip) return undefined;
+		const at = fileTime(clip, time);
+		const pitch = heard[pathOf(clip)]?.line[Math.round(at / HOP)];
+		if (!pitch) return undefined;
+		const tunedPitch = pitch + shiftAt(clip.tune, at) / 100;
+		return `${noteName(tunedPitch, naming)} · ${hertzOf(tunedPitch)}`;
+	}
+	const lined = $derived(curved && paths.some((p) => heard[p]?.line.some(Boolean)));
 	const rows = $derived(Array.from({ length: Math.ceil((height - CHORDS) / tall) + 1 }, (_, i) => Math.floor(upper) - i));
+	/** On low rows fewer names: without the sharps, then only A, C, E and G. */
+	const fits = (p: number) => step >= 11 || (step >= 9 ? !isBlack(p) : [0, 4, 7, 9].includes(p % 12));
 	const labelled = (p: number) => tall >= 13 || ((p % 12) + 12) % 12 === 0;
 </script>
 
@@ -401,7 +494,22 @@
 			<Hideable id="audio.tuning.reset" label="As Recorded">
 				<button type="button" disabled={!tuned} title="Undoes all tuning" onclick={reset}>As Recorded</button>
 			</Hideable>
-			<span class="hint">Drag a note or chord up or down. Shift: any pitch. Double-click: as recorded. Wheel over the note names (or with Ctrl): higher and lower notes. Alt and wheel: taller rows.</span>
+			<Hideable id="audio.tuning.view" label="Curve or Cloud">
+				<span class="switch" role="group" aria-label="Notes view">
+					<button type="button" aria-pressed={curved} title="The pitch as one line over time" onclick={() => app.settings.set('audio.notesView', 'curve')}>Curve</button>
+					<button type="button" aria-pressed={!curved} title="Everything that sounds, with each note as a block at its own height" onclick={() => app.settings.set('audio.notesView', 'cloud')}>Cloud</button>
+				</span>
+			</Hideable>
+			{#if curved}
+				<Hideable id="audio.tuning.scale" label="Notes or Hertz">
+					<span class="switch" role="group" aria-label="Beside the curve">
+						<button type="button" aria-pressed={!hertz} title="Notes from A up to G♯, with every octave on the same rows" onclick={() => app.settings.set('audio.notesScale', 'notes')}>Notes</button>
+						<button type="button" aria-pressed={hertz} title="The real frequency in hertz" onclick={() => app.settings.set('audio.notesScale', 'hertz')}>Hz</button>
+					</span>
+				</Hideable>
+			{/if}
+			{#if curved}<span class="hint">Drag the line or a chord up or down. Shift: any pitch. Double-click: as recorded. Where the line is faint, several sounds play at once and it follows the one that stands out.</span>
+			{:else}<span class="hint">Drag a note or chord up or down. Shift: any pitch. Double-click: as recorded. Wheel over the note names (or with Ctrl): higher and lower notes. Alt and wheel: taller rows.</span>{/if}
 		</div>
 	</HideableGroup>
 	<div class="body">
@@ -409,14 +517,20 @@
 		<div class="gutter" {onwheel} style:width="{model.headerWidth}px">
 			<span class="chords">Chords</span>
 			<div class="keys">
-				{#each rows as p (p)}
+				{#if curved && hertz}
+					{#each hertzLines(scale, a4) as f (f)}<span class="hertz" style:top="{yOf(pitchOf(f, a4)) - CHORDS}px">{f} Hz</span>{/each}
+				{:else if curved}
+					{#each OCTAVE as p (p)}
+						<span class:black={isBlack(p)} class:now={now !== undefined && className(now) === className(p)} style:top="{yOf(p) - step / 2 - CHORDS}px" style:height="{step}px">{fits(p) ? className(p, naming) : ''}</span>
+					{/each}
+				{:else}{#each rows as p (p)}
 					<span
 						class:black={[1, 3, 6, 8, 10].includes(((p % 12) + 12) % 12)}
 						class:now={now !== undefined && Math.round(now) === p}
 						style:top="{yOf(p + 0.5) - CHORDS}px"
 						style:height="{tall}px">{labelled(p) ? noteName(p, naming) : ''}</span
 					>
-				{/each}
+				{/each}{/if}
 			</div>
 		</div>
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -439,8 +553,8 @@
 			{#if say && hover}<span class="say" style:left="{Math.min(width - 150, hover.x + 14)}px" style:top="{Math.min(height - 24, hover.y + 14)}px">{say}</span>{/if}
 			{#if failed}<p>This sound cannot be read here, so its notes are not known.</p>
 			{:else if !ready && paths.length}<p>Listening for notes and chords…</p>
-			{:else if paths.length && !blocks.length}<p>No clear notes were heard.</p>
-			{:else if paths.length && !blocks.some((b) => b.kind === 'note')}<p class="low">Several notes sound at once here. Drag the chords in the row above to tune them.</p>{/if}
+			{:else if paths.length && !blocks.length && !lined}<p>No clear notes were heard.</p>
+			{:else if paths.length && !lined && !blocks.some((b) => b.kind === 'note')}<p class="low">Several notes sound at once here. Drag the chords in the row above to tune them.</p>{/if}
 		</div>
 	</div>
 </div>
@@ -476,6 +590,20 @@
 	}
 	.tools button:disabled {
 		opacity: 0.5;
+	}
+	.switch {
+		display: inline-flex;
+	}
+	.switch button:first-child {
+		border-radius: var(--cc-radius-sm) 0 0 var(--cc-radius-sm);
+	}
+	.switch button:last-child {
+		margin-left: -1px;
+		border-radius: 0 var(--cc-radius-sm) var(--cc-radius-sm) 0;
+	}
+	.switch button[aria-pressed='true'] {
+		background: var(--cc-accent);
+		color: var(--cc-fg-on-accent);
 	}
 	.hint {
 		color: var(--cc-fg-subtle);
@@ -518,6 +646,11 @@
 		box-sizing: border-box;
 		padding-right: 6px;
 		border-bottom: 1px solid color-mix(in srgb, var(--cc-border) 50%, transparent);
+	}
+	.keys .hertz {
+		border: none;
+		transform: translateY(-50%);
+		font-variant-numeric: tabular-nums;
 	}
 	.keys .black {
 		background: color-mix(in srgb, var(--cc-fg) 9%, transparent);

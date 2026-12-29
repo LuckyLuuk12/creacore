@@ -210,9 +210,9 @@ export const TOPIC_GROUPS: { title: string; topics: Topic[] }[] = [
 			{
 				id: 'sound',
 				title: 'Edit and tune sound',
-				text: 'Cut and mix sound, and look at it as a wave, as notes, as a spectrum or by loudness. In the notes view, drag a note to another pitch to tune it.',
-				tips: ['Snap to a key to keep the notes in tune.'],
-				hint: 'Switch views. In Notes, drag a note up or down.',
+				text: 'Cut and mix sound, and look at it as a wave, as notes, as a spectrum or by loudness. The notes view shows the pitch as a line through the notes A to G; drag it to tune the sound.',
+				tips: ['Snap to a key to keep the notes in tune.', 'Beside the curve you can have notes or hertz, and Cloud shows everything that sounds.'],
+				hint: 'Switch views. In Notes, drag the line up or down.',
 				modules: ['video'],
 				action: { label: 'New sound edit', command: 'video.newSoundEdit' }
 			},

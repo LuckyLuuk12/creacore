@@ -13,6 +13,16 @@ track, and shows views of the sound where the picture was.
   per pitch class with a small Viterbi search, the key with Krumhansl's
   profiles. It runs in a worker (`video/audio/worker.ts`), needs no model
   and sends nothing anywhere.
+- **Showing notes.** By default as a curve (`video/audio/curve.ts`): one line
+  of pitch over time, folded into one octave from A to G sharp, so that each
+  note has one row. The other scale is hertz, with the pitch at its real
+  height. Where YIN finds no single voice, the line follows the pitch that
+  stands out (`lineThrough`: spectrum peaks vote for the notes they can be an
+  overtone of, then the row with the fewest leaps), and is drawn fainter: it
+  is a guess. Only the clear parts are notes that can be dragged. The cloud,
+  the first version of this view, shows every note as a block at its own
+  height over the spectrum. Both choices are settings (`audio.notesView`,
+  `audio.notesScale`).
 - **Tuning.** Dragging a note or chord stores a shift in cents for a part
   of the clip (`Clip.tune`). The file itself never changes. A phase vocoder
   makes a tuned copy for playing, and the same copy goes to the export, so

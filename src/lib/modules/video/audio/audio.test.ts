@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { chordName, chordsOf, hear, keyOf, nearestInKey, NOTE_RATE, noteName, pitchCurve } from './notes';
+import { foldedScale, hertzLines, near, scaleFor, scaleY } from './curve';
 import { shiftPitch, withShift } from './tune';
 import { loudness, spectrum, SPECTRUM_HIGH, SPECTRUM_LOW, SPECTRUM_ROWS } from './work';
 
@@ -53,6 +54,23 @@ describe('hearing notes', () => {
 		expect(keyOf(new Float32Array(12))).toBeUndefined();
 	});
 
+	it('has a line where several notes sound, through the one that stands out', () => {
+		const voice = play([{ pitches: [69], seconds: 1 }, { pitches: [72], seconds: 1 }]);
+		const below = play([{ pitches: [45.3, 52.6, 56.2], seconds: 2 }]);
+		const { curve, line } = hear(voice.map((v, i) => v + below[i]! * 0.7));
+		expect(curve.filter((p, i) => p && p === line[i]).length).toBeLessThan(line.length / 2);
+		const right = (from: number, to: number, pitch: number) => line.slice(from, to).filter((p) => Math.abs(near(pitch, p) - pitch) < 0.4).length / (to - from);
+		expect(right(20, 80, 69)).toBeGreaterThan(0.9);
+		expect(right(120, 180, 72)).toBeGreaterThan(0.9);
+	});
+
+	it('has no line through noise', () => {
+		let seed = 1;
+		const noise = Float32Array.from({ length: NOTE_RATE * 2 }, () => (((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1) * 0.3);
+		const { line } = hear(noise);
+		expect(line.filter(Boolean).length / line.length).toBeLessThan(0.1);
+	});
+
 	it('names notes and stays in the key', () => {
 		expect([noteName(60), noteName(69), noteName(61, 'flats')]).toEqual(['C4', 'A4', 'D♭4']);
 		expect(chordName({ root: 4, minor: true }, 'sharps', 3)).toBe('Gm');
@@ -78,6 +96,27 @@ describe('other views', () => {
 		expect(loudness([tone, tone], 48000).whole).toBeCloseTo(0, 1);
 		expect(loudness([tone], 48000).peak).toBeCloseTo(0, 1);
 		expect(loudness([new Float32Array(48000)], 48000).whole).toBe(-Infinity);
+	});
+});
+
+describe('the curve', () => {
+	it('has every octave on the same rows, A lowest', () => {
+		const s = foldedScale(0, 120);
+		expect([57, 69, 81].map((p) => scaleY(s, p))).toEqual([115, 115, 115]);
+		expect(scaleY(s, 60)).toBe(85);
+		expect(scaleY(s, 68)).toBe(5);
+		expect(near(68, 69)).toBe(69);
+		expect(near(68, 57)).toBe(69);
+		expect(near(60, 72)).toBe(60);
+	});
+
+	it('has round frequencies beside the real pitch', () => {
+		const s = scaleFor([57, 60, 69], 0, 200);
+		expect(s.high - s.low).toBeCloseTo(15);
+		const lines = hertzLines(s, 440);
+		expect(lines).toContain(300);
+		expect(lines.length).toBeGreaterThan(3);
+		expect(scaleFor([], 0, 100).low).toBeLessThan(62);
 	});
 });
 

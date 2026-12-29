@@ -35,6 +35,8 @@ export interface Key {
 export interface Heard {
 	/** Pitch every `HOP` seconds; 0 where there is none. */
 	curve: Float32Array;
+	/** The pitch that stands out, also where several sounds play at once; the same as `curve` where one voice is clear. */
+	line: Float32Array;
 	notes: Note[];
 	chords: Chord[];
 	key?: Key;
@@ -180,6 +182,111 @@ export function notesOf(curve: Float32Array, loudness: Float32Array, shortest = 
 	return notes;
 }
 
+// ---- the line through several sounds --------------------------------------------
+
+const LINE_SIZE = 2048;
+/** Tenths of a semitone from `LINE_LOW` up. */
+const FINE = 10;
+const LINE_LOW = 32;
+const LINE_NOTES = 58;
+const OVERTONES = [1, 2, 3, 4, 5].map((h) => ({ down: 12 * Math.log2(h), weight: 0.8 ** (h - 1) }));
+
+/**
+ * The pitch that stands out: each peak in the spectrum votes for the notes it
+ * can be an overtone of, and of the likeliest ones the row with the fewest
+ * leaps is taken. `curve` goes first where the spectrum agrees; in a mix it
+ * often has a low note that nobody plays, in which all the others fit.
+ */
+export function lineThrough(samples: Float32Array, curve: Float32Array, loudness: Float32Array, a4 = 440): Float32Array {
+	const fft = new Fft(LINE_SIZE);
+	const window = hann(LINE_SIZE);
+	const re = new Float64Array(LINE_SIZE);
+	const im = new Float64Array(LINE_SIZE);
+	const votes = new Float64Array(LINE_NOTES * FINE);
+	// Every second hop is close enough here.
+	const count = Math.ceil(curve.length / 2);
+	const looks: { pitch: number; score: number }[][] = [];
+	for (let f = 0; f < count; f++) {
+		const i = f * 2;
+		const clear = curve[i] || curve[i + 1] || 0;
+		looks.push([]);
+		if (loudness[i]! < 0.004) continue;
+		const at = i * NOTE_RATE * HOP + WINDOW / 2 - LINE_SIZE / 2;
+		for (let k = 0; k < LINE_SIZE; k++) {
+			re[k] = (samples[at + k] ?? 0) * window[k]!;
+			im[k] = 0;
+		}
+		fft.forward(re, im);
+		const size = (k: number) => Math.hypot(re[k]!, im[k]!);
+		const peaks: { pitch: number; weight: number }[] = [];
+		const last = Math.floor((3000 * LINE_SIZE) / NOTE_RATE);
+		let [a, b] = [size(4), size(5)];
+		for (let k = 5; k < last; k++) {
+			const c = size(k + 1);
+			if (b > a && b >= c) {
+				const bend = a - 2 * b + c;
+				peaks.push({ pitch: pitchOf(((k + (bend < 0 ? (a - c) / (2 * bend) : 0)) * NOTE_RATE) / LINE_SIZE, a4), weight: Math.sqrt(b) });
+			}
+			[a, b] = [b, c];
+		}
+		votes.fill(0);
+		let all = 0;
+		for (const { pitch, weight } of peaks) {
+			all += weight;
+			for (const o of OVERTONES) {
+				const middle = Math.round((pitch - o.down - LINE_LOW) * FINE);
+				for (let d = -4; d <= 4; d++) if (votes[middle + d] !== undefined) votes[middle + d]! += weight * o.weight * (1 - Math.abs(d) / 5);
+			}
+		}
+		const tops: { pitch: number; score: number }[] = [];
+		for (let k = 1; k < votes.length - 1; k++) if (votes[k]! > votes[k - 1]! && votes[k]! >= votes[k + 1]!) tops.push({ pitch: LINE_LOW + k / FINE, score: votes[k]! });
+		tops.sort((x, y) => y.score - x.score);
+		const best = tops[0]?.score ?? 0;
+		const row = Math.round((clear - LINE_LOW) * FINE);
+		if (clear && Math.max(...votes.slice(Math.max(0, row - 3), row + 4)) >= best * 0.8) looks[f] = [{ pitch: clear, score: 1 }];
+		// Noise has peaks everywhere, so none stands out.
+		else if (best > all * 0.22) looks[f] = tops.slice(0, 5).map((v) => ({ pitch: v.pitch, score: v.score / best }));
+	}
+	const line = new Float32Array(curve.length);
+	const back: number[][] = [];
+	let score: number[] = [];
+	const finish = (end: number) => {
+		let k = score.indexOf(Math.max(...score));
+		let start = end;
+		while (looks[start - 1]?.length) start--;
+		// A click is no note.
+		const long = end - start >= 4;
+		for (let f = end - 1; f >= start; f--) {
+			const { pitch } = looks[f]![k]!;
+			if (long) for (const i of [f * 2, f * 2 + 1]) if (i < line.length) line[i] = Math.abs(curve[i]! - pitch) < 0.5 ? curve[i]! : pitch;
+			k = back[f]![k]!;
+		}
+	};
+	for (let f = 0; f <= count; f++) {
+		const now = looks[f] ?? [];
+		const before = looks[f - 1] ?? [];
+		if (!now.length) {
+			if (before.length) finish(f);
+			back.push([]);
+			continue;
+		}
+		const from: number[] = [];
+		const next = now.map((n) => {
+			if (!before.length) return from.push(0), n.score;
+			let [best, at] = [-Infinity, 0];
+			before.forEach((b, i) => {
+				const s = score[i]! - Math.min(0.6, Math.abs(b.pitch - n.pitch) * 0.08);
+				if (s > best) [best, at] = [s, i];
+			});
+			from.push(at);
+			return best + n.score;
+		});
+		back.push(from);
+		score = next;
+	}
+	return line;
+}
+
 // ---- chords ---------------------------------------------------------------------
 
 const SIZE = 4096;
@@ -295,5 +402,5 @@ export function keyOf(total: ArrayLike<number>): Key | undefined {
 
 export function hear(samples: Float32Array, a4 = 440): Heard {
 	const { curve, loudness } = pitchCurve(samples, a4);
-	return { curve, notes: notesOf(curve, loudness), ...chordsOf(samples, a4) };
+	return { curve, line: lineThrough(samples, curve, loudness, a4), notes: notesOf(curve, loudness), ...chordsOf(samples, a4) };
 }
