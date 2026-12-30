@@ -2,6 +2,7 @@ import type { Application } from '#lib/app/application.svelte.ts';
 import type { AnySettingDefinition } from '#lib/core/settings/settings-service.ts';
 import { ICON_COLLECTIONS, type ChosenIcons, type IconCollection } from '#lib/core/icons/collections.ts';
 import { LANGUAGES, detectLanguage, type LanguageChoice } from '#lib/i18n/index.ts';
+import { hasWindows } from '#lib/app/native.ts';
 import type { UserKeybinding } from '#lib/core/keybindings/keybinding-service.ts';
 
 declare module '#lib/core/settings/settings-service.ts' {
@@ -24,6 +25,7 @@ declare module '#lib/core/settings/settings-service.ts' {
 		'workbench.keybindings': UserKeybinding[];
 		'workbench.phoneEditing': boolean;
 		'workbench.phoneTabs': 'pages' | 'tabs';
+		'developer.mode': boolean;
 	}
 }
 
@@ -217,5 +219,17 @@ export const workbenchSettings = (app: Application): AnySettingDefinition[] => [
 		type: 'json',
 		default: [],
 		hidden: true
+	},
+	{
+		key: 'developer.mode',
+		title: 'CreaCore Developer Mode',
+		description:
+			'For people who make plugins: F12 opens the developer tools of the window, to inspect and debug what CreaCore shows. In text editors F12 stays Go to Definition; Toggle Developer Tools in the Help menu works everywhere. Never paste code there that you do not understand: it can do everything CreaCore can.',
+		keywords: 'f12 devtools inspect console debug inspector',
+		category: 'Developer',
+		type: 'boolean',
+		default: false,
+		// A browser has its own, and phones have none.
+		hidden: !hasWindows()
 	}
 ];

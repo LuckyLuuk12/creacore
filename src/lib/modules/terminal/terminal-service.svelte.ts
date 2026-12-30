@@ -281,8 +281,8 @@ export class TerminalService implements Disposable {
 	}
 
 	async openLink(uri: string): Promise<void> {
-		const { openUrl } = await import('@tauri-apps/plugin-opener');
-		await openUrl(uri).catch((error) => this.app.reportError(error, 'Could not open the link'));
+		const { openExternalUrl } = await import('#lib/app/native.ts');
+		await openExternalUrl(uri).catch((error) => this.app.reportError(error, 'Could not open the link'));
 	}
 
 	dispose(): void {

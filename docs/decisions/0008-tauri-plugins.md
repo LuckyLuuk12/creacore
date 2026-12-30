@@ -16,7 +16,7 @@ their permissions are in `src-tauri/capabilities/`:
 | `single-instance` | A second launch focuses the running window instead of opening another one on the same state files. Registered first, as the plugin requires. |
 | `window-state` | Saves the window's size, position, maximized and fullscreen state on exit and restores them on launch. The open documents, workspace and layout are restored by our own session and workspace state (ADR 0005). Together they reopen the app where and how it was closed. |
 | `dialog` + `fs` | Open and save dialogs for theme import and export. Only the read/write-text-file permissions are granted. Paths come from the dialog. |
-| `opener` | Opens the application state folder (Developer menu). |
+| `opener` | Opens the application state folder (Developer menu), and web and mail addresses in the browser and mail program. The addresses need an `allow` list of their own: without one, the plugin refuses all of them. |
 | `process` | Relaunch after an update. |
 | `updater` | Checks for updates, then downloads and installs them (Help > Check for Updates). |
 | `log` | Already present: log file plus forwarding to the webview. |

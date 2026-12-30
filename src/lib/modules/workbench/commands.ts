@@ -449,8 +449,9 @@ export function workbenchCommands(app: Application): CommandDescriptor[] {
 			id: 'developer.toggleDevtools',
 			title: 'Toggle Developer Tools',
 			category: 'Developer',
-			keybinding: 'Mod+Shift+I',
-			when: ContextKeys.isTauri,
+			// Text editors use F12 for Go to Definition, which goes first as it is registered later.
+			keybinding: ['F12', 'Mod+Shift+I'],
+			when: ContextKeys.developerMode,
 			handler: () => openDevtools()
 		},
 		{

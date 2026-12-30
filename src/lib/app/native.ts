@@ -509,15 +509,16 @@ export async function defaultShell(): Promise<string> {
 	return invoke<string>('terminal_default_shell');
 }
 
-/** Opens a web address in the default browser. */
+/** Opens a web address in the default browser, or a mail address in the mail program. */
 export async function openExternalUrl(url: string): Promise<void> {
-	if (!/^https?:\/\//i.test(url)) throw new Error(`Not a web address: ${url}`);
+	if (!/^(https?:\/\/|mailto:)/i.test(url)) throw new Error(`Not a web address: ${url}`);
 	if (!isTauri()) {
 		window.open(url, '_blank', 'noopener');
 		return;
 	}
 	const { openUrl } = await import('@tauri-apps/plugin-opener');
-	await openUrl(url);
+	// The capability compares the start in lower case (`src-tauri/capabilities/default.json`).
+	await openUrl(url.replace(/^\w+:/, (scheme) => scheme.toLowerCase()));
 }
 
 /** A document moved from another window, in the shape the session stores. */

@@ -2,7 +2,7 @@ import { relaunch } from '#lib/app/native.ts';
 import type { Application } from '#lib/app/application.svelte.ts';
 import type { Disposable } from '#lib/core/lifecycle/disposable.ts';
 import { isMobile } from '#lib/core/platform/platform.ts';
-import { language, resolveLanguage, storeChoice, storedChoice, takeWebsiteChoice, type LanguageChoice } from '#lib/i18n/index.ts';
+import { t, language, resolveLanguage, storeChoice, storedChoice, takeWebsiteChoice, type LanguageChoice } from '#lib/i18n/index.ts';
 
 /**
  * The texts load before the settings do, from a copy of the choice
@@ -22,7 +22,7 @@ export function followLanguage(app: Application): Disposable {
 		const next = app.settings.get('workbench.language');
 		storeChoice(next);
 		// Only the window it was changed in asks.
-		if (!switching && resolveLanguage(next) !== language() && document.hasFocus()) void offerRestart(app);
+		if (!switching && resolveLanguage(next) !== language() && document.hasFocus()) void offerRestart(app, t('The new language shows after a restart. Your open files come back.'));
 	});
 }
 
@@ -40,10 +40,11 @@ export async function switchLanguage(app: Application, choice: LanguageChoice): 
 	switching = false;
 }
 
-async function offerRestart(app: Application): Promise<void> {
+/** Asks to restart now, after a change that needs it. */
+export async function offerRestart(app: Application, message: string): Promise<void> {
 	const choice = await app.dialogs.confirm({
 		title: 'Restart CreaCore?',
-		message: 'The new language shows after a restart. Your open files come back.',
+		message,
 		buttons: [
 			{ id: 'restart', label: 'Restart Now', kind: 'primary' },
 			{ id: 'cancel', label: 'Later', kind: 'secondary' }

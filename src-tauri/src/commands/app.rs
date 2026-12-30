@@ -7,7 +7,6 @@ use crate::AppState;
 use crate::util::Locked;
 
 /// The window of the configuration; others are `window-1` and on.
-#[cfg(desktop)]
 const MAIN: &str = "main";
 
 #[derive(Debug, Serialize)]
@@ -35,13 +34,25 @@ pub fn app_info(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> App
     })
 }
 
-/// Opens the developer tools of the calling window (debug builds only).
+/// Opens the developer tools of the calling window. The page offers this in
+/// Developer Mode only. On macOS and Linux, nothing happens in a window that
+/// was made without it.
 #[tauri::command]
 pub fn open_devtools(window: tauri::WebviewWindow) {
-    #[cfg(debug_assertions)]
     window.open_devtools();
-    #[cfg(not(debug_assertions))]
-    let _ = window;
+}
+
+/// Whether a new window gets the developer tools: with Developer Mode on, and
+/// always in debug builds. Phones only have them in debug builds, as they
+/// would be open to any computer on the cable.
+fn wants_devtools<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    let on = || app.try_state::<AppState>().and_then(|state| state.store.read("settings").ok().flatten()).is_some_and(|text| developer_mode(&text));
+    cfg!(debug_assertions) || (cfg!(desktop) && on())
+}
+
+/// Reads `developer.mode` from the settings as the page stores them.
+fn developer_mode(settings: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(settings).is_ok_and(|s| s["data"]["user"]["developer.mode"] == true)
 }
 
 /// Directory holding application state documents (settings, layouts, session).
@@ -105,10 +116,10 @@ pub fn launched_again<R: tauri::Runtime>(app: &tauri::AppHandle<R>, paths: Vec<S
 }
 
 /// Builds the main window as it is configured. It starts hidden, and its page shows it.
-#[cfg(desktop)]
-fn open_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
+/// Not made by Tauri itself (`create` in tauri.conf.json), as the developer tools depend on a setting.
+pub fn open_main<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<()> {
     let config = app.config().app.windows.iter().find(|w| w.label == MAIN).cloned().unwrap_or_default();
-    tauri::WebviewWindowBuilder::from_config(app, &config)?.build().map(|_| ())
+    tauri::WebviewWindowBuilder::from_config(app, &config)?.devtools(wants_devtools(app)).build().map(|_| ())
 }
 
 /// Opens another application window, optionally on a folder, at a screen
@@ -151,6 +162,7 @@ pub async fn window_open(
     let init = serde_json::json!({ "secondary": true, "folder": folder, "documents": documents });
     tauri::WebviewWindowBuilder::from_config(&app, &config)
         .map_err(|e| AppError::Internal(e.to_string()))?
+        .devtools(wants_devtools(&app))
         .initialization_script(format!("window.__CREACORE_WINDOW__ = {init};"))
         .build()
         .map_err(|e| AppError::Internal(e.to_string()))?;
@@ -165,6 +177,14 @@ mod tests {
     use std::sync::Arc;
     use tauri::test::{mock_builder, mock_context, noop_assets};
     use tauri::Listener;
+
+    #[test]
+    fn developer_mode_is_off_unless_chosen() {
+        assert!(developer_mode(r#"{"version":1,"data":{"user":{"developer.mode":true},"workspaces":{}}}"#));
+        for other in ["", "{}", "[]", r#"{"version":1,"data":{"user":{}}}"#, r#"{"version":1,"data":{"user":{"developer.mode":false}}}"#, r#"{"version":1,"data":{"user":{"developer.mode":"true"}}}"#] {
+            assert!(!developer_mode(other), "{other}");
+        }
+    }
 
     #[test]
     fn a_second_launch_opens_the_main_window_again() {

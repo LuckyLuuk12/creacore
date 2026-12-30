@@ -26,6 +26,8 @@ export const ContextKeys = {
 	isTauri: 'isTauri',
 	/** A phone or tablet (Android, iOS). */
 	isMobile: 'isMobile',
+	/** The developer tools are available: the setting `developer.mode`, and always in debug builds. */
+	developerMode: 'developerMode',
 	/**
 	 * The phone's simple mode: a file explorer and viewer, with the editing
 	 * tools for pictures, video and models hidden until the user turns them

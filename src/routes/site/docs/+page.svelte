@@ -180,6 +180,7 @@
 			<strong>Theme Editor</strong> changes any colour. How fast tooltips appear is a setting too. Keyboard shortcuts can be changed in Help, Keyboard Shortcuts Reference: click a command and press the new keys, one combination or two after each other.
 		</p>
 		<p>CreaCore speaks English, Dutch, French, German and Spanish. It follows the language of your device; choose another under General in the settings, or at the top of this website.</p>
+		<p>Do you make a plugin yourself? Turn on CreaCore Developer Mode in the settings of the desktop app, and F12 opens the developer tools.</p>
 		<p>The first start asks what you work with and turns on the plugins for it. <strong>Set Up CreaCore</strong> in the Help menu shows it again.</p>
 
 		<h2 id="sync">Device Sync</h2>

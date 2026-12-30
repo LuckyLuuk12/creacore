@@ -79,3 +79,4 @@ old one.
 | [0072](0072-first-start.md) | The first start asks for language, theme and uses, and turns on the plugins for them; file kinds are counted only when asked. A second launch opens a closed main window again | Accepted |
 | [0073](0073-live-share.md) | Live Share: direct encrypted sessions through a short-lived link, a code of six digits and a yes from the host; no accounts and no relay; text edited together with own undo | Accepted |
 | [0074](0074-ai-assistant.md) | AI Assistant, off by default: a chat with a service, a local model or an AI program of the user; tools that stay in the open folder, each change accepted by the user; an MCP server for programs outside, off by default | Accepted |
+| [0075](0075-developer-mode.md) | Developer Mode, off by default: F12 opens the developer tools in release builds too, for people who make plugins | Accepted |

@@ -155,6 +155,7 @@ pub fn run() {
                 let _ = std::env::set_current_dir(own);
             }
             app.manage(AppState { store });
+            commands::app::open_main(app.handle())?;
             if let Ok(cache) = app.path().app_cache_dir() {
                 project::unpack::set_cache(cache.join("archives"));
                 convert::handlers::set_office_profile(cache.join("office"));

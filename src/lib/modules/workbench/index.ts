@@ -17,6 +17,7 @@ import { WorkbenchMenus, workbenchMenuDefinitions, workbenchMenuItems, workbench
 import { drawnIcons } from '#lib/core/icons/drawn.svelte.ts';
 import { materialIcons } from '#lib/core/icons/material.svelte.ts';
 import { followLanguage } from './language';
+import { followDeveloperMode } from './developer';
 import { workbenchSettings } from './settings';
 import { EditorTypes, PanelIds } from './ids';
 import { createSingletonModel } from './editors/open.svelte';
@@ -181,6 +182,8 @@ export const workbenchModule: ModuleDefinition = {
 		// Session restore preference.
 		app.session.setEnabled(app.settings.get('workbench.restoreEditors'));
 		subs.add(app.settings.watch('workbench.restoreEditors', (value) => app.session.setEnabled(value)));
+
+		subs.add(followDeveloperMode(app));
 
 		// Context keys used by menus (toggled state).
 		const syncVisibilityKeys = () => {

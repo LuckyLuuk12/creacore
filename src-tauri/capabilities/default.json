@@ -36,7 +36,10 @@
 			"allow": [{ "path": "$APPCONFIG/**" }, { "path": "$APPCONFIG" }, { "path": "$HOME/**" }]
 		},
 		"opener:allow-reveal-item-in-dir",
-		"opener:allow-open-url",
+		{
+			"identifier": "opener:allow-open-url",
+			"allow": [{ "url": "https://*" }, { "url": "http://*" }, { "url": "mailto:*" }]
+		},
 		"process:allow-restart"
 	]
 }
