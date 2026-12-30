@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 use tauri::ipc::Channel;
 
 use crate::error::{AppError, AppResult};
+use crate::util::{hide_window, Locked};
 
 const DIST: &str = "https://nodejs.org/dist";
 const HOST_SCRIPT: &str = include_str!("../resources/vscode-node-host.cjs");
@@ -31,16 +32,6 @@ pub struct NodeRuntime {
     pub source: String,
     /// Installed by CreaCore into its data folder.
     pub managed: bool,
-}
-
-fn hide_window(command: &mut Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
-    #[cfg(not(windows))]
-    let _ = command;
 }
 
 /// The version a Node.js binary reports, or None when it does not run within a few seconds.
@@ -446,16 +437,16 @@ impl NodeHosts {
                 };
                 if events.send(event).is_err() {
                     // Nobody is listening any more.
-                    if let Ok(mut c) = waiter.lock() {
-                        let _ = c.kill();
-                    }
+                    let _ = waiter.locked().kill();
                     break;
                 }
             }
             let code = loop {
-                match waiter.lock().map(|mut c| c.try_wait()) {
-                    Ok(Ok(Some(status))) => break status.code(),
-                    Ok(Ok(None)) => std::thread::sleep(Duration::from_millis(50)),
+                // Not in the `match`: it would hold the lock while it sleeps.
+                let ended = waiter.locked().try_wait();
+                match ended {
+                    Ok(Some(status)) => break status.code(),
+                    Ok(None) => std::thread::sleep(Duration::from_millis(50)),
                     _ => break None,
                 }
             };
@@ -463,61 +454,58 @@ impl NodeHosts {
         });
 
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        self.hosts.lock().map_err(|_| AppError::Internal("lock".into()))?.insert(id, Host { child, input, owner: owner.to_string(), tree });
+        self.hosts.locked().insert(id, Host { child, input, owner: owner.to_string(), tree });
         Ok(id)
     }
 
     pub fn send(&self, id: u32, message: &str) -> AppResult<()> {
-        let hosts = self.hosts.lock().map_err(|_| AppError::Internal("lock".into()))?;
+        let hosts = self.hosts.locked();
         let host = hosts.get(&id).ok_or_else(|| AppError::InvalidArgument(format!("no extension host {id}")))?;
         host.input.send(message.to_string()).map_err(|_| AppError::Command("the extension host has stopped".into()))
     }
 
     /// Closes the host's input; it can go on writing.
     pub fn finish_input(&self, id: u32) {
-        if let Some(host) = self.hosts.lock().ok().as_mut().and_then(|h| h.get_mut(&id)) {
+        if let Some(host) = self.hosts.locked().get_mut(&id) {
             host.input = mpsc::channel().0;
         }
     }
 
     /// Closes the host's input so it stops its extensions, and ends it if it has not after a few seconds.
     pub fn stop(&self, id: u32) {
-        let host = self.hosts.lock().ok().and_then(|mut h| h.remove(&id));
+        let host = self.hosts.locked().remove(&id);
         if let Some(Host { child, input, tree, .. }) = host {
             drop(input);
             if tree {
-                if let Ok(mut c) = child.lock() {
-                    if matches!(c.try_wait(), Ok(None)) {
-                        crate::assistant::run::kill_tree(&mut c);
-                    }
+                let mut child = child.locked();
+                if matches!(child.try_wait(), Ok(None)) {
+                    crate::assistant::run::kill_tree(&mut child);
                 }
                 return;
             }
             std::thread::spawn(move || {
                 let started = Instant::now();
                 while started.elapsed() < Duration::from_secs(4) {
-                    if child.lock().map(|mut c| matches!(c.try_wait(), Ok(Some(_)))).unwrap_or(true) {
+                    if matches!(child.locked().try_wait(), Ok(Some(_))) {
                         return;
                     }
                     std::thread::sleep(Duration::from_millis(100));
                 }
-                if let Ok(mut c) = child.lock() {
-                    let _ = c.kill();
-                }
+                let _ = child.locked().kill();
             });
         }
     }
 
     /// Stops the hosts of a closed window.
     pub fn stop_window(&self, owner: &str) {
-        let ids: Vec<u32> = self.hosts.lock().map(|h| h.iter().filter(|(_, host)| host.owner == owner).map(|(id, _)| *id).collect()).unwrap_or_default();
+        let ids: Vec<u32> = self.hosts.locked().iter().filter(|(_, host)| host.owner == owner).map(|(id, _)| *id).collect();
         for id in ids {
             self.stop(id);
         }
     }
 
     pub fn stop_all(&self) {
-        let ids: Vec<u32> = self.hosts.lock().map(|h| h.keys().copied().collect()).unwrap_or_default();
+        let ids: Vec<u32> = self.hosts.locked().keys().copied().collect();
         for id in ids {
             self.stop(id);
         }

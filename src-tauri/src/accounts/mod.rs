@@ -265,6 +265,10 @@ pub fn publish(root: &Path, options: &PublishOptions) -> AppResult<String> {
     }
     push.extend(["origin", &options.branch]);
     if let Err(error) = git::run(root, &push) {
+        // The repository on GitHub is there now, and could not be made again: only pushing is left to do.
+        if options.provider == Provider::Github {
+            return Err(AppError::Command(format!("{web_url} was made, but pushing to it failed. Push again to finish. {error}")));
+        }
         // Leave the repository as it was, so publishing can be retried.
         let _ = git::run(root, &["remote", "remove", "origin"]);
         return Err(error);

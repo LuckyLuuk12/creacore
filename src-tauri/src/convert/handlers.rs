@@ -7,12 +7,15 @@
 //! (images, including SVG, HEIC and PSD), Pandoc (documents) and LibreOffice
 //! (office formats and PDF export).
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
 use crate::error::{AppError, AppResult};
+use crate::util::{hide_window, Locked};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -299,7 +302,8 @@ impl Programs {
                     args.extend(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:a", "aac"].map(String::from));
                 }
                 args.push(path_arg(output));
-                external(program, &args).map_err(|e| match e {
+                // No limit: a long film takes hours, and nothing else waits for it.
+                external(program, &args, None).map_err(|e| match e {
                     AppError::Command(m) if to_audio && m.contains("matches no streams") => AppError::Command("the video has no audio track".into()),
                     other => other,
                 })
@@ -324,31 +328,21 @@ impl Programs {
                     args.extend(["-resize".into(), "256x256>".into()]);
                 }
                 args.push(path_arg(output));
-                external(program, &args)
+                external(program, &args, Some(LONGEST))
             }
             HandlerId::Pandoc => {
                 let program = self.pandoc.as_ref().ok_or_else(|| missing("Pandoc"))?;
                 // Pandoc has no plain text reader; text is read as Markdown.
                 let reader = if from == "txt" { "markdown" } else { pandoc_name(from) };
                 let writer = pandoc_name(to);
-                let args = vec![
-                    "-f".into(),
-                    reader.into(),
-                    "-t".into(),
-                    writer.into(),
-                    "-s".into(),
-                    "-o".into(),
-                    path_arg(output),
-                    path_arg(input),
-                ];
-                external(program, &args)
+                pandoc(program, input, reader, output, writer)
             }
             HandlerId::Office => {
                 let program = self.office.as_ref().ok_or_else(|| missing("LibreOffice"))?;
                 let outdir = tempfile::tempdir()?;
                 // LibreOffice takes one task at a time per profile.
                 static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-                let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+                let _guard = ONE_AT_A_TIME.locked();
                 let args = vec![
                     format!("-env:UserInstallation={}", office_profile()?),
                     "--headless".into(),
@@ -358,7 +352,7 @@ impl Programs {
                     path_arg(outdir.path()),
                     path_arg(input),
                 ];
-                external(program, &args)?;
+                external(program, &args, Some(LONGEST))?;
                 // Not `with_extension`: that would cut `report.v2` down to `report`.
                 let produced = outdir.path().join(format!("{}.{to}", input.file_stem().unwrap_or_default().to_string_lossy()));
                 if !produced.exists() {
@@ -404,70 +398,6 @@ fn office_profile() -> AppResult<String> {
     std::fs::write(user.join("registrymodifications.xcu"), text)?;
     let address = tauri::Url::from_directory_path(folder).map_err(|_| AppError::Internal("no folder for LibreOffice".into()))?;
     Ok(address.as_str().trim_end_matches('/').to_string())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_svg_reads_pictures_of_its_own_folder_only() {
-        let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().join("in");
-        std::fs::create_dir_all(folder.join("sub")).unwrap();
-        for file in [dir.path().join("red.png"), folder.join("sub/red.png")] {
-            image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255])).save(file).unwrap();
-        }
-        let draw = |content: String| {
-            let (svg, png) = (folder.join("a.svg"), folder.join("a.png"));
-            std::fs::write(&svg, format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">{content}</svg>"#)).unwrap();
-            builtin_svg(&svg, "svg", &png).unwrap();
-            image::open(&png).unwrap().to_rgba8().pixels().any(|p| p[3] > 0)
-        };
-        let drawn = |href: &str| draw(format!(r#"<image width="64" height="64" href="{href}"/>"#));
-        assert!(drawn("sub/red.png"));
-        assert!(!drawn("../red.png"));
-        assert!(!drawn(&dir.path().join("red.png").display().to_string()));
-        assert!(!drawn("//localhost/share/red.png"));
-        #[cfg(windows)] // Other test machines may have no fonts.
-        assert!(draw(r#"<text x="4" y="40" font-size="30">Hi</text>"#.into()));
-    }
-
-    #[test]
-    fn names_the_format_of_a_picture() {
-        assert_eq!(magick_name(Path::new("C:\\a\\msl:x.PNG"), "png"), "png");
-        assert_eq!(magick_name(Path::new("a.heif"), "heic"), "heic");
-        assert_eq!(magick_name(Path::new("a.msl"), "png"), "png");
-        assert_eq!(magick_name(Path::new("a"), "psd"), "psd");
-    }
-
-    #[test]
-    fn office_runs_without_macros() {
-        let address = office_profile().unwrap();
-        assert!(address.starts_with("file:///") && !address.contains(' '));
-        let settings = std::fs::read_to_string(OFFICE_PROFILE.get().unwrap().join("user/registrymodifications.xcu")).unwrap();
-        assert!(settings.contains("\"DisableMacrosExecution\" oor:op=\"fuse\"><value>true"));
-    }
-
-    /// `CC_HOSTILE` is a folder of files that try to run or read something.
-    #[test]
-    #[ignore = "needs LibreOffice, ImageMagick and FFmpeg"]
-    fn hostile_files_do_nothing() {
-        let folder = PathBuf::from(std::env::var("CC_HOSTILE").unwrap());
-        let programs = Programs::detect();
-        let out = tempfile::tempdir().unwrap();
-        for (handler, name, from, to) in [
-            (HandlerId::Office, "macro.fodt", "odt", "pdf"),
-            (HandlerId::Magick, "script.png", "png", "jpeg"),
-            (HandlerId::Magick, "real.png", "png", "jpeg"),
-            (HandlerId::Ffmpeg, "list.mp4", "mp4", "mp3"),
-            (HandlerId::Ffmpeg, "list2.mp4", "mp4", "mp3"),
-        ] {
-            let result = programs.run(handler, &folder.join(name), from, &out.path().join(format!("{name}.{to}")), to);
-            println!("{name}: {result:?}");
-            assert_eq!(result.is_ok(), matches!(name, "macro.fodt" | "real.png"), "{name}");
-        }
-    }
 }
 
 fn missing(name: &str) -> AppError {
@@ -542,24 +472,120 @@ pub fn install(id: HandlerId) -> AppResult<()> {
     Ok(())
 }
 
-fn external(program: &Path, args: &[String]) -> AppResult<()> {
+/// How long a program may take for a document or picture. One that hangs would keep all later ones waiting.
+const LONGEST: Duration = Duration::from_secs(10 * 60);
+
+/// Runs a program to its end, or stops it with everything it started after `limit`.
+fn external(program: &Path, args: &[String], limit: Option<Duration>) -> AppResult<()> {
+    use crate::assistant::run::{kill_tree, own_group};
+    let name = program.file_stem().unwrap_or_default().to_string_lossy();
     let mut command = Command::new(program);
-    command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
-    let output = command.output()?;
-    if output.status.success() {
+    command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    hide_window(&mut command);
+    own_group(&mut command);
+    let mut child = command.spawn()?;
+    let mut pipe = child.stderr.take();
+    let errors = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(pipe) = &mut pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        bytes
+    });
+    let began = Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if limit.is_some_and(|limit| began.elapsed() > limit) {
+            kill_tree(&mut child);
+            let _ = child.wait();
+            return Err(AppError::Command(format!("{name} did not finish and was stopped")));
+        }
+        // Small conversions take a moment, so look often at first.
+        std::thread::sleep(if began.elapsed() < Duration::from_secs(1) { Duration::from_millis(5) } else { Duration::from_millis(50) });
+    };
+    let stderr = errors.join().unwrap_or_default();
+    if status.success() {
         Ok(())
     } else {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stderr = String::from_utf8_lossy(&stderr);
         // The last line, unless an earlier one names the cause (ffmpeg ends with a generic "Error opening output files").
         let lines: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
         let message = lines.iter().find(|l| l.contains("matches no streams")).or(lines.last()).copied().unwrap_or("failed").to_string();
-        Err(AppError::Command(format!("{}: {message}", program.file_stem().unwrap_or_default().to_string_lossy())))
+        Err(AppError::Command(format!("{name}: {message}")))
     }
+}
+
+/// What Pandoc writes with the pictures in it.
+const HOLDS_PICTURES: &[&str] = &["docx", "odt", "rtf", "epub", "fb2", "pptx"];
+
+/// Pandoc in its sandbox: a document can name any file (`\input`, `.. include::`,
+/// a picture), also on another computer, and it would be read into the result.
+/// The sandbox also keeps pictures beside a document out, so those are put in
+/// the document before the last step.
+fn pandoc(program: &Path, input: &Path, reader: &str, output: &Path, writer: &str) -> AppResult<()> {
+    let run = |input: &Path, reader: &str, output: &Path, writer: &str| {
+        let args = ["--sandbox", "-f", reader, "-t", writer, "-s", "-o"].map(String::from).into_iter().chain([path_arg(output), path_arg(input)]).collect::<Vec<_>>();
+        external(program, &args, Some(LONGEST)).map_err(|error| {
+            let old = error.to_string().contains("--sandbox");
+            if old { AppError::Command("Pandoc 2.15 or newer is needed; this one cannot be kept from reading other files".into()) } else { error }
+        })
+    };
+    // Other formats have their pictures in them, which only comes along in one step.
+    let names_pictures = matches!(reader, "markdown" | "html" | "latex" | "rst" | "org" | "mediawiki" | "textile" | "typst");
+    if !HOLDS_PICTURES.contains(&writer) || !names_pictures {
+        return run(input, reader, output, writer);
+    }
+    let work = tempfile::tempdir()?;
+    let between = work.path().join("document.json");
+    run(input, reader, &between, "json")?;
+    // Too deep for our reader: then without pictures.
+    if let Ok(mut document) = serde_json::from_slice::<serde_json::Value>(&std::fs::read(&between)?) {
+        let mut room = 200 * 1024 * 1024;
+        put_pictures_in(&mut document, input.parent(), &mut room);
+        std::fs::write(&between, document.to_string())?;
+    }
+    run(&between, "json", output, writer)
+}
+
+/// Replaces the pictures of a Pandoc document with what is in them, or with
+/// their description when they are not in the folder. `room`: bytes that still fit.
+fn put_pictures_in(value: &mut serde_json::Value, folder: Option<&Path>, room: &mut u64) {
+    use serde_json::{json, Value};
+    if value["t"] == "Image" {
+        // Attributes, description, [address, title]
+        let address = value["c"][2][0].as_str().unwrap_or_default().to_string();
+        if address.starts_with("data:") {
+            return;
+        }
+        match folder.and_then(|folder| picture_beside(folder, &address, room)) {
+            Some(data) => value["c"][2][0] = Value::String(data),
+            None => *value = json!({ "t": "Span", "c": [["", [], []], value["c"][1].take()] }),
+        }
+        return;
+    }
+    match value {
+        Value::Array(list) => list.iter_mut().for_each(|v| put_pictures_in(v, folder, room)),
+        Value::Object(map) => map.values_mut().for_each(|v| put_pictures_in(v, folder, room)),
+        _ => {}
+    }
+}
+
+/// A picture in the folder of a document (or below it), as a data address.
+fn picture_beside(folder: &Path, address: &str, room: &mut u64) -> Option<String> {
+    use base64::Engine;
+    use std::path::Component;
+    let name = crate::commands::images::percent_decode(address).ok()?;
+    let inside = Path::new(&name).components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    let file = folder.join(&name);
+    let kind = crate::media::mime_of(&file);
+    if !inside || !kind.starts_with("image/") {
+        return None;
+    }
+    let size = std::fs::metadata(&file).ok().filter(|m| m.is_file())?.len();
+    *room = room.checked_sub(size)?;
+    Some(format!("data:{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(std::fs::read(&file).ok()?)))
 }
 
 fn builtin_image(input: &Path, output: &Path, to: &str) -> AppResult<()> {
@@ -709,11 +735,22 @@ fn builtin_svg(input: &Path, from: &str, output: &Path) -> AppResult<()> {
     let resolvers = usvg::Resolvers { font: &fonts, image_href: images_beside(input.parent()) };
     let tree = usvg::Tree::from_data(&std::fs::read(input)?, &usvg::Options::default(), &resolvers).map_err(|e| AppError::Command(format!("could not read the SVG: {e}")))?;
     let size = tree.size();
-    let scale = (512.0 / size.width().max(size.height())).clamp(1.0, 8.0);
+    let scale = drawing_scale(size.width(), size.height());
     let (w, h) = ((size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32);
     let mut pixmap = tiny_skia::Pixmap::new(w.max(1), h.max(1)).ok_or_else(|| AppError::Command("the SVG is too large to render".into()))?;
     resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
     pixmap.save_png(output).map_err(|e| AppError::Command(format!("could not write the image: {e}")))
+}
+
+/// How much larger or smaller an SVG is drawn than it says: small ones larger,
+/// and none beyond what fits in memory, since a failed allocation ends the app.
+fn drawing_scale(width: f32, height: f32) -> f32 {
+    const MOST_PIXELS: f32 = 8192.0 * 8192.0;
+    const LONGEST_SIDE: f32 = 32_768.0;
+    let longest = width.max(height);
+    // Two roots: the product of both sides could be too large for the number.
+    let fits = (MOST_PIXELS.sqrt() / (width.sqrt() * height.sqrt())).min(LONGEST_SIDE / longest);
+    (512.0 / longest).clamp(1.0, 8.0).min(fits)
 }
 
 /// Visible text of an HTML page: no tags, scripts or styles; block ends become line breaks.
@@ -768,4 +805,138 @@ fn builtin_text(input: &Path, from: &str, output: &Path, to: &str) -> AppResult<
     };
     std::fs::write(output, result)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_that_hangs_is_stopped() {
+        let (program, args) = if cfg!(windows) { ("ping", vec!["-n", "60", "127.0.0.1"]) } else { ("sleep", vec!["60"]) };
+        let args: Vec<String> = args.into_iter().map(String::from).collect();
+        let began = Instant::now();
+        let error = external(Path::new(program), &args, Some(Duration::from_millis(200))).unwrap_err();
+        assert!(error.to_string().contains("was stopped") && began.elapsed() < Duration::from_secs(20), "{error}");
+    }
+
+    #[test]
+    fn documents_get_pictures_of_their_own_folder_only() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("in");
+        std::fs::create_dir_all(folder.join("my pictures")).unwrap();
+        std::fs::write(dir.path().join("out.png"), "x").unwrap();
+        std::fs::write(folder.join("my pictures/a.png"), "abc").unwrap();
+        std::fs::write(folder.join("notes.txt"), "secret").unwrap();
+        let picture = |address: &str| json!({ "t": "Image", "c": [["", [], []], [{ "t": "Str", "c": "about" }], [address, ""]] });
+        let after = |address: &str, mut room: u64| {
+            let mut document = json!({ "blocks": [{ "t": "Para", "c": [picture(address)] }] });
+            put_pictures_in(&mut document, Some(&folder), &mut room);
+            document["blocks"][0]["c"][0].clone()
+        };
+        assert_eq!(after("my%20pictures/a.png", 100)["c"][2][0], "data:image/png;base64,YWJj");
+        assert_eq!(after("data:image/png;base64,AA==", 100), picture("data:image/png;base64,AA=="));
+        let absolute = dir.path().join("out.png").display().to_string();
+        for address in ["../out.png", &absolute, "//server/share/a.png", "https://example.com/a.png", "notes.txt", "gone.png"] {
+            assert_eq!(after(address, 100), json!({ "t": "Span", "c": [["", [], []], [{ "t": "Str", "c": "about" }]] }), "{address}");
+        }
+        assert_eq!(after("my%20pictures/a.png", 2)["t"], "Span", "too large");
+    }
+
+    #[test]
+    #[ignore = "needs Pandoc"]
+    fn pandoc_reads_nothing_else() {
+        let program = Programs::detect().pandoc.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("in");
+        std::fs::create_dir(&folder).unwrap();
+        for file in [folder.join("a.png"), dir.path().join("out.png")] {
+            image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255])).save(file).unwrap();
+        }
+        std::fs::write(dir.path().join("secret.tex"), "SECRET").unwrap();
+        let (tex, md) = (folder.join("a.tex"), folder.join("a.md"));
+        std::fs::write(&tex, "\\input{../secret}\nhello").unwrap();
+        std::fs::write(&md, "![one](a.png)\n\n![two](../out.png)\n").unwrap();
+        let text = dir.path().join("a.txt");
+        pandoc(&program, &tex, "latex", &text, "plain").unwrap();
+        let text = std::fs::read_to_string(text).unwrap();
+        assert!(text.contains("hello") && !text.contains("SECRET"), "{text}");
+        for writer in ["docx", "epub", "odt", "pptx"] {
+            let output = dir.path().join(format!("a.{writer}"));
+            pandoc(&program, &md, "markdown", &output, writer).unwrap();
+            let mut zip = zip::ZipArchive::new(std::fs::File::open(&output).unwrap()).unwrap();
+            let pictures = (0..zip.len()).filter(|&i| zip.by_index(i).unwrap().name().unwrap().ends_with(".png")).count();
+            assert_eq!(pictures, 1, "{writer}");
+        }
+    }
+
+    #[test]
+    fn a_huge_svg_is_drawn_smaller() {
+        for (width, height) in [(500_000.0, 500_000.0), (1e9, 1.0), (1e30, 1e30), (9000.0, 9000.0)] {
+            let scale = drawing_scale(width, height);
+            let (w, h) = ((width * scale).ceil().max(1.0), (height * scale).ceil().max(1.0));
+            assert!(w * h < 70e6 && w.max(h) <= 32_769.0, "{width} x {height} becomes {w} x {h}");
+        }
+        assert_eq!((drawing_scale(64.0, 32.0), drawing_scale(2000.0, 1000.0)), (8.0, 1.0));
+    }
+
+    #[test]
+    fn an_svg_reads_pictures_of_its_own_folder_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("in");
+        std::fs::create_dir_all(folder.join("sub")).unwrap();
+        for file in [dir.path().join("red.png"), folder.join("sub/red.png")] {
+            image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255])).save(file).unwrap();
+        }
+        let draw = |content: String| {
+            let (svg, png) = (folder.join("a.svg"), folder.join("a.png"));
+            std::fs::write(&svg, format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">{content}</svg>"#)).unwrap();
+            builtin_svg(&svg, "svg", &png).unwrap();
+            image::open(&png).unwrap().to_rgba8().pixels().any(|p| p[3] > 0)
+        };
+        let drawn = |href: &str| draw(format!(r#"<image width="64" height="64" href="{href}"/>"#));
+        assert!(drawn("sub/red.png"));
+        assert!(!drawn("../red.png"));
+        assert!(!drawn(&dir.path().join("red.png").display().to_string()));
+        assert!(!drawn("//localhost/share/red.png"));
+        #[cfg(windows)] // Other test machines may have no fonts.
+        assert!(draw(r#"<text x="4" y="40" font-size="30">Hi</text>"#.into()));
+    }
+
+    #[test]
+    fn names_the_format_of_a_picture() {
+        assert_eq!(magick_name(Path::new("C:\\a\\msl:x.PNG"), "png"), "png");
+        assert_eq!(magick_name(Path::new("a.heif"), "heic"), "heic");
+        assert_eq!(magick_name(Path::new("a.msl"), "png"), "png");
+        assert_eq!(magick_name(Path::new("a"), "psd"), "psd");
+    }
+
+    #[test]
+    fn office_runs_without_macros() {
+        let address = office_profile().unwrap();
+        assert!(address.starts_with("file:///") && !address.contains(' '));
+        let settings = std::fs::read_to_string(OFFICE_PROFILE.get().unwrap().join("user/registrymodifications.xcu")).unwrap();
+        assert!(settings.contains("\"DisableMacrosExecution\" oor:op=\"fuse\"><value>true"));
+    }
+
+    /// `CC_HOSTILE` is a folder of files that try to run or read something.
+    #[test]
+    #[ignore = "needs LibreOffice, ImageMagick and FFmpeg"]
+    fn hostile_files_do_nothing() {
+        let folder = PathBuf::from(std::env::var("CC_HOSTILE").unwrap());
+        let programs = Programs::detect();
+        let out = tempfile::tempdir().unwrap();
+        for (handler, name, from, to) in [
+            (HandlerId::Office, "macro.fodt", "odt", "pdf"),
+            (HandlerId::Magick, "script.png", "png", "jpeg"),
+            (HandlerId::Magick, "real.png", "png", "jpeg"),
+            (HandlerId::Ffmpeg, "list.mp4", "mp4", "mp3"),
+            (HandlerId::Ffmpeg, "list2.mp4", "mp4", "mp3"),
+        ] {
+            let result = programs.run(handler, &folder.join(name), from, &out.path().join(format!("{name}.{to}")), to);
+            println!("{name}: {result:?}");
+            assert_eq!(result.is_ok(), matches!(name, "macro.fodt" | "real.png"), "{name}");
+        }
+    }
 }

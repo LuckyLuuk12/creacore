@@ -27,6 +27,7 @@ use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
 use crate::error::{AppError, AppResult};
+use crate::util::Locked;
 
 /// The `latest.json` platform key of the Android APK.
 pub const PLATFORM: &str = "android-universal";
@@ -149,7 +150,7 @@ pub async fn mobile_update_check(app: AppHandle, pending: State<'_, PendingUpdat
         notes: manifest.get("notes").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string),
         date: manifest.get("pub_date").and_then(Value::as_str).map(str::to_string),
     });
-    *pending.0.lock().unwrap() = entry;
+    *pending.0.locked() = entry;
     Ok(info)
 }
 
@@ -210,7 +211,7 @@ fn update_dir(app: &AppHandle) -> AppResult<PathBuf> {
 #[tauri::command]
 pub async fn mobile_update_download(app: AppHandle, pending: State<'_, PendingUpdate>, on_progress: Channel<f64>) -> AppResult<()> {
     let config = config(&app).ok_or_else(|| AppError::Command("this build has no updater".into()))?;
-    let entry = pending.0.lock().unwrap().clone().ok_or_else(|| AppError::Command("check for updates first".into()))?;
+    let entry = pending.0.locked().clone().ok_or_else(|| AppError::Command("check for updates first".into()))?;
     let dir = update_dir(&app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let ready = dir.join("update.apk");

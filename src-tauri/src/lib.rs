@@ -12,6 +12,7 @@ mod assistant;
 mod commands;
 mod error;
 mod guard;
+mod util;
 pub mod storage;
 pub mod terminal;
 pub mod project;
@@ -381,6 +382,9 @@ pub fn run() {
                 }
                 if let Some(hosts) = handle.try_state::<node::NodeHosts>() {
                     hosts.stop_all();
+                }
+                if let Some(exports) = handle.try_state::<video::Exports>() {
+                    exports.cancel_all();
                 }
                 if let Some(running) = handle.try_state::<assistant::Running>() {
                     running.cancel_all();

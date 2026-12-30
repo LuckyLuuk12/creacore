@@ -23,6 +23,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::error::{AppError, AppResult};
+use crate::util::Locked;
 
 const AUTHORIZE: &str = "https://accounts.spotify.com/authorize";
 const TOKEN: &str = "https://accounts.spotify.com/api/token";
@@ -259,14 +260,12 @@ impl Spotify {
         }
         let account = account_of(&me)?;
         store(&account.id, &Stored { refresh_token: refresh, client_id: client_id.to_string() })?;
-        self.access.lock().map_err(|_| AppError::Internal("lock".into()))?.insert(account.id.clone(), Access { token: access, expires: Instant::now() + Duration::from_secs(expires.saturating_sub(60)) });
+        self.access.locked().insert(account.id.clone(), Access { token: access, expires: Instant::now() + Duration::from_secs(expires.saturating_sub(60)) });
         Ok(account)
     }
 
     pub fn sign_out(&self, account: &str) -> AppResult<()> {
-        if let Ok(mut map) = self.access.lock() {
-            map.remove(account);
-        }
+        self.access.locked().remove(account);
         if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, account) {
             let _ = entry.delete_credential();
         }
@@ -275,7 +274,7 @@ impl Spotify {
 
     fn token(&self, account: &str, renew: bool) -> AppResult<String> {
         if !renew {
-            if let Some(access) = self.access.lock().map_err(|_| AppError::Internal("lock".into()))?.get(account) {
+            if let Some(access) = self.access.locked().get(account) {
                 if access.expires > Instant::now() {
                     return Ok(access.token.clone());
                 }
@@ -292,7 +291,7 @@ impl Spotify {
                 store(account, &Stored { refresh_token: refresh.to_string(), client_id: stored.client_id })?;
             }
         }
-        self.access.lock().map_err(|_| AppError::Internal("lock".into()))?.insert(account.to_string(), Access { token: token.clone(), expires: Instant::now() + Duration::from_secs(expires.saturating_sub(60)) });
+        self.access.locked().insert(account.to_string(), Access { token: token.clone(), expires: Instant::now() + Duration::from_secs(expires.saturating_sub(60)) });
         Ok(token)
     }
 
@@ -350,9 +349,11 @@ impl Spotify {
             return Ok(value);
         }
         let message = error_message(&value).unwrap_or_else(|| format!("Spotify answered {status}"));
+        if status == 404 {
+            return Err(AppError::NotFound(format!("{message} (not found)")));
+        }
         Err(AppError::Command(match status {
             403 => format!("{message} (Spotify does not allow this for this account or this Spotify app; apps can only change playlists the account owns or collaborates on)"),
-            404 => format!("{message} (not found)"),
             _ => message,
         }))
     }
@@ -385,7 +386,7 @@ impl Spotify {
     /// A playlist's `tracks` became `items` in February 2026; older API versions only know `tracks`.
     fn with_items_path(&self, _playlist: &str, run: impl Fn(&str) -> AppResult<Value>) -> AppResult<Value> {
         match run("items") {
-            Err(AppError::Command(m)) if m.ends_with("(not found)") => run("tracks").map_err(|_| AppError::Command(m)),
+            Err(AppError::NotFound(m)) => run("tracks").map_err(|e| if matches!(e, AppError::NotFound(_)) { AppError::NotFound(m) } else { e }),
             other => other,
         }
     }

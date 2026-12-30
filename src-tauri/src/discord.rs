@@ -10,6 +10,7 @@ use std::sync::Mutex;
 
 use discord_rich_presence::{activity, DiscordIpc, DiscordIpcClient};
 use serde::{Deserialize, Serialize};
+use crate::util::Locked;
 
 /// Application id baked in at build time (`CREACORE_DISCORD_CLIENT_ID`),
 /// used when the `discord.applicationId` setting is empty.
@@ -139,7 +140,7 @@ impl DiscordPresence {
             "" => BUILT_IN_CLIENT_ID.unwrap_or("").trim(),
             id => id,
         };
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.locked();
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) {
             Self::close(&mut inner);
             return PresenceStatus::NoClientId;
@@ -177,7 +178,7 @@ impl DiscordPresence {
 
     /// Clears the activity and closes the connection.
     pub fn disconnect(&self) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.locked();
         if let Some(client) = inner.client.as_mut() {
             let _ = client.clear_activity();
         }

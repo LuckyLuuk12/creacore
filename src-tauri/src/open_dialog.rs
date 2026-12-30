@@ -33,15 +33,21 @@ mod win {
     };
 
     use super::Picked;
+    use crate::util::Locked;
 
     const OPEN_FOLDER: u32 = 1;
 
     /// A folder on disk; zip files are folders to the shell too, but streams.
+    ///
+    /// # Safety
+    /// COM is set up on this thread, the one that `item` belongs to.
     unsafe fn is_folder(item: &IShellItem) -> bool {
         let wanted = SFGAO_FOLDER | SFGAO_FILESYSTEM | SFGAO_STREAM;
         item.GetAttributes(wanted).map(|a| a & (SFGAO_FOLDER | SFGAO_FILESYSTEM | SFGAO_STREAM) == SFGAO_FOLDER | SFGAO_FILESYSTEM).unwrap_or(false)
     }
 
+    /// # Safety
+    /// COM is set up on this thread, the one that `item` belongs to.
     unsafe fn path_of(item: &IShellItem) -> Option<String> {
         let name: PWSTR = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
         let path = name.to_string().ok();
@@ -60,6 +66,7 @@ mod win {
                 return Ok(());
             }
             let dialog: IFileDialog = customize.ok()?.cast()?;
+            // SAFETY: the dialog calls this on the thread it runs on, where `pick` set up COM.
             unsafe {
                 let selected = dialog.GetCurrentSelection().ok().filter(|item| is_folder(item));
                 let item = match selected {
@@ -67,7 +74,7 @@ mod win {
                     None => dialog.GetFolder()?,
                 };
                 if let Some(path) = path_of(&item) {
-                    *self.folder.lock().unwrap() = Some(path);
+                    *self.folder.locked() = Some(path);
                     dialog.Close(ERROR_CANCELLED.to_hresult())?;
                 }
             }
@@ -110,6 +117,8 @@ mod win {
 
     /// Shows the dialog (modal to `owner`) and waits; `None` when cancelled.
     pub fn pick(owner: isize, title: &str) -> Option<Picked> {
+        // SAFETY: COM is set up first, and all interfaces stay on this thread and end in here.
+        // `owner` is only a number to Windows: a window that is gone makes `Show` fail.
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
@@ -124,7 +133,7 @@ mod win {
             let cookie = dialog.Advise(&events).ok()?;
             let shown = dialog.Show(Some(HWND(owner as _)));
             let _ = dialog.Unadvise(cookie);
-            if let Some(path) = folder.lock().unwrap().take() {
+            if let Some(path) = folder.locked().take() {
                 return Some(Picked { path, folder: true });
             }
             shown.ok()?;

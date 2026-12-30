@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -41,7 +41,6 @@ struct Open {
 
 /// One accepted offer.
 pub struct Incoming {
-    pub peer_id: String,
     pub backup: bool,
     folder: PathBuf,
     files: Vec<Offered>,
@@ -75,10 +74,7 @@ pub fn safe_name(name: &str) -> String {
         short.push(c);
     }
     let out = format!("{short}{ext}");
-    let device = out.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
-    let reserved = matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-        || (device.len() == 4 && (device.starts_with("COM") || device.starts_with("LPT")) && device.as_bytes()[3].is_ascii_digit());
-    if out.is_empty() || reserved {
+    if out.is_empty() || crate::util::is_device_name(&out) {
         format!("_{out}")
     } else {
         out
@@ -148,9 +144,9 @@ pub fn check_offer(files: &[Offered]) -> AppResult<u64> {
 impl Incoming {
     /// `folder` is made when it does not exist. For a backup, files that are
     /// already there (same name and size) are not wanted again.
-    pub fn new(peer_id: &str, folder: PathBuf, files: Vec<Offered>, backup: bool) -> AppResult<Self> {
+    pub fn new(folder: PathBuf, files: Vec<Offered>, backup: bool) -> AppResult<Self> {
         std::fs::create_dir_all(&folder)?;
-        let mut incoming = Self { peer_id: peer_id.into(), backup, folder, files, wanted: HashSet::new(), open: None, received: Vec::new(), last: Instant::now() };
+        let mut incoming = Self { backup, folder, files, wanted: HashSet::new(), open: None, received: Vec::new(), last: Instant::now() };
         incoming.wanted = (0..incoming.files.len()).filter(|&i| !(backup && incoming.has(i))).collect();
         Ok(incoming)
     }
@@ -216,7 +212,7 @@ impl Incoming {
             return Err(problem("the file changed while it was sent"));
         }
         if let Some(ms) = modified {
-            let _ = open.file.set_modified(SystemTime::from(UNIX_EPOCH + Duration::from_millis(ms.min(4_102_444_800_000))));
+            let _ = open.file.set_modified(UNIX_EPOCH + Duration::from_millis(ms.min(4_102_444_800_000)));
         }
         open.file.sync_all()?;
         let open = self.open.take().expect("still open");
@@ -230,11 +226,19 @@ impl Incoming {
         }
         // The name may have been taken in the meantime.
         let name = open.target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let target = free_path(open.target.parent().unwrap_or(&self.folder), &name);
-        if let Err(e) = std::fs::rename(&open.part, &target) {
-            let _ = std::fs::remove_file(&open.part);
-            return Err(e.into());
-        }
+        let folder = open.target.parent().unwrap_or(&self.folder);
+        let target = loop {
+            let target = free_path(folder, &name);
+            match crate::storage::atomic::rename_new(&open.part, &target) {
+                Ok(()) => break target,
+                // Taken just now: the next free name.
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && std::fs::symlink_metadata(&target).is_ok() => {}
+                Err(e) => {
+                    let _ = std::fs::remove_file(&open.part);
+                    return Err(e.into());
+                }
+            }
+        };
         self.wanted.remove(&index);
         self.received.push(target);
         Ok(())
@@ -287,7 +291,7 @@ mod tests {
     fn receives_only_what_was_offered() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.txt"), b"mine").unwrap();
-        let mut inc = Incoming::new("p", dir.path().into(), vec![offer("a.txt", 5), offer("b.txt", 2), offer("empty", 0)], false).unwrap();
+        let mut inc = Incoming::new(dir.path().into(), vec![offer("a.txt", 5), offer("b.txt", 2), offer("empty", 0)], false).unwrap();
         inc.write(0, b"hel", false).unwrap();
         assert!(inc.write(1, b"xx", true).is_err(), "one after another");
         inc.write(0, b"lo", true).unwrap_err();
@@ -297,7 +301,7 @@ mod tests {
         assert!(inc.write(3, b"", true).is_err());
         drop(inc);
 
-        let mut inc = Incoming::new("p", dir.path().into(), vec![offer("a.txt", 5), offer("b.txt", 2)], false).unwrap();
+        let mut inc = Incoming::new(dir.path().into(), vec![offer("a.txt", 5), offer("b.txt", 2)], false).unwrap();
         inc.write(0, b"hel", false).unwrap();
         inc.write(0, b"lo", true).unwrap();
         assert_eq!(std::fs::read(dir.path().join("a.txt")).unwrap(), b"mine", "never over a file");
@@ -316,19 +320,19 @@ mod tests {
     fn a_backup_skips_what_it_has() {
         let dir = tempfile::tempdir().unwrap();
         let files = vec![offer("a.jpg", 1), offer("b.jpg", 1)];
-        let mut inc = Incoming::new("p", dir.path().into(), files.clone(), true).unwrap();
+        let mut inc = Incoming::new(dir.path().into(), files.clone(), true).unwrap();
         inc.write(0, b"x", true).unwrap();
         assert!(dir.path().join("2026-03/a.jpg").is_file());
         drop(inc);
-        assert_eq!(Incoming::new("p", dir.path().into(), files, true).unwrap().wanted(), vec![1]);
+        assert_eq!(Incoming::new(dir.path().into(), files, true).unwrap().wanted(), vec![1]);
 
         // Another photo of the same name is kept beside it, once.
         let other = vec![offer("a.jpg", 2)];
-        let mut inc = Incoming::new("p", dir.path().into(), other.clone(), true).unwrap();
+        let mut inc = Incoming::new(dir.path().into(), other.clone(), true).unwrap();
         inc.write(0, b"yy", true).unwrap();
         assert!(dir.path().join("2026-03/a 2.jpg").is_file());
         drop(inc);
-        assert!(Incoming::new("p", dir.path().into(), other, true).unwrap().wanted().is_empty());
+        assert!(Incoming::new(dir.path().into(), other, true).unwrap().wanted().is_empty());
     }
 
     #[test]

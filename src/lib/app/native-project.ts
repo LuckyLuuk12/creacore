@@ -84,6 +84,11 @@ export function nativeErrorMessage(error: unknown): string {
 	return String(error);
 }
 
+/** Whether something ended because the person stopped it, which is not a failure to report. */
+export function wasCancelled(error: unknown): boolean {
+	return !!error && typeof error === 'object' && 'kind' in error && error.kind === 'cancelled';
+}
+
 export async function pickFolder(title = 'Open Folder'): Promise<string | undefined> {
 	if (!isTauri()) return web.pickWebFolder();
 	const { open } = await import('@tauri-apps/plugin-dialog');
@@ -445,6 +450,8 @@ export async function watchProject(root: string, listener: (folders: string[]) =
 export interface GitInfo {
 	gitVersion?: string | null;
 	root?: string | null;
+	/** Why git does not want to use the repository that is there. */
+	problem?: string | null;
 }
 
 export interface GitChange {

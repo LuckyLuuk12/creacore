@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use tauri::http::{header, Request, Response, StatusCode};
+use crate::util::Locked;
 
 /// Largest slice sent for one request; players ask for the rest.
 const CHUNK: u64 = 4 * 1024 * 1024;
@@ -26,11 +27,11 @@ fn key(path: &Path) -> String {
 
 impl MediaServer {
     pub fn allow(&self, path: &Path) {
-        self.allowed.lock().unwrap_or_else(|e| e.into_inner()).insert(key(path));
+        self.allowed.locked().insert(key(path));
     }
 
     fn is_allowed(&self, path: &Path) -> bool {
-        self.allowed.lock().unwrap_or_else(|e| e.into_inner()).contains(&key(path))
+        self.allowed.locked().contains(&key(path))
     }
 
     pub fn respond(&self, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
@@ -89,7 +90,7 @@ pub fn mime_of(path: &Path) -> &'static str {
         "pdf" => "application/pdf",
         "html" | "htm" => "text/html; charset=utf-8",
         "css" => "text/css; charset=utf-8",
-        "js" | "mjs" => "text/javascript; charset=utf-8",
+        "js" | "mjs" | "cjs" => "text/javascript; charset=utf-8",
         "json" | "map" => "application/json",
         "txt" | "md" => "text/plain; charset=utf-8",
         "xml" => "application/xml",

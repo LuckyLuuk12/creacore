@@ -99,7 +99,7 @@ impl Shared {
             }
             _ => match fs_api::resolve_existing(&scope, SHARE, path) {
                 Ok(real) => self.check_real(&real)?,
-                Err(AppError::Command(_)) if matches!(request, Request::Stat { .. }) => return Ok(Value::Null),
+                Err(AppError::NotFound(_)) if matches!(request, Request::Stat { .. }) => return Ok(Value::Null),
                 Err(e) => return Err(e),
             },
         }

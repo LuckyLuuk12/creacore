@@ -42,11 +42,7 @@ fn with_magick(magick: &Path, path: &Path) -> Option<Vec<u8>> {
     source.push(std::path::absolute(path).ok()?);
     source.push("[0]");
     command.arg(source).arg("-auto-orient").arg("png:-").stdin(std::process::Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
+    crate::util::hide_window(&mut command);
     let out = command.output().ok()?;
     (out.status.success() && out.stdout.starts_with(b"\x89PNG")).then_some(out.stdout)
 }
@@ -65,11 +61,15 @@ mod wic {
     const MOST: u64 = 400_000_000;
 
     pub fn decode(path: &Path) -> Result<Vec<u8>, String> {
+        // SAFETY: `read` asks nothing of its caller but a thread, which may have COM set up in any way.
         let (width, height, pixels) = unsafe { read(path) }.map_err(|e| e.to_string())?.ok_or("too large")?;
         let image = image::RgbaImage::from_raw(width, height, pixels).ok_or("unexpected size")?;
         super::encode(image::DynamicImage::ImageRgba8(image))
     }
 
+    /// # Safety
+    /// Not from inside a call of COM that waits for this thread. `CopyPixels` gets
+    /// slices, which carry the length that Windows may fill.
     unsafe fn read(path: &Path) -> windows::core::Result<Option<(u32, u32, Vec<u8>)>> {
         // Already set up on this thread is fine, in whichever way.
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);

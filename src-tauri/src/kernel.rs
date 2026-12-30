@@ -67,7 +67,7 @@ pub fn find(folder: Option<&Path>) -> Vec<Python> {
 }
 
 pub fn start(hosts: &NodeHosts, owner: &str, python: &Path, cache: &Path, cwd: Option<&Path>, events: Channel<HostEvent>) -> AppResult<u32> {
-    if version_line(python).map_or(true, |v| !v.starts_with("Python 3.")) {
+    if version_line(python).is_none_or(|v| !v.starts_with("Python 3.")) {
         return Err(AppError::InvalidArgument(format!("{} is not Python 3", python.display())));
     }
     let script = script_file(cache, "notebook-kernel", "py", KERNEL)?;

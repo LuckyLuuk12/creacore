@@ -23,6 +23,7 @@ use tauri::ipc::Channel;
 use tauri::Url;
 
 use crate::error::{AppError, AppResult};
+use crate::util::Locked;
 
 const KEYRING_SERVICE: &str = "CreaCore AI";
 
@@ -144,25 +145,22 @@ pub struct Running(Mutex<HashMap<String, Arc<AtomicBool>>>);
 impl Running {
     pub fn add(&self, id: &str) -> Arc<AtomicBool> {
         let flag = Arc::new(AtomicBool::new(false));
-        if let Ok(mut all) = self.0.lock() {
-            all.insert(id.to_string(), flag.clone());
-        }
+        self.0.locked().insert(id.to_string(), flag.clone());
         flag
     }
     pub fn done(&self, id: &str) {
-        if let Ok(mut all) = self.0.lock() {
-            all.remove(id);
-        }
+        self.0.locked().remove(id);
     }
     pub fn cancel(&self, id: &str) {
-        if let Some(flag) = self.0.lock().ok().and_then(|all| all.get(id).cloned()) {
+        if let Some(flag) = self.0.locked().get(id) {
             flag.store(true, Ordering::Relaxed);
         }
     }
     /// For when the app closes: commands must not go on without it. Waits a moment for them to stop.
     pub fn cancel_all(&self) {
         let ended = std::time::Instant::now();
-        while let Ok(all) = self.0.lock() {
+        loop {
+            let all = self.0.locked();
             all.values().for_each(|flag| flag.store(true, Ordering::Relaxed));
             let none = all.is_empty();
             drop(all);
@@ -180,6 +178,23 @@ pub fn send(request: AiRequest, cancel: &AtomicBool, on_text: &Channel<String>) 
     send_with(request, key, cancel, &|text| on_text.send(text).is_ok())
 }
 
+/// Runs `work` and, when `cancel` is set, `stop` beside it: a read that waits for a slow model does not look by itself.
+fn stoppable<T>(cancel: &AtomicBool, stop: impl FnOnce() + Send, work: impl FnOnce() -> T) -> T {
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            // Ends as soon as `done` is gone, also when `work` panics.
+            while wait.recv_timeout(Duration::from_millis(100)) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                if cancel.load(Ordering::Relaxed) {
+                    return stop();
+                }
+            }
+        });
+        let _done = done;
+        work()
+    })
+}
+
 fn send_with(request: AiRequest, key: Option<String>, cancel: &AtomicBool, on_text: &dyn Fn(String) -> bool) -> AppResult<u16> {
     origin_of(&request.url)?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -194,6 +209,13 @@ fn send_with(request: AiRequest, key: Option<String>, cancel: &AtomicBool, on_te
         .user_agent("CreaCore")
         .build()
         .into();
+    let stop = agent.clone();
+    let result = stoppable(cancel, move || stop.shutdown(), || exchange(&agent, request, key, cancel, on_text));
+    // Stopping breaks the connection, which is not a failure then.
+    result.map_err(|error| if cancel.load(Ordering::Relaxed) { AppError::Cancelled } else { error })
+}
+
+fn exchange(agent: &ureq::Agent, request: AiRequest, key: Option<String>, cancel: &AtomicBool, on_text: &dyn Fn(String) -> bool) -> AppResult<u16> {
     let mut headers: Vec<(&str, String)> = vec![];
     if request.style == Style::Anthropic {
         headers.push(("anthropic-version", "2023-06-01".into()));
@@ -268,6 +290,30 @@ mod tests {
     }
 
     #[test]
+    fn a_cancelled_request_does_not_wait_for_the_model() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", server.local_addr().unwrap());
+        // Takes the request and never answers.
+        let silent = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut bytes = Vec::new();
+            let _ = std::io::Read::read_to_end(&mut stream, &mut bytes);
+        });
+        let cancel = AtomicBool::new(false);
+        let began = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                cancel.store(true, Ordering::Relaxed);
+            });
+            let request = AiRequest { id: "a".into(), connection: "c".into(), style: Style::Openai, url, body: Some("{}".into()) };
+            assert!(matches!(send_with(request, None, &cancel, &|_| true), Err(AppError::Cancelled)));
+        });
+        assert!(began.elapsed() < Duration::from_secs(10));
+        silent.join().unwrap();
+    }
+
+    #[test]
     fn characters_are_not_cut_in_half() {
         let mut bytes = "é".as_bytes()[..1].to_vec();
         assert_eq!(take_text(&mut bytes), "");
@@ -309,7 +355,7 @@ mod tests {
             let text = Mutex::new(String::new());
             let request = AiRequest { id: "1".into(), connection: "a".into(), style: Style::Openai, url: format!("http://127.0.0.1:{port}/v1"), body: Some("{}".into()) };
             let status = send_with(request, Some("sk-12".into()), &AtomicBool::new(false), &|t| {
-                text.lock().unwrap().push_str(&t);
+                text.locked().push_str(&t);
                 true
             })
             .unwrap();

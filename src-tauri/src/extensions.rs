@@ -40,7 +40,9 @@ fn agent() -> ureq::Agent {
 
 /// Only the registry is contacted, whatever URL a response names.
 fn check_url(url: &str) -> AppResult<()> {
-    let ok = !url.contains(['\\', '@', '\n']) && url.starts_with(&format!("{REGISTRY}/")) || url.starts_with("https://openvsxorg.blob.core.windows.net/");
+    // With the slash after the host, so nothing further on can lead elsewhere (packages for one system have an `@` there).
+    let ok = [REGISTRY, "https://openvsxorg.blob.core.windows.net"].iter().any(|host| url.strip_prefix(host).is_some_and(|rest| rest.starts_with('/')));
+    let ok = ok && !url.contains(|c: char| c == '\\' || c.is_whitespace() || c.is_control());
     if ok { Ok(()) } else { Err(AppError::InvalidArgument(format!("not an Open VSX address: {url}"))) }
 }
 
@@ -97,13 +99,29 @@ pub fn details_url(namespace: &str, name: &str, version: Option<&str>) -> String
     }
 }
 
+/// The package for this system, or the one for all. Without a choice (`downloads`) there is one.
+fn package_url(details: &Value) -> Option<&str> {
+    let Some(packages) = details.get("downloads").and_then(Value::as_object).filter(|d| !d.is_empty()) else {
+        return details.pointer("/files/download")?.as_str();
+    };
+    let system = match std::env::consts::OS {
+        "windows" => "win32",
+        "macos" => "darwin",
+        other => other,
+    };
+    let processor = match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        "arm" => "armhf",
+        other => other,
+    };
+    packages.get(&format!("{system}-{processor}")).or_else(|| packages.get("universal"))?.as_str()
+}
+
 /// Downloads an extension's .vsix (latest or `version`) and installs it.
 pub fn download_and_install(root: &Path, namespace: &str, name: &str, version: Option<&str>) -> AppResult<Installed> {
     let details = get_json(&details_url(namespace, name, version))?;
-    let url = details
-        .pointer("/files/download")
-        .and_then(Value::as_str)
-        .ok_or_else(|| AppError::Command(format!("{namespace}.{name} has no download")))?;
+    let url = package_url(&details).ok_or_else(|| AppError::Command(format!("{namespace}.{name} has no package for this system")))?;
     let mut response = get(url)?;
     let bytes = response
         .body_mut()
@@ -115,10 +133,7 @@ pub fn download_and_install(root: &Path, namespace: &str, name: &str, version: O
 }
 
 fn plain_windows_name(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
-    let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.ends_with(|c: char| c.is_ascii_digit() && c != '0'));
-    !device && !name.contains(':')
+    !crate::util::is_device_name(name) && !name.contains(':')
 }
 
 fn safe_relative(path: &str) -> Option<PathBuf> {
@@ -267,6 +282,32 @@ mod tests {
             zip.write_all(text.as_bytes()).unwrap();
         }
         zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn picks_the_package_for_this_system() {
+        use serde_json::json;
+        let all = ["win32-x64", "win32-arm64", "linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64"].map(|s| (s.to_string(), json!(s)));
+        let mut downloads = serde_json::Map::from_iter(all);
+        downloads.insert("alpine-arm64".into(), json!("alpine-arm64"));
+        downloads.insert("universal".into(), json!("universal"));
+        let details = json!({ "files": { "download": "alpine-arm64" }, "downloads": downloads });
+        if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+            assert_eq!(package_url(&details), Some("win32-x64"));
+        }
+        assert_eq!(package_url(&json!({ "files": { "download": "a" }, "downloads": { "alpine-arm64": "a" } })), None);
+        assert_eq!(package_url(&json!({ "files": { "download": "a" }, "downloads": { "universal": "b" } })), Some("b"));
+        assert_eq!(package_url(&json!({ "files": { "download": "a" } })), Some("a"));
+    }
+
+    #[test]
+    fn only_open_vsx_addresses() {
+        for url in ["https://open-vsx.org/api/a/b/linux-x64/1.0/file/a.b-1.0@linux-x64.vsix", "https://openvsxorg.blob.core.windows.net/a.vsix"] {
+            assert!(check_url(url).is_ok(), "{url}");
+        }
+        for url in ["http://open-vsx.org/a", "https://open-vsx.org.example.com/a", "https://open-vsx.org@example.com/", "https://openvsxorg.blob.core.windows.net@example.com/", "https://openvsxorg.blob.core.windows.net/a\\b", "https://openvsxorg.blob.core.windows.net/a\nb"] {
+            assert!(check_url(url).is_err(), "{url}");
+        }
     }
 
     #[test]

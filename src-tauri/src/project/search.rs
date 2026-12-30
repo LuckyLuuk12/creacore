@@ -41,6 +41,9 @@ pub struct Query {
     /// Absolute paths to leave out (files with unsaved changes; the webview searches those).
     #[serde(default)]
     pub skip: Vec<String>,
+    /// Also search files that are only online (OneDrive and others), which downloads them.
+    #[serde(default)]
+    pub online_files: bool,
     pub limit: usize,
 }
 
@@ -73,6 +76,8 @@ pub struct Summary {
     pub matches: usize,
     /// Files left out because they are larger than 5 MB.
     pub too_large: usize,
+    /// Files left out because reading them would download them.
+    pub online: usize,
     pub limited: bool,
     pub cancelled: bool,
 }
@@ -159,7 +164,7 @@ pub fn search(root: &Path, query: &Query, cancel: &Arc<AtomicBool>, found: &(dyn
         ..Default::default()
     })?);
     let skip: Vec<PathBuf> = query.skip.iter().map(PathBuf::from).collect();
-    let (matches, files, large) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+    let [matches, files, large, online] = [const { AtomicUsize::new(0) }; 4];
     let limited = AtomicBool::new(false);
 
     let mut walk = WalkBuilder::new(root);
@@ -191,9 +196,18 @@ pub fn search(root: &Path, query: &Query, cancel: &Arc<AtomicBool>, found: &(dyn
             if skip.iter().any(|s| s == path) {
                 return WalkState::Continue;
             }
-            if entry.metadata().is_ok_and(|m| m.len() > MAX_FILE) {
-                large.fetch_add(1, Ordering::Relaxed);
-                return WalkState::Continue;
+            if let Ok(meta) = entry.metadata() {
+                let left_out = if meta.len() > MAX_FILE {
+                    Some(&large)
+                } else if !query.online_files && super::scan::online_only(&meta) {
+                    Some(&online)
+                } else {
+                    None
+                };
+                if let Some(count) = left_out {
+                    count.fetch_add(1, Ordering::Relaxed);
+                    return WalkState::Continue;
+                }
             }
             let Ok(bytes) = std::fs::read(path) else { return WalkState::Continue };
             if bytes[..bytes.len().min(SNIFF)].contains(&0) {
@@ -223,6 +237,7 @@ pub fn search(root: &Path, query: &Query, cancel: &Arc<AtomicBool>, found: &(dyn
         files: files.into_inner(),
         matches: matches.into_inner().min(query.limit),
         too_large: large.into_inner(),
+        online: online.into_inner(),
         limited: limited.into_inner(),
         cancelled: cancel.load(Ordering::Relaxed),
     })
@@ -232,6 +247,8 @@ pub fn search(root: &Path, query: &Query, cancel: &Arc<AtomicBool>, found: &(dyn
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    use crate::util::Locked;
 
     fn query(pattern: &str) -> Query {
         Query {
@@ -243,6 +260,7 @@ mod tests {
             exclude: vec![],
             use_ignore_files: true,
             skip: vec![],
+            online_files: false,
             limit: 100,
         }
     }
@@ -254,7 +272,7 @@ mod tests {
     fn run(root: &Path, q: &Query) -> (Vec<String>, Summary) {
         let out = Mutex::new(Vec::new());
         let summary = search(root, q, &Arc::new(AtomicBool::new(false)), &|f| {
-            out.lock().unwrap().push(Path::new(&f.path).strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"))
+            out.locked().push(Path::new(&f.path).strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"))
         })
         .unwrap();
         let mut out = out.into_inner().unwrap();

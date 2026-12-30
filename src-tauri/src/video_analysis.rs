@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::error::{AppError, AppResult};
+use crate::util::hide_window;
 
 pub const BINS_PER_SECOND: u32 = 50;
 const RATE: f64 = 16_000.0;
@@ -39,7 +40,8 @@ fn cached(cache: &Path, path: &Path, kind: &str, make: impl FnOnce() -> AppResul
     }
     let bytes = make()?;
     let _ = std::fs::create_dir_all(cache);
-    let _ = std::fs::write(&file, &bytes);
+    // In one step: half a file would be used from then on.
+    let _ = crate::storage::write_atomic(&file, &bytes);
     Ok(bytes)
 }
 
@@ -61,8 +63,13 @@ fn ffmpeg_output(ffmpeg: &Path, args: &[&str], path: &Path, tail: &[&str]) -> Ap
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    crate::video::hide_window(&mut command);
+    hide_window(&mut command);
     Ok(command.spawn()?)
+}
+
+/// What FFmpeg gave before it failed is not all of it, and must not be kept.
+fn finished(child: &mut std::process::Child) -> AppResult<()> {
+    if child.wait()?.success() { Ok(()) } else { Err(AppError::Command("FFmpeg could not read all of this file".into())) }
 }
 
 /// A second-order filter (RBJ cookbook), run sample by sample.
@@ -177,7 +184,7 @@ pub fn sound_bands(ffmpeg: &Path, path: &Path, cache: &Path) -> AppResult<Vec<u8
             }
             rest.drain(..whole);
         }
-        let _ = child.wait();
+        finished(&mut child)?;
         splitter.flush();
         if splitter.out.is_empty() {
             return Err(AppError::Command("FFmpeg found no sound".into()));
@@ -221,7 +228,7 @@ pub fn frame_colors(ffmpeg: &Path, path: &Path, cache: &Path) -> AppResult<Vec<u
         let mut stdout = child.stdout.take().ok_or_else(|| AppError::Internal("no FFmpeg output".into()))?;
         let mut raw = Vec::new();
         stdout.read_to_end(&mut raw)?;
-        let _ = child.wait();
+        finished(&mut child)?;
         let size = FRAME_W * FRAME_H * 3;
         let out: Vec<u8> = raw.chunks_exact(size).flat_map(dominant).collect();
         if out.is_empty() {

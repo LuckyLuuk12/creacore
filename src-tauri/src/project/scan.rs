@@ -12,10 +12,14 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::error::AppResult;
+use crate::util::Locked;
 
 /// Files compared by their first part before they are read whole.
 const HEAD: usize = 16 * 1024;
 const LARGEST: usize = 200;
+/// Folders deeper than this count as part of the one they are in: a level more
+/// is a call more, here and on the page, and there is a limit to those.
+const DEEPEST: usize = 100;
 
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
@@ -75,9 +79,10 @@ impl Walk<'_> {
         }
     }
 
-    fn measure(&mut self, dir: &Path, name: String, largest: &mut Vec<SizedFile>) -> FolderSize {
+    fn measure(&mut self, dir: &Path, name: String, depth: usize, largest: &mut Vec<SizedFile>) -> FolderSize {
         let mut folder = FolderSize { name, ..Default::default() };
-        for (entry, meta) in self.entries(dir) {
+        let mut entries = self.entries(dir);
+        while let Some((entry, meta)) = entries.pop() {
             if self.cancel.load(Ordering::Relaxed) {
                 break;
             }
@@ -85,8 +90,10 @@ impl Walk<'_> {
             if kind.is_symlink() {
                 continue;
             }
-            if kind.is_dir() {
-                let child = self.measure(&entry.path(), entry.file_name().to_string_lossy().into_owned(), largest);
+            if kind.is_dir() && depth >= DEEPEST {
+                entries.extend(self.entries(&entry.path()));
+            } else if kind.is_dir() {
+                let child = self.measure(&entry.path(), entry.file_name().to_string_lossy().into_owned(), depth + 1, largest);
                 folder.size += child.size;
                 folder.files += child.files;
                 folder.folders.push(child);
@@ -118,7 +125,7 @@ pub fn usage(root: &Path, cancel: &AtomicBool, progress: &dyn Fn(Progress)) -> A
     std::fs::read_dir(root)?;
     let mut walk = Walk { cancel, progress, files: 0, unreadable: 0 };
     let mut largest = Vec::new();
-    let mut tree = walk.measure(root, root.display().to_string(), &mut largest);
+    let mut tree = walk.measure(root, root.display().to_string(), 0, &mut largest);
     if walk.files > 20_000 {
         let least = tree.size / 20_000;
         prune(&mut tree, least);
@@ -206,7 +213,7 @@ pub struct Duplicates {
 }
 
 /// Files that only exist online (OneDrive and others) would be downloaded by reading them.
-fn online_only(meta: &Metadata) -> bool {
+pub(super) fn online_only(meta: &Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -259,7 +266,7 @@ fn split_groups(groups: Vec<(u64, Vec<Candidate>)>, work: &(dyn Fn(&Path) -> Opt
                             same.entry(h).or_default().push(file.clone());
                         }
                     }
-                    out.lock().unwrap().extend(same.into_values().filter(|f| f.len() > 1).map(|f| (*size, f)));
+                    out.locked().extend(same.into_values().filter(|f| f.len() > 1).map(|f| (*size, f)));
                 }
             });
         }
@@ -325,6 +332,31 @@ pub fn duplicates(root: &Path, min_size: u64, extensions: &[String], skip: &[Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn very_deep_folders_do_not_use_up_the_stack() {
+        let dir = tempfile::tempdir().unwrap();
+        let top = dir.path().join("top");
+        let mut deep = top.clone();
+        for _ in 0..1200 {
+            std::fs::create_dir(&deep).unwrap();
+            deep.push("d");
+        }
+        std::fs::write(deep.with_file_name("a.txt"), "hello").unwrap();
+        let copy = dir.path().join("copy");
+        let small_stack = std::thread::Builder::new().stack_size(512 * 1024);
+        let made = small_stack.spawn(move || {
+            crate::project::copy(&top, &copy).unwrap();
+            usage(&copy, &AtomicBool::new(false), &|_| {}).unwrap()
+        });
+        let usage = made.unwrap().join().unwrap();
+        assert_eq!((usage.tree.size, usage.tree.files, usage.largest.len()), (5, 1, 1));
+        let (mut depth, mut folder) = (0, &usage.tree);
+        while let Some(next) = folder.folders.first() {
+            (depth, folder) = (depth + 1, next);
+        }
+        assert_eq!((depth, folder.size), (DEEPEST, 5));
+    }
 
     #[test]
     fn counts_kinds() {

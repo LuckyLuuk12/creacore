@@ -3,7 +3,7 @@ name = "creacore"
 version = "0.1.0"
 description = "Modular desktop environment for creative and productivity work"
 edition = "2021"
-rust-version = "1.80"
+rust-version = "1.82"
 
 [lib]
 # The `_lib` suffix avoids a name clash with the binary on Windows (cargo#8519).
@@ -39,7 +39,7 @@ pulldown-cmark = { version = "0.13", default-features = false, features = ["html
 tempfile = "3"
 resvg = { version = "0.51", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 base64 = "0.22"
-ureq = { version = "3", features = ["json"] }
+ureq = { version = "3.5", features = ["json"] }
 discord-rich-presence = "1.1"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 # Archives that are no zip (project/unpack.rs).
@@ -61,6 +61,11 @@ tokio = { version = "1", features = ["net", "fs", "io-util", "sync", "time", "ma
 # Spotify sign-in (docs/decisions/0034): refresh tokens in the system's credential store, PKCE randomness.
 keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
 getrandom = "0.3"
+
+[lints.clippy]
+allow_attributes_without_reason = "warn"
+ignore_without_reason = "warn"
+undocumented_unsafe_blocks = "warn"
 
 [profile.release]
 codegen-units = 1

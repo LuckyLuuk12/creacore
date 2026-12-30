@@ -6734,5 +6734,9 @@
 	"“Add Type…” takes any extension or file name.": "“Type toevoegen…” werkt met elke extensie of bestandsnaam.",
 	"“{0}” cannot be saved yet": "“{0}” kan nog niet worden opgeslagen",
 	"“{0}” has unsaved changes.": "“{0}” heeft niet-opgeslagen wijzigingen.",
-	"✓ Everything the pack names is there": "✓ Alles wat het pakket noemt is er"
+	"✓ Everything the pack names is there": "✓ Alles wat het pakket noemt is er",
+	"There is a Git repository here, but Git cannot use it:": "Hier staat een Git-repository, maar Git kan die niet gebruiken:",
+	"Files left out because they are only online: {0}": "Bestanden overgeslagen omdat ze alleen online staan: {0}",
+	"Downloads these files": "Downloadt deze bestanden",
+	"Search Them Too": "Ook doorzoeken"
 }

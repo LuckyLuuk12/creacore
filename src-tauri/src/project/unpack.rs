@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::error::{AppError, AppResult};
+use crate::util::{hide_window, Locked};
 
 /// Unpacked size at which reading stops: a small archive can hold very much.
 const MAX_UNPACKED: u64 = 8 * 1024 * 1024 * 1024;
@@ -91,7 +92,7 @@ pub fn open(path: &Path) -> AppResult<Arc<Unpacked>> {
     (path, meta.len(), meta.modified().ok()).hash(&mut hasher);
     let key = hasher.finish();
     // Held while unpacking: two requests for one archive must not both do that.
-    let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    let mut recent = RECENT.locked();
     if let Some(at) = recent.iter().position(|(k, u)| *k == key && u.tar.exists()) {
         let found = recent.remove(at);
         recent.push(found.clone());
@@ -200,11 +201,7 @@ fn convert(path: &Path, to: &Path) -> AppResult<()> {
     #[cfg(unix)]
     command.args(["--passphrase", "-"]).env("LC_ALL", if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" });
     command.arg(source).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
+    hide_window(&mut command);
     let mut child = command.spawn().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => AppError::Command("Opening this kind of archive needs bsdtar (the package libarchive-tools or bsdtar)".into()),
         _ => e.into(),

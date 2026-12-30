@@ -15,7 +15,9 @@ use notify_debouncer_full::{new_debouncer_opt, Config, DebounceEventResult, Debo
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::error::{AppError, AppResult};
+use self::archive::Uncopyable;
+use crate::error::{AppError, AppResult, AtPath};
+use crate::util::Locked;
 
 pub mod archive;
 pub mod unpack;
@@ -323,16 +325,23 @@ fn free_name(path: &Path, folder: bool, taken: &dyn Fn(&Path) -> AppResult<bool>
 }
 
 /// Copies a link inside a copied folder as a link: following it could go around in circles.
-fn copy_link(from: &Path, to: &Path) -> std::io::Result<()> {
-    let target = std::fs::read_link(from)?;
+fn copy_link(from: &Path, to: &Path, uncopyable: Uncopyable) -> AppResult<()> {
+    let target = std::fs::read_link(from).at(from)?;
     #[cfg(unix)]
-    return std::os::unix::fs::symlink(target, to);
+    {
+        let _ = uncopyable;
+        Ok(std::os::unix::fs::symlink(target, to)?)
+    }
     #[cfg(windows)]
     {
         let made = if from.is_dir() { std::os::windows::fs::symlink_dir(&target, to) } else { std::os::windows::fs::symlink_file(&target, to) };
         match made {
-            // Windows may not let this user make links: a file is copied then, a folder left out.
-            Err(_) if from.is_file() => std::fs::copy(from, to).map(|_| ()),
+            // Windows may not let this user make links: a file is copied then, a folder cannot be.
+            Err(_) if from.is_file() => {
+                std::fs::copy(from, to).at(from)?;
+                Ok(())
+            }
+            Err(error) if uncopyable == Uncopyable::Refuse => Err(archive::not_moved(format!("the link {} ({error})", from.display()))),
             Err(error) => {
                 log::warn!("link {} not copied: {error}", from.display());
                 Ok(())
@@ -342,27 +351,31 @@ fn copy_link(from: &Path, to: &Path) -> std::io::Result<()> {
     }
     #[cfg(not(any(unix, windows)))]
     {
-        let _ = (target, to);
+        let _ = (target, to, uncopyable);
         Ok(())
     }
 }
 
-fn copy_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
-    if from.is_dir() {
-        std::fs::create_dir_all(to)?;
-        for item in std::fs::read_dir(from)? {
+fn copy_recursive(from: &Path, to: &Path, uncopyable: Uncopyable) -> AppResult<()> {
+    // A list instead of a call per folder: very deep folders would use up the stack.
+    let mut todo = vec![(from.to_path_buf(), to.to_path_buf())];
+    while let Some((from, to)) = todo.pop() {
+        if !from.is_dir() {
+            std::fs::copy(&from, &to).at(&from)?;
+            continue;
+        }
+        std::fs::create_dir_all(&to).at(&to)?;
+        for item in std::fs::read_dir(&from).at(&from)? {
             let item = item?;
             let target = to.join(item.file_name());
             if item.file_type()?.is_symlink() {
-                copy_link(&item.path(), &target)?;
+                copy_link(&item.path(), &target, uncopyable)?;
             } else {
-                copy_recursive(&item.path(), &target)?;
+                todo.push((item.path(), target));
             }
         }
-        Ok(())
-    } else {
-        std::fs::copy(from, to).map(|_| ())
     }
+    Ok(())
 }
 
 /// Whether there is something at a place in an archive.
@@ -385,12 +398,12 @@ pub fn create(path: &Path, dir: bool) -> AppResult<()> {
         return Err(AppError::InvalidArgument(format!("{} already exists", path.display())));
     }
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(parent).at(parent)?;
     }
     if dir {
-        std::fs::create_dir(path)?;
+        std::fs::create_dir(path).at(path)?;
     } else {
-        std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+        std::fs::OpenOptions::new().write(true).create_new(true).open(path).at(path)?;
     }
     Ok(())
 }
@@ -425,24 +438,35 @@ fn rename_in_archive(from: &Path, to: &Path) -> AppResult<()> {
             if a.as_ref().is_some_and(|a| unpack::handles(&a.0)) {
                 return Err(AppError::InvalidArgument("only zip files can be changed; copy out of this archive instead".into()));
             }
-            copy_in_archive(from, to)?;
-            delete(&[from.to_path_buf()], true)
+            if let Err(error) = copy_in_archive(from, to, Uncopyable::Refuse) {
+                // An archive only changes when all went well; what was unpacked is taken away.
+                if b.is_none() {
+                    remove_copy(to);
+                }
+                return Err(error);
+            }
+            delete(&[from.to_path_buf()], Delete::Forever)
         }
     }
 }
 
+/// Takes away what a move had copied so far.
+fn remove_copy(to: &Path) {
+    let _ = if to.is_dir() { std::fs::remove_dir_all(to) } else { std::fs::remove_file(to) };
+}
+
 /// Copies into, out of or within archives. `to` is free.
-fn copy_in_archive(from: &Path, to: &Path) -> AppResult<()> {
+fn copy_in_archive(from: &Path, to: &Path, uncopyable: Uncopyable) -> AppResult<()> {
     match (archive::inside(from), archive::inside(to)) {
-        (Some(a), None) => archive::extract(&a.0, &a.1, to),
-        (None, Some(b)) => archive::change(&b.0, &archive::adding(from, &b.1)?),
+        (Some(a), None) => archive::extract(&a.0, &a.1, to, uncopyable),
+        (None, Some(b)) => archive::change(&b.0, &archive::adding(from, &b.1, uncopyable)?),
         (Some(a), Some(b)) => {
             let between = between()?;
-            let result = archive::extract(&a.0, &a.1, &between.join("x")).and_then(|()| archive::change(&b.0, &archive::adding(&between.join("x"), &b.1)?));
+            let result = archive::extract(&a.0, &a.1, &between.join("x"), uncopyable).and_then(|()| archive::change(&b.0, &archive::adding(&between.join("x"), &b.1, uncopyable)?));
             let _ = std::fs::remove_dir_all(between);
             result
         }
-        (None, None) => Ok(copy_recursive(from, to)?),
+        (None, None) => copy_recursive(from, to, uncopyable),
     }
 }
 
@@ -465,26 +489,29 @@ pub fn rename(from: &Path, to: &Path) -> AppResult<()> {
     if taken(to) && !same_file && from != to {
         return Err(AppError::InvalidArgument(format!("{} already exists", to.display())));
     }
-    if !same_file && from != to && std::fs::symlink_metadata(from)?.is_dir() && is_within(to, from) {
+    if !same_file && from != to && std::fs::symlink_metadata(from).at(from)?.is_dir() && is_within(to, from) {
         return Err(AppError::InvalidArgument("cannot move a folder into itself".into()));
     }
     if let Some(parent) = to.parent() {
-        std::fs::create_dir_all(parent)?;
+        std::fs::create_dir_all(parent).at(parent)?;
     }
-    match std::fs::rename(from, to) {
+    // Another program can make a file there in the meantime.
+    let moved = if same_file || from == to { std::fs::rename(from, to) } else { crate::storage::atomic::rename_new(from, to) };
+    match moved {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Err(exists_already(to)),
         // Another drive: copy, and only then take the original away.
         Err(error) if error.raw_os_error() == Some(if cfg!(windows) { 17 } else { 18 }) => move_by_copy(from, to),
-        other => Ok(other?),
+        other => other.at(from),
     }
 }
 
 fn move_by_copy(from: &Path, to: &Path) -> AppResult<()> {
-    let is_dir = std::fs::symlink_metadata(from)?.is_dir();
-    if let Err(error) = copy_recursive(from, to) {
-        let _ = if is_dir { std::fs::remove_dir_all(to) } else { std::fs::remove_file(to) };
-        return Err(error.into());
+    let is_dir = std::fs::symlink_metadata(from).at(from)?.is_dir();
+    if let Err(error) = copy_recursive(from, to, Uncopyable::Refuse) {
+        remove_copy(to);
+        return Err(error);
     }
-    if is_dir { std::fs::remove_dir_all(from)? } else { std::fs::remove_file(from)? }
+    if is_dir { std::fs::remove_dir_all(from).at(from)? } else { std::fs::remove_file(from).at(from)? }
     Ok(())
 }
 
@@ -495,7 +522,7 @@ pub fn copy(from: &Path, to: &Path) -> AppResult<PathBuf> {
             None => from.is_dir(),
         };
         let target = free_name(to, folder, &|p| archive::inside(p).map_or_else(|| Ok(taken(p)), |place| in_archive(&place)))?;
-        copy_in_archive(from, &target)?;
+        copy_in_archive(from, &target, Uncopyable::LeaveOut)?;
         return Ok(target);
     }
     let folder = from.is_dir();
@@ -503,11 +530,17 @@ pub fn copy(from: &Path, to: &Path) -> AppResult<PathBuf> {
         return Err(AppError::InvalidArgument("cannot copy a folder into itself".into()));
     }
     let target = unique_name(to, folder);
-    copy_recursive(from, &target)?;
+    copy_recursive(from, &target, Uncopyable::LeaveOut)?;
     Ok(target)
 }
 
-pub fn delete(paths: &[PathBuf], permanent: bool) -> AppResult<()> {
+#[derive(Clone, Copy, PartialEq)]
+pub enum Delete {
+    ToTrash,
+    Forever,
+}
+
+pub fn delete(paths: &[PathBuf], how: Delete) -> AppResult<()> {
     // What is in archives goes in one go for each archive; there is no trash for it.
     let (packed, paths): (Vec<_>, Vec<_>) = paths.iter().partition(|p| archive::inside(p).is_some());
     let mut archives: std::collections::BTreeMap<PathBuf, Vec<archive::Change>> = Default::default();
@@ -520,16 +553,16 @@ pub fn delete(paths: &[PathBuf], permanent: bool) -> AppResult<()> {
     if paths.is_empty() {
         return Ok(());
     }
-    if permanent {
+    if how == Delete::Forever {
         for path in paths {
-            let meta = std::fs::symlink_metadata(path)?;
+            let meta = std::fs::symlink_metadata(path).at(path)?;
             if meta.file_type().is_symlink() {
                 // The link goes, never what it points to. Windows removes links to folders as folders.
-                std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path))?;
+                std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path)).at(path)?;
             } else if meta.is_dir() {
-                std::fs::remove_dir_all(path)?;
+                std::fs::remove_dir_all(path).at(path)?;
             } else {
-                std::fs::remove_file(path)?;
+                std::fs::remove_file(path).at(path)?;
             }
         }
         Ok(())
@@ -554,11 +587,14 @@ pub struct ChangedEvent {
 
 pub const CHANGED_EVENT: &str = "project://changed";
 
+/// The folder, and what watches it.
+type FolderWatcher = (String, Debouncer<RecommendedWatcher, NoCache>);
+
 /// One recursive watcher per window (keyed by window label), so windows on
 /// different folders do not replace each other's watcher.
 #[derive(Default)]
 pub struct ProjectWatcher {
-    inner: Mutex<std::collections::HashMap<String, (String, Debouncer<RecommendedWatcher, NoCache>)>>,
+    inner: Mutex<std::collections::HashMap<String, FolderWatcher>>,
 }
 
 impl ProjectWatcher {
@@ -600,13 +636,13 @@ impl ProjectWatcher {
         debouncer
             .watch(Path::new(&root), RecursiveMode::Recursive)
             .map_err(|e| AppError::Internal(format!("could not watch {root}: {e}")))?;
-        let mut guard = self.inner.lock().map_err(|_| AppError::Internal("watcher lock poisoned".into()))?;
+        let mut guard = self.inner.locked();
         guard.insert(window, (root, debouncer));
         Ok(())
     }
 
     pub fn stop(&self, window: &str) {
-        let removed = self.inner.lock().ok().and_then(|mut guard| guard.remove(window));
+        let removed = self.inner.locked().remove(window);
         drop(removed);
     }
 }
@@ -712,6 +748,69 @@ mod tests {
         // Only the case of the name changes.
         rename(&folder, &dir.path().join("App.v2")).unwrap();
         assert!(std::fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name() == "App.v2"));
+    }
+
+    /// A link to a folder that needs no special rights: on Windows a junction.
+    fn link_folder(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(link).arg(target).output().unwrap().status.success());
+    }
+
+    #[test]
+    fn a_move_keeps_the_original_when_a_link_cannot_come_along() {
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to, real) = (dir.path().join("from"), dir.path().join("to"), dir.path().join("real"));
+        for folder in [&from, &real] {
+            std::fs::create_dir(folder).unwrap();
+            std::fs::write(folder.join("a.txt"), "a").unwrap();
+        }
+        link_folder(&real, &from.join("link"));
+
+        let zip = dir.path().join("z.zip");
+        archive::compress(&[real.join("a.txt")], &zip).unwrap();
+        assert!(rename(&from, &zip.join("from")).unwrap_err().to_string().contains("nothing was moved"));
+        assert!(from.join("link/a.txt").exists() && archive::stat(&zip, "from").unwrap().is_none());
+        // Copying goes on without it.
+        copy(&from, &zip.join("from")).unwrap();
+        assert!(archive::stat(&zip, "from/a.txt").unwrap().is_some() && archive::stat(&zip, "from/link").unwrap().is_none());
+
+        // To another drive: whether Windows lets this user make the link differs.
+        match move_by_copy(&from, &to) {
+            Ok(()) => assert!(to.join("link/a.txt").exists() && !from.exists()),
+            Err(_) => assert!(from.join("link/a.txt").exists() && !to.exists()),
+        }
+        assert!(real.join("a.txt").exists());
+    }
+
+    #[test]
+    fn a_move_out_of_a_zip_keeps_names_that_do_not_fit() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let (zip, to) = (dir.path().join("z.zip"), dir.path().join("out"));
+        let pack = |names: &[&str]| {
+            let mut writer = zip::ZipWriter::new(std::fs::File::create(&zip).unwrap());
+            for name in names {
+                writer.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+                writer.write_all(name.as_bytes()).unwrap();
+            }
+            writer.finish().unwrap();
+        };
+        let refused = |names: &[&str]| {
+            pack(names);
+            let before = std::fs::read(&zip).unwrap();
+            assert!(rename(&zip.join("in"), &to).unwrap_err().to_string().contains("nothing was moved"), "{names:?}");
+            assert!(!to.exists() && std::fs::read(&zip).unwrap() == before, "{names:?}");
+        };
+        refused(&["in/a.txt", "in/../b.txt"]);
+        if cfg!(windows) {
+            refused(&["in/A.txt", "in/a.txt"]);
+            refused(&["in/a:b", "in/a_b"]);
+        }
+        pack(&["in/a.txt", "in/deep/b.txt", "other/../c.txt"]);
+        rename(&zip.join("in"), &to).unwrap();
+        assert!(to.join("deep/b.txt").exists() && archive::stat(&zip, "in").unwrap().is_none());
     }
 
     #[test]

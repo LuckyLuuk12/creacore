@@ -80,7 +80,8 @@ pub fn validate_key(key: &str) -> AppResult<()> {
         && key.len() <= 64
         && valid_chars
         && !key.starts_with('.')
-        && !key.contains("..");
+        && !key.contains("..")
+        && !crate::util::is_device_name(key);
     if valid {
         Ok(())
     } else {
@@ -103,7 +104,7 @@ mod tests {
 
     #[test]
     fn rejects_path_traversal_and_odd_keys() {
-        for key in ["", "../x", "a/b", "a\\b", ".hidden", "a..b", "con:", &"x".repeat(65)] {
+        for key in ["", "../x", "a/b", "a\\b", ".hidden", "a..b", "con:", "con", "NUL", "com1.x", &"x".repeat(65)] {
             assert!(validate_key(key).is_err(), "key {key:?} should be rejected");
         }
         for key in ["settings", "workspace-layouts", "session_v1", "a.b"] {

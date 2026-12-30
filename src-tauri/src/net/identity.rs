@@ -6,7 +6,7 @@ use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, AtPath};
 
 pub struct Identity {
     pub private: [u8; 32],
@@ -18,7 +18,7 @@ impl Identity {
     pub fn load_or_create(dir: &Path) -> AppResult<Self> {
         let file = dir.join("identity.key");
         // Only a missing file means "none yet": another key would undo every pairing.
-        match std::fs::read(&file) {
+        match super::config::read_patiently(&file) {
             Ok(bytes) => {
                 let text = String::from_utf8_lossy(&bytes);
                 let mut lines = text.lines();
@@ -29,18 +29,23 @@ impl Identity {
                 let _ = std::fs::rename(&file, dir.join("identity.damaged"));
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(error).at(&file),
         }
-        let keypair = snow::Builder::new(super::channel::NOISE_CONNECT.parse().expect("noise parameters"))
-            .generate_keypair()
-            .map_err(|e| AppError::Internal(format!("cannot make a device key: {e}")))?;
-        let identity = Self {
-            private: keypair.private.as_slice().try_into().map_err(|_| AppError::Internal("bad key length".into()))?,
-            public: keypair.public.as_slice().try_into().map_err(|_| AppError::Internal("bad key length".into()))?,
-        };
+        let identity = Self::generate()?;
         std::fs::create_dir_all(dir)?;
         write_private(&file, &format!("{}\n{}\n", to_hex(&identity.private), to_hex(&identity.public)))?;
         Ok(identity)
+    }
+
+    /// A new key pair, not saved.
+    pub fn generate() -> AppResult<Self> {
+        let keypair = snow::Builder::new(super::channel::NOISE_CONNECT.parse().expect("noise parameters"))
+            .generate_keypair()
+            .map_err(|e| AppError::Internal(format!("cannot make a device key: {e}")))?;
+        Ok(Self {
+            private: keypair.private.as_slice().try_into().map_err(|_| AppError::Internal("bad key length".into()))?,
+            public: keypair.public.as_slice().try_into().map_err(|_| AppError::Internal("bad key length".into()))?,
+        })
     }
 
     pub fn id(&self) -> String {

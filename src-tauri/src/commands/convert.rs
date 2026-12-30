@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::convert::{Catalog, Converted, Converter, Target};
 use crate::convert_tools::{self, Downloads, ToolState};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, AtPath};
 
 #[tauri::command]
 pub async fn convert_catalog(converter: State<'_, Arc<Converter>>, refresh: bool) -> AppResult<Catalog> {
@@ -97,7 +97,7 @@ pub async fn office_preview(converter: State<'_, Arc<Converter>>, path: String) 
     let converter = converter.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
         let source = PathBuf::from(&path);
-        let meta = std::fs::metadata(&source)?;
+        let meta = std::fs::metadata(&source).at(&source)?;
         let from = source.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
         let programs = converter.programs(false);
         let programs = if programs.office.is_some() { programs } else { converter.programs(true) };
@@ -114,7 +114,11 @@ pub async fn office_preview(converter: State<'_, Arc<Converter>>, path: String) 
         std::fs::create_dir_all(&dir)?;
         let output = dir.join(format!("{:016x}.pdf", hasher.finish()));
         if !output.exists() {
-            programs.run(crate::convert::handlers::HandlerId::Office, &source, &from, &output, "pdf")?;
+            // Made next to it and then renamed: half a file would be shown from then on.
+            let work = tempfile::tempdir_in(&dir)?;
+            let made = work.path().join("preview.pdf");
+            programs.run(crate::convert::handlers::HandlerId::Office, &source, &from, &made, "pdf")?;
+            std::fs::rename(&made, &output).at(&output)?;
         }
         Ok(output.display().to_string())
     })

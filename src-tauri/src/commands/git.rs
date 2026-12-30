@@ -4,10 +4,7 @@ use std::path::PathBuf;
 
 use crate::error::{AppError, AppResult};
 use crate::git::{self, BlameLine, Branch, Commit, FileCommit, RepoInfo, Status};
-
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| AppError::Internal(e.to_string()))?
-}
+use crate::util::blocking;
 
 #[tauri::command]
 pub async fn git_info(path: String) -> AppResult<RepoInfo> {
@@ -42,7 +39,7 @@ pub async fn git_discard(root: String, tracked: Vec<String>, untracked: Vec<Stri
 
 #[tauri::command]
 pub async fn git_commit(root: String, message: String, amend: bool, all: bool) -> AppResult<String> {
-    blocking(move || git::commit(&PathBuf::from(root), &message, amend, all)).await
+    blocking(move || git::commit(&PathBuf::from(root), &message, git::CommitOptions { amend, all })).await
 }
 
 #[tauri::command]
@@ -116,7 +113,7 @@ pub async fn git_remote(root: String, action: String, branch: Option<String>) ->
 /// Clones a repository into a new folder.
 #[tauri::command]
 pub async fn git_clone(url: String, folder: String) -> AppResult<()> {
-    blocking(move || git::clone(&url, None, &PathBuf::from(folder), false)).await
+    blocking(move || git::clone(&url, None, &PathBuf::from(folder), git::CloneAs::Repository)).await
 }
 
 /// Gets the files of a repository, without its history, in a temporary folder. The caller deletes it.
@@ -127,7 +124,7 @@ pub async fn git_download(url: String, branch: Option<String>) -> AppResult<Stri
         let time = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis());
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let folder = std::env::temp_dir().join(format!("creacore-template-{}-{time}-{n}", std::process::id()));
-        git::clone(&url, branch.as_deref(), &folder, true)?;
+        git::clone(&url, branch.as_deref(), &folder, git::CloneAs::Template)?;
         Ok(folder.display().to_string())
     })
     .await

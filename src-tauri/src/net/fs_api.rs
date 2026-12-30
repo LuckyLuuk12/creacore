@@ -7,7 +7,7 @@
 //! never reachable, even inside a shared folder: reading them would let a
 //! device pose as this one, and changing them would widen its own access.
 
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -107,7 +107,16 @@ fn reserved(name: &str) -> bool {
 
 fn share_root(scope: &Scope, share: &str) -> AppResult<PathBuf> {
     let share = scope.shares.iter().find(|s| s.name == share).ok_or_else(|| denied("that folder is not shared"))?;
-    std::fs::canonicalize(&share.path).map_err(|_| AppError::Command(format!("the shared folder \"{}\" is not available", share.name)))
+    std::fs::canonicalize(&share.path).map_err(|error| AppError::Command(format!("the shared folder \"{}\" is not available: {error}", share.name)))
+}
+
+/// Only what is not there counts as such: a file that may not be read is
+/// something else. Without the path, which is of this computer.
+fn missing(error: std::io::Error, message: &str) -> AppError {
+    match error.kind() {
+        ErrorKind::NotFound | ErrorKind::NotADirectory => AppError::NotFound(message.into()),
+        _ => AppError::Io(error),
+    }
 }
 
 fn inside(root: &Path, path: &Path) -> AppResult<()> {
@@ -121,7 +130,7 @@ pub fn resolve_existing(scope: &Scope, share: &str, rel: &str) -> AppResult<Path
     for part in components(rel)? {
         path.push(part);
     }
-    let real = std::fs::canonicalize(&path).map_err(|_| AppError::Command("no such file or folder".into()))?;
+    let real = std::fs::canonicalize(&path).map_err(|e| missing(e, "no such file or folder"))?;
     inside(&root, &real)?;
     guard(scope, &real, false)?;
     Ok(real)
@@ -137,7 +146,7 @@ pub fn resolve_new(scope: &Scope, share: &str, rel: &str) -> AppResult<PathBuf> 
     for part in folders {
         parent.push(part);
     }
-    let parent = std::fs::canonicalize(&parent).map_err(|_| AppError::Command("the folder does not exist".into()))?;
+    let parent = std::fs::canonicalize(&parent).map_err(|e| missing(e, "the folder does not exist"))?;
     inside(&root, &parent)?;
     let path = parent.join(name);
     if let Ok(meta) = std::fs::symlink_metadata(&path) {
@@ -182,7 +191,7 @@ pub fn stat(scope: &Scope, share: &str, rel: &str) -> AppResult<Option<RemoteEnt
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| share.to_string());
             Ok(Some(entry(name, &meta)))
         }
-        Err(AppError::Command(_)) => Ok(None),
+        Err(AppError::NotFound(_)) => Ok(None),
         Err(e) => Err(e),
     }
 }
@@ -217,7 +226,7 @@ pub fn write(scope: &Scope, share: &str, rel: &str, data: &[u8], first: bool, la
         let _ = std::fs::remove_file(&part);
         std::fs::OpenOptions::new().write(true).create_new(true).open(&part)?
     } else {
-        std::fs::OpenOptions::new().append(true).open(&part).map_err(|_| AppError::Command("the upload was interrupted; start again".into()))?
+        std::fs::OpenOptions::new().append(true).open(&part).map_err(|e| missing(e, "the upload was interrupted; start again"))?
     };
     file.write_all(data)?;
     if last {
@@ -237,14 +246,14 @@ pub fn mkdir(scope: &Scope, share: &str, rel: &str) -> AppResult<()> {
 pub fn rename(scope: &Scope, share: &str, from: &str, to: &str) -> AppResult<()> {
     let source = resolve_new(scope, share, from)?;
     if std::fs::symlink_metadata(&source).is_err() {
-        return Err(AppError::Command("no such file or folder".into()));
+        return Err(AppError::NotFound("no such file or folder".into()));
     }
     let target = resolve_new(scope, share, to)?;
-    if target.exists() {
-        return Err(AppError::Command("an item with that name already exists".into()));
+    let taken = || AppError::Command("an item with that name already exists".into());
+    if std::fs::symlink_metadata(&target).is_ok() {
+        return Err(taken());
     }
-    std::fs::rename(source, target)?;
-    Ok(())
+    crate::storage::atomic::rename_new(&source, &target).map_err(|e| if e.kind() == ErrorKind::AlreadyExists { taken() } else { e.into() })
 }
 
 pub fn delete(scope: &Scope, share: &str, rels: &[String]) -> AppResult<()> {
@@ -255,7 +264,7 @@ pub fn delete(scope: &Scope, share: &str, rels: &[String]) -> AppResult<()> {
         paths.push(path);
     }
     // Phones have no trash; computers move deleted files there, so they can be restored.
-    crate::project::delete(&paths, cfg!(mobile))
+    crate::project::delete(&paths, if cfg!(mobile) { crate::project::Delete::Forever } else { crate::project::Delete::ToTrash })
 }
 
 fn resolve_link(scope: &Scope, share: &str, rel: &str) -> AppResult<PathBuf> {
@@ -276,6 +285,12 @@ fn resolve_link(scope: &Scope, share: &str, rel: &str) -> AppResult<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_missing_file_counts_as_missing() {
+        assert!(matches!(missing(ErrorKind::NotFound.into(), "x"), AppError::NotFound(_)));
+        assert!(matches!(missing(ErrorKind::PermissionDenied.into(), "x"), AppError::Io(_)));
+    }
 
     fn setup() -> (tempfile::TempDir, tempfile::TempDir, Scope) {
         let shared = tempfile::tempdir().unwrap();

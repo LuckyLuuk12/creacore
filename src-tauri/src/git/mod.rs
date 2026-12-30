@@ -27,18 +27,31 @@ pub fn git_command(cwd: &Path) -> Command {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    crate::util::hide_window(&mut command);
     command
 }
 
 /// Runs git and returns stdout; a non-zero exit becomes an error with stderr.
 pub fn run(cwd: &Path, args: &[&str]) -> AppResult<String> {
-    let output = git_command(cwd).args(args).output().map_err(|e| {
+    output_of(git_command(cwd).args(args))
+}
+
+/// As `git_command`, for what nobody asked to change anything. A repository can
+/// say that files are missing; git then fetches them, with the program that
+/// the repository names for it (git before 2.45 does not know this setting).
+fn looking_command(cwd: &Path) -> Command {
+    let mut command = git_command(cwd);
+    command.env("GIT_NO_LAZY_FETCH", "1");
+    command
+}
+
+/// As `run`, for commands that only look.
+fn look(cwd: &Path, args: &[&str]) -> AppResult<String> {
+    output_of(looking_command(cwd).args(args))
+}
+
+fn output_of(command: &mut Command) -> AppResult<String> {
+    let output = command.output().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             AppError::Command("git is not installed or not on PATH".into())
         } else {
@@ -51,6 +64,9 @@ pub fn run(cwd: &Path, args: &[&str]) -> AppResult<String> {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
         let message = if stderr.is_empty() { stdout } else { stderr };
+        if message.contains("lazy fetching disabled") {
+            return Err(AppError::Command("this repository does not have all its files yet (a partial clone); fetch or check them out with git to see this".into()));
+        }
         Err(AppError::Command(match certificate_hint(&message) {
             Some(hint) => format!("{message}\n{hint}"),
             None => message,
@@ -68,7 +84,7 @@ fn certificate_hint(message: &str) -> Option<&'static str> {
 
 /// The settings that come with the repository itself, keys in lower case but for the names in them.
 fn own_settings(root: &Path) -> AppResult<Vec<(String, String)>> {
-    let raw = run(root, &["config", "--list", "--show-scope", "--null"])?;
+    let raw = look(root, &["config", "--list", "--show-scope", "--null"])?;
     let mut parts = raw.split('\0');
     let mut out = Vec::new();
     while let (Some(scope), Some(entry)) = (parts.next(), parts.next()) {
@@ -105,7 +121,7 @@ fn without_own_filters(root: &Path) -> AppResult<Vec<String>> {
 /// Runs a command that only looks, without the repository's own programs.
 fn read(root: &Path, args: &[&str]) -> AppResult<String> {
     let off = without_own_filters(root)?;
-    run(root, &off.iter().map(String::as_str).chain(args.iter().copied()).collect::<Vec<_>>())
+    look(root, &off.iter().map(String::as_str).chain(args.iter().copied()).collect::<Vec<_>>())
 }
 
 /// Settings with which fetching starts a program or uses an unusual transport.
@@ -122,7 +138,7 @@ pub fn auto_fetch(root: &Path) -> AppResult<String> {
     if let Some((key, _)) = own_settings(root)?.iter().find(|(key, _)| runs_when_fetching(key)) {
         return Err(AppError::Command(format!("not fetched by itself: this repository sets {key}")));
     }
-    run(root, &["-c", "core.hooksPath=/dev/null", "-c", "protocol.ext.allow=never", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--all", "--prune", "--no-recurse-submodules"])
+    run(root, &["-c", "core.hooksPath=/dev/null", "-c", "core.alternateRefsCommand=", "-c", "protocol.ext.allow=never", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--all", "--prune", "--no-recurse-submodules"])
 }
 
 /// Addresses that can be cloned: https, ssh and git's own short form of it.
@@ -135,10 +151,17 @@ fn clonable(url: &str) -> bool {
     clean && (["https://", "ssh://"].iter().any(|s| url.strip_prefix(s).is_some_and(|rest| !rest.is_empty() && !rest.starts_with('-'))) || short)
 }
 
-/// Clones a repository into a new folder. As a template (`only_files`) it
-/// brings the last commit without its history, and links become plain files,
-/// so that nothing in it points outside the folder.
-pub fn clone(url: &str, branch: Option<&str>, folder: &Path, only_files: bool) -> AppResult<()> {
+#[derive(Clone, Copy, PartialEq)]
+pub enum CloneAs {
+    Repository,
+    /// The files of the last commit without its history, and links become plain
+    /// files, so that nothing in it points outside the folder.
+    Template,
+}
+
+/// Clones a repository into a new folder.
+pub fn clone(url: &str, branch: Option<&str>, folder: &Path, kind: CloneAs) -> AppResult<()> {
+    let only_files = kind == CloneAs::Template;
     if !clonable(url) {
         return Err(AppError::InvalidArgument("that is not the address of a git repository (https or ssh)".into()));
     }
@@ -172,7 +195,7 @@ pub fn clone(url: &str, branch: Option<&str>, folder: &Path, only_files: bool) -
 /// Git marks its objects read-only, which Windows then refuses to delete.
 fn remove_history(folder: &Path) -> AppResult<()> {
     #[cfg(windows)]
-    #[allow(clippy::permissions_set_readonly_false)]
+    #[allow(clippy::permissions_set_readonly_false, reason = "Windows only: there it is an attribute, not who may write")]
     fn writable(folder: &Path) -> std::io::Result<()> {
         for entry in std::fs::read_dir(folder)? {
             let entry = entry?;
@@ -204,15 +227,23 @@ pub struct RepoInfo {
     pub git_version: Option<String>,
     /// Top-level folder of the repository containing the path, if any.
     pub root: Option<String>,
+    /// Why git does not want to use the repository that is there.
+    pub problem: Option<String>,
 }
 
 pub fn info(path: &Path) -> RepoInfo {
-    let git_version = run(path, &["--version"]).ok().map(|v| v.trim().trim_start_matches("git version ").to_string());
-    let root = git_version
-        .as_ref()
-        .and_then(|_| run(path, &["rev-parse", "--show-toplevel"]).ok())
-        .map(|r| native_separators(r.trim()));
-    RepoInfo { git_version, root }
+    // Not in `path`: when that is gone, git would seem to be missing.
+    let git_version = look(&std::env::temp_dir(), &["--version"]).ok().map(|v| v.trim().trim_start_matches("git version ").to_string());
+    let mut info = RepoInfo { git_version, root: None, problem: None };
+    if info.git_version.is_some() {
+        match look(path, &["rev-parse", "--show-toplevel"]) {
+            Ok(root) => info.root = Some(native_separators(root.trim())),
+            // Mostly there is just no repository; git says so in the person's language.
+            Err(error) if path.ancestors().any(|folder| folder.join(".git").exists()) => info.problem = Some(error.to_string()),
+            Err(_) => {}
+        }
+    }
+    info
 }
 
 /// Folders of packages and build results: large, and what is in them is not the person's own work.
@@ -427,17 +458,25 @@ pub fn discard(root: &Path, tracked: &[String], untracked: &[String]) -> AppResu
     }
     if !untracked.is_empty() {
         let paths: Vec<PathBuf> = untracked.iter().map(PathBuf::from).collect();
-        crate::project::delete(&paths, false)?;
+        crate::project::delete(&paths, crate::project::Delete::ToTrash)?;
     }
     Ok(())
 }
 
-pub fn commit(root: &Path, message: &str, amend: bool, all: bool) -> AppResult<String> {
+#[derive(Clone, Copy, Default)]
+pub struct CommitOptions {
+    /// Changes the last commit instead of making a new one.
+    pub amend: bool,
+    /// With all changed files, staged or not.
+    pub all: bool,
+}
+
+pub fn commit(root: &Path, message: &str, options: CommitOptions) -> AppResult<String> {
     let mut args = vec!["commit", "-m", message];
-    if amend {
+    if options.amend {
         args.push("--amend");
     }
-    if all {
+    if options.all {
         args.push("--all");
     }
     run(root, &args)
@@ -453,7 +492,7 @@ pub struct Branch {
 }
 
 pub fn branches(root: &Path) -> AppResult<Vec<Branch>> {
-    let raw = run(root, &["for-each-ref", "--format=%(HEAD)%00%(refname)%00%(refname:short)%00%(upstream:short)", "refs/heads", "refs/remotes"])?;
+    let raw = look(root, &["for-each-ref", "--format=%(HEAD)%00%(refname)%00%(refname:short)%00%(upstream:short)", "refs/heads", "refs/remotes"])?;
     Ok(raw
         .lines()
         .filter_map(|line| {
@@ -481,7 +520,7 @@ pub fn diff(root: &Path, path: &str, staged: bool) -> AppResult<String> {
     }
     // Untracked: show the whole file as added.
     let rel = relative(root, &[path.to_string()]).remove(0);
-    let out = git_command(root).args(without_own_filters(root)?).args(["diff", "--no-ext-diff", "--no-textconv", "--no-index", "--", "/dev/null", &rel]).output()?;
+    let out = looking_command(root).args(without_own_filters(root)?).args(["diff", "--no-ext-diff", "--no-textconv", "--no-index", "--", "/dev/null", &rel]).output()?;
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
@@ -495,12 +534,17 @@ pub struct Commit {
     pub date: i64,
 }
 
+/// Whether nothing was committed yet on this branch, which is no error.
+fn is_unborn(root: &Path) -> bool {
+    look(root, &["symbolic-ref", "--quiet", "HEAD"]).is_ok_and(|name| look(root, &["rev-parse", "--verify", "--quiet", name.trim()]).is_err())
+}
+
 pub fn log(root: &Path, limit: u32) -> AppResult<Vec<Commit>> {
     let count = format!("-{limit}");
-    let raw = match run(root, &["log", &count, "--format=%H%x00%s%x00%an%x00%at"]) {
+    let raw = match look(root, &["log", &count, "--format=%H%x00%s%x00%an%x00%at"]) {
         Ok(raw) => raw,
-        // No commits yet.
-        Err(_) => return Ok(Vec::new()),
+        Err(_) if is_unborn(root) => return Ok(Vec::new()),
+        Err(error) => return Err(error),
     };
     Ok(raw
         .lines()
@@ -545,11 +589,11 @@ fn parse_file_log(raw: &str) -> Vec<FileCommit> {
 
 /// The commits that changed one file, across renames, newest first.
 pub fn file_log(root: &Path, path: &str, limit: u32) -> AppResult<Vec<FileCommit>> {
-    if run(root, &["rev-parse", "--verify", "HEAD"]).is_err() {
+    if is_unborn(root) {
         return Ok(Vec::new());
     }
     let count = format!("-{}", limit.min(20_000));
-    let raw = with_paths(root, &["log", &count, "--follow", "--name-only", "--format=%x01%H%x00%s%x00%an%x00%at"], &[path.to_string()], run)?;
+    let raw = with_paths(root, &["log", &count, "--follow", "--name-only", "--format=%x01%H%x00%s%x00%an%x00%at"], &[path.to_string()], look)?;
     Ok(parse_file_log(&raw))
 }
 
@@ -564,12 +608,12 @@ fn checked_hash(hash: &str) -> AppResult<&str> {
 
 /// What a commit changed in one file (its path in that commit).
 pub fn commit_diff(root: &Path, hash: &str, path: &str) -> AppResult<String> {
-    run(root, &["show", "--no-ext-diff", "--no-textconv", "--submodule=short", "--format=", "--first-parent", checked_hash(hash)?, "--", path])
+    look(root, &["show", "--no-ext-diff", "--no-textconv", "--submodule=short", "--format=", "--first-parent", checked_hash(hash)?, "--", path])
 }
 
 /// A file as it was in a commit; its path is relative to the repository.
 pub fn show(root: &Path, hash: &str, path: &str) -> AppResult<String> {
-    run(root, &["show", "--no-ext-diff", "--no-textconv", &format!("{}:{path}", checked_hash(hash)?)])
+    look(root, &["show", "--no-ext-diff", "--no-textconv", &format!("{}:{path}", checked_hash(hash)?)])
 }
 
 #[derive(Serialize, Debug, PartialEq, Clone, Default)]
@@ -642,10 +686,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (files, all) = (dir.path().join("only files"), dir.path().join("all"));
         let url = "https://github.com/octocat/Hello-World";
-        clone(url, Some("test"), &files, true).unwrap();
+        clone(url, Some("test"), &files, CloneAs::Template).unwrap();
         assert!(files.join("README").is_file() && !files.join(".git").exists());
-        assert!(clone(url, None, &files, true).is_err());
-        clone(url, None, &all, false).unwrap();
+        assert!(clone(url, None, &files, CloneAs::Template).is_err());
+        clone(url, None, &all, CloneAs::Repository).unwrap();
         assert!(all.join(".git").is_dir());
     }
 
@@ -704,10 +748,10 @@ mod tests {
         }
         let path = root.join("a[1].txt").display().to_string();
         assert!(!diff(root, &path, false).unwrap().contains("a1.txt"));
-        stage(root, &[path.clone()]).unwrap();
+        stage(root, std::slice::from_ref(&path)).unwrap();
         assert_eq!(status(root).unwrap().changes.iter().filter(|c| c.index == 'M').count(), 1);
-        unstage(root, &[path.clone()]).unwrap();
-        discard(root, &[path.clone()], &[]).unwrap();
+        unstage(root, std::slice::from_ref(&path)).unwrap();
+        discard(root, std::slice::from_ref(&path), &[]).unwrap();
         assert!(std::fs::read_to_string(root.join("a[1].txt")).unwrap().starts_with("old"));
         assert_eq!(std::fs::read_to_string(root.join("a1.txt")).unwrap(), "new\n");
         assert_eq!(file_log(root, &path, 5).unwrap().len(), 1);
@@ -760,6 +804,81 @@ mod tests {
         assert!(auto_fetch(root).is_ok());
         git(&["config", "core.sshCommand", "x"]);
         assert!(auto_fetch(root).is_err());
+    }
+
+    #[test]
+    fn a_broken_repository_is_not_an_empty_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = &dir.path().join("r");
+        assert!(info(root).git_version.is_some(), "a folder that is gone does not mean that git is");
+        std::fs::create_dir(root).unwrap();
+        run(root, &["init", "-q"]).unwrap();
+        let path = root.join("a.txt").display().to_string();
+        assert!(log(root, 5).unwrap().is_empty() && file_log(root, &path, 5).unwrap().is_empty());
+        let good = info(root);
+        assert!(good.root.is_some() && good.problem.is_none());
+        // A branch that points at a commit that is not there.
+        let branch = run(root, &["symbolic-ref", "HEAD"]).unwrap();
+        let file = root.join(".git").join(branch.trim());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, format!("{}\n", "1".repeat(40))).unwrap();
+        assert!(log(root, 5).is_err() && file_log(root, &path, 5).is_err());
+        std::fs::write(root.join(".git/config"), "[broken").unwrap();
+        let broken = info(root);
+        assert!(broken.root.is_none() && broken.problem.is_some());
+    }
+
+    /// A repository that says it is a partial clone, with a program of its own for fetching what is missing.
+    #[test]
+    fn looking_fetches_no_missing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let (up, root) = (&dir.path().join("up"), &dir.path().join("r"));
+        std::fs::create_dir(up).unwrap();
+        let git = |args: &[&str]| run(up, &[&["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"], args].concat()).unwrap();
+        git(&["init", "-q"]);
+        git(&["config", "uploadpack.allowFilter", "true"]);
+        std::fs::write(up.join("a.txt"), "one\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-q", "-m", "first"]);
+        let url = format!("file://{}", up.display().to_string().replace('\\', "/"));
+        run(dir.path(), &["clone", "-q", "--filter=blob:none", "--no-checkout", &url, "r"]).unwrap();
+        run(root, &["reset", "-q"]).unwrap();
+        run(root, &["config", "remote.origin.uploadpack", "echo x >> ../ran; git-upload-pack"]).unwrap();
+        std::fs::write(root.join("a.txt"), "changed\r\n").unwrap();
+        let path = root.join("a.txt").display().to_string();
+        let ran = || dir.path().join("ran").exists() || root.join("ran").exists();
+
+        assert_eq!(status(root).unwrap().changes.len(), 1);
+        assert!(diff(root, &path, false).unwrap_err().to_string().contains("partial clone"));
+        let commits = file_log(root, &path, 5).unwrap();
+        assert!(commit_diff(root, &commits[0].hash, "a.txt").is_err() && show(root, &commits[0].hash, "a.txt").is_err());
+        let _ = blame(root, &path);
+        assert!(!ran(), "a program of the repository ran");
+        // The setup is right: without the setting it does run.
+        let _ = run(root, &["diff"]);
+        assert!(ran());
+    }
+
+    #[test]
+    fn automatic_fetching_starts_no_program_for_borrowed_files() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["up", "other", "r"] {
+            let root = &dir.path().join(name);
+            std::fs::create_dir(root).unwrap();
+            run(root, &["init", "-q"]).unwrap();
+            run(root, &["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", name]).unwrap();
+        }
+        let root = &dir.path().join("r");
+        run(root, &["remote", "add", "origin", "../up"]).unwrap();
+        std::fs::write(root.join(".git/objects/info/alternates"), "../../../other/.git/objects\n").unwrap();
+        run(root, &["config", "core.alternateRefsCommand", "echo x >> ../ran; true"]).unwrap();
+        let ran = || dir.path().join("ran").exists() || root.join("ran").exists() || root.join("../other/ran").exists();
+        auto_fetch(root).unwrap();
+        assert!(!ran(), "a program of the repository ran");
+        // The setup is right: the Fetch button does run it.
+        run(&dir.path().join("up"), &["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "more"]).unwrap();
+        run(root, &["fetch", "--all"]).unwrap();
+        assert!(ran());
     }
 
     #[test]

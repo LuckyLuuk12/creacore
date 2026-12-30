@@ -10,10 +10,7 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 
 use crate::error::{AppError, AppResult};
 use crate::project::{self, Entry, ListOptions, ProjectWatcher};
-
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| AppError::Internal(e.to_string()))?
-}
+use crate::util::{blocking, Locked};
 
 #[tauri::command]
 pub async fn fs_list_dir(path: String, options: Option<ListOptions>) -> AppResult<Vec<Entry>> {
@@ -47,16 +44,17 @@ static WALKS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(6);
 async fn walking<T: Send + 'static>(window: WebviewWindow, id: u32, walk: impl FnOnce(&AtomicBool) -> AppResult<T> + Send + 'static) -> AppResult<T> {
     let key = (window.label().to_string(), id);
     let going = Arc::new(AtomicBool::new(true));
-    SEARCHES.lock().unwrap().insert(key.clone(), going.clone());
+    SEARCHES.locked().insert(key.clone(), going.clone());
     let turn = WALKS.acquire().await;
     let result = blocking(move || walk(&going)).await;
     drop(turn);
-    SEARCHES.lock().unwrap().remove(&key);
+    SEARCHES.locked().remove(&key);
     result
 }
 
 /// Streams files with one of `extensions` as they are found (`project::find_files`). True when there were more than `limit`.
 #[tauri::command]
+#[allow(clippy::too_many_arguments, reason = "they are the names the page sends")]
 pub async fn fs_find_files(
     window: WebviewWindow,
     root: String,
@@ -77,7 +75,7 @@ pub async fn fs_find_files(
 
 #[tauri::command]
 pub fn fs_find_stop(window: WebviewWindow, id: u32) {
-    if let Some(going) = SEARCHES.lock().unwrap().get(&(window.label().to_string(), id)) {
+    if let Some(going) = SEARCHES.locked().get(&(window.label().to_string(), id)) {
         going.store(false, Ordering::Relaxed);
     }
 }
@@ -110,7 +108,7 @@ pub async fn archive_extract(path: String, to: String) -> AppResult<()> {
         if Path::new(&to).exists() {
             return Err(AppError::InvalidArgument(format!("{to} already exists")));
         }
-        project::archive::extract(Path::new(&path), "", Path::new(&to))
+        project::archive::extract(Path::new(&path), "", Path::new(&to), project::archive::Uncopyable::LeaveOut)
     })
     .await
 }
@@ -132,7 +130,8 @@ pub async fn fs_copy(from: String, to: String) -> AppResult<String> {
 
 #[tauri::command]
 pub async fn fs_delete(paths: Vec<String>, permanent: bool) -> AppResult<()> {
-    blocking(move || project::delete(&paths.iter().map(PathBuf::from).collect::<Vec<_>>(), permanent)).await
+    let how = if permanent { project::Delete::Forever } else { project::Delete::ToTrash };
+    blocking(move || project::delete(&paths.iter().map(PathBuf::from).collect::<Vec<_>>(), how)).await
 }
 
 #[tauri::command]

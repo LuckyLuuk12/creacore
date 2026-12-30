@@ -1,9 +1,7 @@
 //! Places for the file explorer: the user's standard folders (Desktop,
 //! Downloads, ...) and the drives or volumes with their free space.
 
-use std::path::PathBuf;
-#[cfg(unix)]
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 #[cfg(not(target_os = "android"))]
@@ -98,8 +96,9 @@ fn standard_folders<R: Runtime>(_app: &AppHandle<R>) -> Vec<Place> {
 #[cfg(windows)]
 fn drives() -> Vec<Drive> {
     use windows::core::PCWSTR;
-    use windows::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW};
+    use windows::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives, GetVolumeInformationW};
 
+    // SAFETY: takes nothing and returns a number.
     let mask = unsafe { GetLogicalDrives() };
     let mut out = Vec::new();
     for i in 0..26u32 {
@@ -111,6 +110,7 @@ fn drives() -> Vec<Drive> {
         let wide: Vec<u16> = root.encode_utf16().chain(Some(0)).collect();
         let root_w = PCWSTR(wide.as_ptr());
         // DRIVE_REMOVABLE 2, DRIVE_FIXED 3, DRIVE_REMOTE 4, DRIVE_CDROM 5.
+        // SAFETY: `wide` ends with a zero and lives until the end of this round, as in the calls below.
         let kind = match unsafe { GetDriveTypeW(root_w) } {
             2 => "removable",
             3 => "fixed",
@@ -119,10 +119,10 @@ fn drives() -> Vec<Drive> {
             _ => "other",
         };
         let mut label = [0u16; 261];
+        // SAFETY: `root_w` as above; `label` is passed as a slice, with its length.
         let has_label = unsafe { GetVolumeInformationW(root_w, Some(&mut label), None, None, None, None) }.is_ok();
         let label = if has_label { String::from_utf16_lossy(&label[..label.iter().position(|&c| c == 0).unwrap_or(0)]) } else { String::new() };
-        let (mut free, mut total) = (0u64, 0u64);
-        let sized = unsafe { GetDiskFreeSpaceExW(root_w, Some(&mut free), Some(&mut total), None) }.is_ok();
+        let (total, free) = space(Path::new(&root));
         let fallback = match kind {
             "removable" => "USB Drive",
             "network" => "Network Drive",
@@ -130,16 +130,33 @@ fn drives() -> Vec<Drive> {
             _ => "Local Disk",
         };
         let name = format!("{} ({letter}:)", if label.is_empty() { fallback } else { &label });
-        out.push(Drive { name, path: root, kind, total: sized.then_some(total), free: sized.then_some(free) });
+        out.push(Drive { name, path: root, kind, total, free });
     }
     out
 }
 
+/// Size and free bytes of the disk that a folder is on.
+#[cfg(windows)]
+pub fn space(folder: &Path) -> (Option<u64>, Option<u64>) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    // With a backslash at the end, which network folders need.
+    let wide: Vec<u16> = folder.join("").as_os_str().encode_wide().chain(Some(0)).collect();
+    let (mut free, mut total) = (0u64, 0u64);
+    // SAFETY: `wide` ends with a zero; it and both numbers outlive the call.
+    let sized = unsafe { GetDiskFreeSpaceExW(windows::core::PCWSTR(wide.as_ptr()), Some(&mut free), Some(&mut total), None) }.is_ok();
+    (sized.then_some(total), sized.then_some(free))
+}
+
+/// Size and free bytes of the disk that a folder is on.
 #[cfg(unix)]
-fn space(path: &Path) -> (Option<u64>, Option<u64>) {
+pub fn space(path: &Path) -> (Option<u64>, Option<u64>) {
     use std::os::unix::ffi::OsStrExt;
     let Ok(c) = std::ffi::CString::new(path.as_os_str().as_bytes()) else { return (None, None) };
+    // SAFETY: a struct of numbers, for which zero is a value.
     let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` ends with a zero, and `stat` is ours to fill.
     if unsafe { libc::statvfs(c.as_ptr(), &mut stat) } != 0 {
         return (None, None);
     }

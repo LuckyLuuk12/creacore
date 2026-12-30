@@ -37,7 +37,8 @@ use super::fs_api;
 use super::identity::{device_id, from_hex, to_hex, Identity};
 use super::transfer::{self, Incoming, Offered};
 use super::webrtc;
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, AtPath};
+use crate::util::Locked;
 
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const DIAL_TIMEOUT: Duration = Duration::from_secs(4);
@@ -135,14 +136,28 @@ struct Conn {
 }
 
 impl Conn {
+    /// Keeps the tasks of this connection, or stops them when it was closed
+    /// before they could be handed over. Says whether it is still open.
+    fn run(&self, started: impl IntoIterator<Item = JoinHandle<()>>) -> bool {
+        let mut tasks = self.tasks.locked();
+        tasks.extend(started);
+        let open = !self.closed.load(Ordering::SeqCst);
+        if !open {
+            for task in tasks.drain(..) {
+                task.abort();
+            }
+        }
+        open
+    }
+
     fn close(&self) {
         if self.closed.swap(true, Ordering::SeqCst) {
             return;
         }
-        for task in self.tasks.lock().unwrap().drain(..) {
+        for task in self.tasks.locked().drain(..) {
             task.abort();
         }
-        for (_, waiter) in self.pending.lock().unwrap().drain() {
+        for (_, waiter) in self.pending.locked().drain() {
             let _ = waiter.send(Err("the device disconnected".into()));
         }
     }
@@ -164,14 +179,23 @@ fn halves<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(stream: S) -> (Rea
     (Box::new(read), Box::new(write))
 }
 
+/// An accepted offer. Whose it is can be read while a piece is being written.
+struct Arriving {
+    peer_id: String,
+    files: Arc<Mutex<Incoming>>,
+}
+
 struct Inner {
     dir: PathBuf,
     /// CreaCore's own folders: never reachable by other devices (`fs_api::Scope`).
     protected: Vec<PathBuf>,
     identity: Identity,
+    /// Why sync cannot be used until CreaCore starts again; then `identity` is not the real one.
+    problem: Option<String>,
     /// For connections from browsers; `None` if it could not be made.
     webrtc_cert: Option<str0m::config::DtlsCert>,
     config: Mutex<NetConfig>,
+    saving: Mutex<()>,
     emit: Emit,
     listener: Mutex<Option<ListenerState>>,
     reconnect: Mutex<Option<JoinHandle<()>>>,
@@ -186,7 +210,7 @@ struct Inner {
     /// Downloads and Pictures of this system.
     folders: Mutex<(PathBuf, PathBuf)>,
     /// Accepted offers that are still arriving, by their id.
-    incoming: Mutex<HashMap<u64, Arc<Mutex<Incoming>>>>,
+    incoming: Mutex<HashMap<u64, Arriving>>,
     starting: tokio::sync::Mutex<()>,
     /// Ids of the sends running here; taking one out stops it.
     sending: Mutex<HashSet<u64>>,
@@ -312,9 +336,17 @@ impl NetService {
     /// `protected`: CreaCore's own folders (config, data, cache, logs), which
     /// no shared folder exposes.
     pub fn new(dir: PathBuf, protected: &[PathBuf], emit: Emit) -> AppResult<Self> {
-        let identity = Identity::load_or_create(&dir)?;
+        // Sync is off for most people: a file that cannot be read must not keep the app from starting.
+        let (identity, mut problem) = match Identity::load_or_create(&dir) {
+            Ok(identity) => (identity, None),
+            Err(error) => {
+                log::error!("the device key cannot be read, sync stays off: {error}");
+                (Identity::generate()?, Some(format!("the device key cannot be read ({error}); start CreaCore again")))
+            }
+        };
         let webrtc_cert = webrtc::load_or_create_cert(&dir).ok();
         let mut config = NetConfig::load(&dir);
+        problem = problem.or_else(|| config.problem());
         if config.device_name.trim().is_empty() {
             config.device_name = default_name();
         }
@@ -323,8 +355,10 @@ impl NetService {
                 protected: protected.iter().chain(std::iter::once(&dir)).map(|p| fs_api::protect(p)).collect(),
                 dir,
                 identity,
+                problem,
                 webrtc_cert,
                 config: Mutex::new(config),
+                saving: Mutex::new(()),
                 emit,
                 listener: Mutex::new(None),
                 reconnect: Mutex::new(None),
@@ -345,7 +379,7 @@ impl NetService {
 
     #[cfg(test)]
     pub(crate) fn peer_key(&self, id: &str) -> Option<[u8; 32]> {
-        self.inner.config.lock().unwrap().peer(id).and_then(|p| from_hex(&p.public_key))
+        self.inner.config.locked().peer(id).and_then(|p| from_hex(&p.public_key))
     }
 
     pub fn device_id(&self) -> String {
@@ -356,15 +390,26 @@ impl NetService {
         (self.inner.emit)(CHANGED_EVENT, Value::Null);
     }
 
+    /// Written without holding the settings, which the connections need. One
+    /// at a time, so that the latest settings are the ones that stay.
     fn save(&self) -> AppResult<()> {
-        self.inner.config.lock().unwrap().save(&self.inner.dir)
+        let _saving = self.inner.saving.locked();
+        let config = self.inner.config.locked().clone();
+        config.save(&self.inner.dir)
+    }
+
+    fn usable(&self) -> AppResult<()> {
+        match &self.inner.problem {
+            Some(problem) => Err(AppError::Command(format!("sync is not available: {problem}"))),
+            None => Ok(()),
+        }
     }
 
     pub fn status(&self) -> NetStatus {
-        let config = self.inner.config.lock().unwrap().clone();
-        let conns = self.inner.conns.lock().unwrap();
-        let listener = self.inner.listener.lock().unwrap();
-        let invite = self.inner.invite.lock().unwrap();
+        let config = self.inner.config.locked().clone();
+        let conns = self.inner.conns.locked();
+        let listener = self.inner.listener.locked();
+        let invite = self.inner.invite.locked();
         NetStatus {
             enabled: config.enabled,
             listening: listener.is_some(),
@@ -390,7 +435,7 @@ impl NetService {
                         allow_write: p.allow_write,
                         clipboard: p.clipboard,
                         allow_backup: p.allow_backup,
-                        remote: conn.map(|c| c.remote.lock().unwrap().clone()).unwrap_or_default(),
+                        remote: conn.map(|c| c.remote.locked().clone()).unwrap_or_default(),
                     }
                 })
                 .collect(),
@@ -402,7 +447,8 @@ impl NetService {
 
     /// Turns the network on (listening and reconnecting) or off (everything closed).
     pub async fn set_enabled(&self, enabled: bool) -> AppResult<()> {
-        self.inner.config.lock().unwrap().enabled = enabled;
+        self.usable()?;
+        self.inner.config.locked().enabled = enabled;
         self.save()?;
         if enabled {
             self.start().await?;
@@ -417,10 +463,11 @@ impl NetService {
     pub async fn start(&self) -> AppResult<()> {
         // One at a time: two starts would leave a listener that nothing can close.
         let _starting = self.inner.starting.lock().await;
-        if !self.inner.config.lock().unwrap().enabled || self.inner.listener.lock().unwrap().is_some() {
+        if !self.inner.config.locked().enabled || self.inner.listener.locked().is_some() {
             return Ok(());
         }
-        let port = self.inner.config.lock().unwrap().port;
+        self.usable()?;
+        let port = self.inner.config.locked().port;
         let this = self.clone();
         let listener = tauri::async_runtime::spawn(async move {
             match TcpListener::bind(("0.0.0.0", port)).await {
@@ -432,21 +479,21 @@ impl NetService {
         .map_err(|e| AppError::Internal(e.to_string()))??;
         let bound = listener.local_addr()?.port();
         if bound != port {
-            this.inner.config.lock().unwrap().port = bound;
+            this.inner.config.locked().port = bound;
             this.save()?;
         }
         let accept = this.clone();
         let task = tauri::async_runtime::spawn(async move { accept.accept_loop(listener).await });
         let webrtc = self.start_webrtc(bound).await;
         // Turned off in the meantime.
-        if !self.inner.config.lock().unwrap().enabled {
+        if !self.inner.config.locked().enabled {
             task.abort();
             if let Some(webrtc) = webrtc {
                 webrtc.abort();
             }
             return Ok(());
         }
-        *self.inner.listener.lock().unwrap() = Some(ListenerState { port: bound, task, webrtc });
+        *self.inner.listener.locked() = Some(ListenerState { port: bound, task, webrtc });
         let again = self.clone();
         let reconnect = tauri::async_runtime::spawn(async move {
             loop {
@@ -454,7 +501,7 @@ impl NetService {
                 tokio::time::sleep(RECONNECT_EVERY).await;
             }
         });
-        *self.inner.reconnect.lock().unwrap() = Some(reconnect);
+        *self.inner.reconnect.locked() = Some(reconnect);
         Ok(())
     }
 
@@ -481,21 +528,21 @@ impl NetService {
 
     /// Closes everything: listener, connections, invitation and open questions.
     pub fn stop(&self) {
-        if let Some(l) = self.inner.listener.lock().unwrap().take() {
+        if let Some(l) = self.inner.listener.locked().take() {
             l.task.abort();
             if let Some(webrtc) = l.webrtc {
                 webrtc.abort();
             }
         }
-        if let Some(r) = self.inner.reconnect.lock().unwrap().take() {
+        if let Some(r) = self.inner.reconnect.locked().take() {
             r.abort();
         }
-        let conns: Vec<_> = self.inner.conns.lock().unwrap().drain().map(|(_, c)| c).collect();
+        let conns: Vec<_> = self.inner.conns.locked().drain().map(|(_, c)| c).collect();
         for conn in conns {
             conn.close();
         }
-        *self.inner.invite.lock().unwrap() = None;
-        self.inner.prompts.lock().unwrap().clear();
+        *self.inner.invite.locked() = None;
+        self.inner.prompts.locked().clear();
         self.changed();
     }
 
@@ -506,7 +553,7 @@ impl NetService {
         if name.is_empty() || name.len() > 64 {
             return Err(AppError::InvalidArgument("enter a name of up to 64 characters".into()));
         }
-        self.inner.config.lock().unwrap().device_name = name.into();
+        self.inner.config.locked().device_name = name.into();
         self.save()?;
         self.changed();
         Ok(())
@@ -525,7 +572,7 @@ impl NetService {
             return Err(AppError::InvalidArgument("CreaCore's own folders cannot be shared".into()));
         }
         {
-            let mut config = self.inner.config.lock().unwrap();
+            let mut config = self.inner.config.locked();
             if config.shares.iter().any(|s| s.name.eq_ignore_ascii_case(name)) {
                 return Err(AppError::InvalidArgument("a shared folder has that name already".into()));
             }
@@ -538,7 +585,7 @@ impl NetService {
     }
 
     pub fn remove_share(&self, name: &str) -> AppResult<()> {
-        self.inner.config.lock().unwrap().shares.retain(|s| s.name != name);
+        self.inner.config.locked().shares.retain(|s| s.name != name);
         self.save()?;
         self.broadcast_access();
         self.changed();
@@ -548,7 +595,7 @@ impl NetService {
     /// Changes what a paired device may do here; takes effect on its next request.
     pub fn set_peer_access(&self, id: &str, allow_read: bool, allow_write: bool) -> AppResult<()> {
         {
-            let mut config = self.inner.config.lock().unwrap();
+            let mut config = self.inner.config.locked();
             let peer = config.peer_mut(id).ok_or_else(|| AppError::InvalidArgument("unknown device".into()))?;
             peer.allow_read = allow_read || allow_write;
             peer.allow_write = allow_write;
@@ -561,11 +608,11 @@ impl NetService {
 
     /// Downloads and Pictures of this system, for received files and photo backups.
     pub fn set_folders(&self, downloads: PathBuf, pictures: PathBuf) {
-        *self.inner.folders.lock().unwrap() = (downloads, pictures);
+        *self.inner.folders.locked() = (downloads, pictures);
     }
 
     fn receive_folder(&self, config: &NetConfig) -> PathBuf {
-        config.receive_folder.as_ref().map(PathBuf::from).unwrap_or_else(|| self.inner.folders.lock().unwrap().0.clone())
+        config.receive_folder.as_ref().map(PathBuf::from).unwrap_or_else(|| self.inner.folders.locked().0.clone())
     }
 
     pub fn set_receive_folder(&self, path: Option<String>) -> AppResult<()> {
@@ -575,7 +622,7 @@ impl NetService {
                 return Err(AppError::InvalidArgument("files cannot be received in that folder".into()));
             }
         }
-        self.inner.config.lock().unwrap().receive_folder = path;
+        self.inner.config.locked().receive_folder = path;
         self.save()?;
         self.changed();
         Ok(())
@@ -583,7 +630,7 @@ impl NetService {
 
     pub fn set_peer_options(&self, id: &str, clipboard: bool, allow_backup: bool) -> AppResult<()> {
         {
-            let mut config = self.inner.config.lock().unwrap();
+            let mut config = self.inner.config.locked();
             let peer = config.peer_mut(id).ok_or_else(|| AppError::InvalidArgument("unknown device".into()))?;
             peer.clipboard = clipboard;
             peer.allow_backup = allow_backup;
@@ -601,7 +648,7 @@ impl NetService {
         if text.is_empty() || text.len() > MAX_CLIPBOARD {
             return;
         }
-        let peers: Vec<String> = self.inner.config.lock().unwrap().peers.iter().filter(|p| p.clipboard).map(|p| p.id.clone()).collect();
+        let peers: Vec<String> = self.inner.config.locked().peers.iter().filter(|p| p.clipboard).map(|p| p.id.clone()).collect();
         for id in peers {
             let this = self.clone();
             let text = text.clone();
@@ -612,7 +659,7 @@ impl NetService {
     }
 
     pub fn cancel_send(&self, transfer: u64) {
-        self.inner.sending.lock().unwrap().remove(&transfer);
+        self.inner.sending.locked().remove(&transfer);
     }
 
     /// Offers files to a device and sends those it wants. `transfer` names
@@ -620,7 +667,7 @@ impl NetService {
     pub async fn send_files(&self, peer_id: &str, paths: &[PathBuf], backup: bool, transfer: u64) -> AppResult<SendResult> {
         let mut files = Vec::new();
         for path in paths {
-            let meta = std::fs::metadata(path)?;
+            let meta = tokio::fs::metadata(path).await.at(path)?;
             if !meta.is_file() {
                 return Err(AppError::InvalidArgument("only files can be sent, not folders".into()));
             }
@@ -628,9 +675,9 @@ impl NetService {
             files.push(Offered { name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), size: meta.len(), modified });
         }
         transfer::check_offer(&files)?;
-        self.inner.sending.lock().unwrap().insert(transfer);
+        self.inner.sending.locked().insert(transfer);
         let result = self.send_offered(peer_id, paths, &files, backup, transfer).await;
-        self.inner.sending.lock().unwrap().remove(&transfer);
+        self.inner.sending.locked().remove(&transfer);
         result
     }
 
@@ -641,7 +688,7 @@ impl NetService {
             return Ok(result);
         }
         let id = reply["id"].as_u64().ok_or_else(|| AppError::Command("malformed answer from the other device".into()))?;
-        let wanted: Vec<usize> = reply["wanted"].as_array().map(|a| a.iter().filter_map(Value::as_u64).map(|i| i as usize).filter(|i| *i < files.len()).collect()).unwrap_or_default();
+        let wanted = wanted_files(&reply["wanted"], files.len());
         result.already = files.len() - wanted.len();
         let total: u64 = wanted.iter().map(|i| files[*i].size).sum();
         let mut sent = 0u64;
@@ -654,7 +701,7 @@ impl NetService {
                 }
                 Err(e) => {
                     // A lost connection fails the rest too.
-                    if !self.inner.conns.lock().unwrap().contains_key(peer_id) {
+                    if !self.inner.conns.locked().contains_key(peer_id) {
                         return Err(e);
                     }
                     result.failed.push(files[index].name.clone());
@@ -666,13 +713,13 @@ impl NetService {
     }
 
     /// False when it was cancelled.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments, reason = "a step of `send_files`, with its state")]
     async fn send_file(&self, peer_id: &str, id: u64, index: usize, path: &std::path::Path, offered: &Offered, transfer: u64, sent: &mut u64, total: u64) -> AppResult<bool> {
         use tokio::io::AsyncReadExt;
         let mut file = tokio::fs::File::open(path).await?;
         let mut left = offered.size;
         loop {
-            if !self.inner.sending.lock().unwrap().contains(&transfer) {
+            if !self.inner.sending.locked().contains(&transfer) {
                 return Ok(false);
             }
             let mut piece = vec![0u8; left.min(transfer::PIECE as u64) as usize];
@@ -696,9 +743,9 @@ impl NetService {
         let backup = p.get("backup").and_then(Value::as_bool).unwrap_or(false);
         // Forgotten ones make room; a device has two at once at most.
         let mine = {
-            let mut incoming = self.inner.incoming.lock().unwrap();
-            incoming.retain(|_, i| i.try_lock().map_or(true, |i| i.last.elapsed() < transfer::SILENCE));
-            incoming.values().filter(|i| i.try_lock().map_or(true, |i| i.peer_id == peer.id)).count()
+            let mut incoming = self.inner.incoming.locked();
+            incoming.retain(|_, i| i.files.try_lock().map_or(true, |i| i.last.elapsed() < transfer::SILENCE));
+            incoming.values().filter(|i| i.peer_id == peer.id).count()
         };
         if mine >= 2 {
             return Err(AppError::Command("other files are still being sent".into()));
@@ -706,7 +753,7 @@ impl NetService {
         if !(backup && peer.allow_backup) {
             let key = format!("send:{}", peer.id);
             {
-                let mut asking = self.inner.asking.lock().unwrap();
+                let mut asking = self.inner.asking.locked();
                 // One question at a time; after a no, half a minute of rest.
                 if asking.get(&key).is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
                     return Err(AppError::Command("wait a moment before asking again".into()));
@@ -719,7 +766,7 @@ impl NetService {
                 .await;
             let accepted = answer.is_some_and(|a| a.accept);
             {
-                let mut asking = self.inner.asking.lock().unwrap();
+                let mut asking = self.inner.asking.locked();
                 if accepted { asking.remove(&key) } else { asking.insert(key, Instant::now()) };
             }
             if !accepted {
@@ -727,7 +774,7 @@ impl NetService {
             }
             if backup {
                 // Only this: other options may have changed while the question was open.
-                if let Some(p) = self.inner.config.lock().unwrap().peer_mut(&peer.id) {
+                if let Some(p) = self.inner.config.locked().peer_mut(&peer.id) {
                     p.allow_backup = true;
                 }
                 self.save()?;
@@ -735,17 +782,16 @@ impl NetService {
             }
         }
         let folder = if backup {
-            self.inner.folders.lock().unwrap().1.join("CreaCore Backup").join(transfer::safe_name(&peer.name))
+            self.inner.folders.locked().1.join("CreaCore Backup").join(transfer::safe_name(&peer.name))
         } else {
-            let config = self.inner.config.lock().unwrap().clone();
+            let config = self.inner.config.locked().clone();
             self.receive_folder(&config)
         };
-        let peer_id = peer.id.clone();
-        let incoming = tauri::async_runtime::spawn_blocking(move || Incoming::new(&peer_id, folder, files, backup)).await.map_err(|e| AppError::Internal(e.to_string()))??;
+        let incoming = tauri::async_runtime::spawn_blocking(move || Incoming::new(folder, files, backup)).await.map_err(|e| AppError::Internal(e.to_string()))??;
         let wanted = incoming.wanted();
         let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst);
         if !wanted.is_empty() {
-            self.inner.incoming.lock().unwrap().insert(id, Arc::new(Mutex::new(incoming)));
+            self.inner.incoming.locked().insert(id, Arriving { peer_id: peer.id.clone(), files: Arc::new(Mutex::new(incoming)) });
         }
         Ok(json!({ "accepted": true, "id": id, "wanted": wanted }))
     }
@@ -753,14 +799,14 @@ impl NetService {
     /// An accepted offer of this device; another device's id says nothing.
     fn incoming_of(&self, peer: &Peer, p: &Value) -> AppResult<(u64, Arc<Mutex<Incoming>>)> {
         let id = p.get("id").and_then(Value::as_u64).ok_or_else(|| AppError::InvalidArgument("missing id".into()))?;
-        let found = self.inner.incoming.lock().unwrap().get(&id).cloned();
-        found.filter(|i| i.lock().unwrap().peer_id == peer.id).map(|i| (id, i)).ok_or_else(|| AppError::Command("this transfer is over".into()))
+        let found = self.inner.incoming.locked().get(&id).filter(|i| i.peer_id == peer.id).map(|i| i.files.clone());
+        found.map(|i| (id, i)).ok_or_else(|| AppError::Command("this transfer is over".into()))
     }
 
     fn receive_done(&self, peer: &Peer, p: &Value) -> AppResult<Value> {
         let Ok((id, incoming)) = self.incoming_of(peer, p) else { return Ok(Value::Null) };
-        self.inner.incoming.lock().unwrap().remove(&id);
-        let incoming = incoming.lock().unwrap();
+        self.inner.incoming.locked().remove(&id);
+        let incoming = incoming.locked();
         if !incoming.received.is_empty() {
             let paths: Vec<String> = incoming.received.iter().map(|p| p.to_string_lossy().into_owned()).collect();
             (self.inner.emit)(RECEIVED_EVENT, json!({ "peerName": peer.name, "backup": incoming.backup, "paths": paths }));
@@ -769,14 +815,14 @@ impl NetService {
     }
 
     pub fn forget_peer(&self, id: &str) -> AppResult<()> {
-        self.inner.config.lock().unwrap().peers.retain(|p| p.id != id);
+        self.inner.config.locked().peers.retain(|p| p.id != id);
         self.disconnect(id);
-        self.inner.incoming.lock().unwrap().retain(|_, i| i.try_lock().map_or(true, |i| i.peer_id != id));
+        self.inner.incoming.locked().retain(|_, i| i.peer_id != id);
         self.save()
     }
 
     pub fn disconnect(&self, id: &str) {
-        if let Some(conn) = self.inner.conns.lock().unwrap().remove(id) {
+        if let Some(conn) = self.inner.conns.locked().remove(id) {
             conn.close();
         }
         self.changed();
@@ -784,7 +830,7 @@ impl NetService {
 
     /// The user's answer to a question from `PROMPT_EVENT`.
     pub fn answer(&self, prompt: u64, answer: Answer) {
-        if let Some(waiter) = self.inner.prompts.lock().unwrap().remove(&prompt) {
+        if let Some(waiter) = self.inner.prompts.locked().remove(&prompt) {
             let _ = waiter.send(answer);
         }
     }
@@ -792,11 +838,11 @@ impl NetService {
     async fn ask(&self, mut payload: Value) -> Option<Answer> {
         let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
-        self.inner.prompts.lock().unwrap().insert(id, tx);
+        self.inner.prompts.locked().insert(id, tx);
         payload["id"] = json!(id);
         (self.inner.emit)(PROMPT_EVENT, payload);
         let answer = tokio::time::timeout(APPROVAL_TIMEOUT, rx).await.ok().and_then(Result::ok);
-        self.inner.prompts.lock().unwrap().remove(&id);
+        self.inner.prompts.locked().remove(&id);
         (self.inner.emit)(PROMPT_EVENT, json!({ "id": id, "done": true }));
         answer
     }
@@ -804,7 +850,7 @@ impl NetService {
     // ---- access messages ----------------------------------------------------------
 
     fn access_for(&self, peer_id: &str) -> Wire {
-        let config = self.inner.config.lock().unwrap();
+        let config = self.inner.config.locked();
         match config.peer(peer_id) {
             Some(p) if p.allow_read || p.allow_write => Wire::Access {
                 read: true,
@@ -816,14 +862,14 @@ impl NetService {
     }
 
     fn send_access(&self, peer_id: &str) {
-        let conn = self.inner.conns.lock().unwrap().get(peer_id).cloned();
+        let conn = self.inner.conns.locked().get(peer_id).cloned();
         if let Some(conn) = conn {
             let _ = conn.out.try_send(encode(&self.access_for(peer_id)));
         }
     }
 
     fn broadcast_access(&self) {
-        let ids: Vec<String> = self.inner.conns.lock().unwrap().keys().cloned().collect();
+        let ids: Vec<String> = self.inner.conns.locked().keys().cloned().collect();
         for id in ids {
             self.send_access(&id);
         }
@@ -832,7 +878,7 @@ impl NetService {
     // ---- failures and limits ----------------------------------------------------------
 
     fn blocked(&self, ip: IpAddr) -> bool {
-        let mut failures = self.inner.failures.lock().unwrap();
+        let mut failures = self.inner.failures.locked();
         // Forget addresses whose failures are all old, so the table stays small.
         failures.retain(|_, list| {
             list.retain(|t| t.elapsed() < FAILURE_WINDOW);
@@ -842,7 +888,7 @@ impl NetService {
     }
 
     fn failed(&self, ip: IpAddr) {
-        self.inner.failures.lock().unwrap().entry(ip).or_default().push(Instant::now());
+        self.inner.failures.locked().entry(ip).or_default().push(Instant::now());
     }
 
     // ---- listening ----------------------------------------------------------------
@@ -875,7 +921,7 @@ impl NetService {
         let established = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
             let mode = channel::read_mode(&mut stream).await?;
             let psk = if mode == Mode::Pair {
-                let invite = self.inner.invite.lock().unwrap();
+                let invite = self.inner.invite.locked();
                 match invite.as_ref().filter(|i| i.expires > Instant::now()) {
                     Some(i) => Some(i.secret),
                     None => return Err(AppError::Command("no pairing invitation is open".into())),
@@ -885,7 +931,7 @@ impl NetService {
             };
             let result = channel::respond(&mut stream, mode, &private, psk.as_ref()).await;
             if mode == Mode::Pair {
-                let mut invite = self.inner.invite.lock().unwrap();
+                let mut invite = self.inner.invite.locked();
                 match &result {
                     // Used once: nobody else can pair with the same invitation. Two handshakes
                     // that ran at the same time: only the first to finish keeps it.
@@ -910,7 +956,7 @@ impl NetService {
         let peer_key = to_hex(&established.remote_static);
         match mode {
             Mode::Connect => {
-                let known = self.inner.config.lock().unwrap().peers.iter().any(|p| p.public_key == peer_key);
+                let known = self.inner.config.locked().peers.iter().any(|p| p.public_key == peer_key);
                 if !known {
                     return Err(AppError::Command("unknown device".into()));
                 }
@@ -942,13 +988,10 @@ impl NetService {
                 "platform": clean_platform(&platform),
                 "code": code,
             }))
-            .await;
-        let accepted = answer.is_some_and(|a| a.accept);
-        channel::send(&mut write, &transport, &encode(&Wire::Paired { accepted })).await?;
-        if !accepted {
-            return Ok(());
-        }
-        let answer = answer.unwrap();
+            .await
+            .filter(|answer| answer.accept);
+        channel::send(&mut write, &transport, &encode(&Wire::Paired { accepted: answer.is_some() })).await?;
+        let Some(answer) = answer else { return Ok(()) };
         let addresses = port.map(|p| vec![SocketAddr::new(address.ip(), p).to_string()]).unwrap_or_default();
         self.remember(Peer {
             id: peer_id.clone(),
@@ -962,13 +1005,13 @@ impl NetService {
             allow_backup: false,
             paired_at: now_ms(),
         })?;
-        self.start_session(read, write, transport, peer_id, Some(address), false).await;
+        self.start_session(read, write, transport, peer_id, false).await;
         Ok(())
     }
 
     pub(crate) fn remember(&self, peer: Peer) -> AppResult<()> {
         {
-            let mut config = self.inner.config.lock().unwrap();
+            let mut config = self.inner.config.locked();
             config.peers.retain(|p| p.id != peer.id);
             config.peers.push(peer);
         }
@@ -978,11 +1021,11 @@ impl NetService {
     }
 
     fn hello(&self) -> Wire {
-        let config = self.inner.config.lock().unwrap();
+        let config = self.inner.config.locked();
         Wire::Hello {
             name: config.device_name.clone(),
             platform: std::env::consts::OS.into(),
-            port: self.inner.listener.lock().unwrap().as_ref().map(|l| l.port),
+            port: self.inner.listener.locked().as_ref().map(|l| l.port),
             addresses: local_addresses(),
         }
     }
@@ -994,18 +1037,17 @@ impl NetService {
         let port = self
             .inner
             .listener
-            .lock()
-            .unwrap()
+            .locked()
             .as_ref()
             .map(|l| l.port)
             .ok_or_else(|| AppError::Command("turn on sync first".into()))?;
         let secret = random32();
         let expires_at = now_ms() + INVITE_LIFETIME.as_millis() as u64;
-        *self.inner.invite.lock().unwrap() = Some(Invite { secret, expires: Instant::now() + INVITE_LIFETIME, expires_at, failures: 0 });
+        *self.inner.invite.locked() = Some(Invite { secret, expires: Instant::now() + INVITE_LIFETIME, expires_at, failures: 0 });
         let code = InviteCode {
             v: 1,
             id: self.device_id(),
-            name: self.inner.config.lock().unwrap().device_name.clone(),
+            name: self.inner.config.locked().device_name.clone(),
             k: to_hex(&self.inner.identity.public),
             a: local_addresses(),
             p: port,
@@ -1018,11 +1060,11 @@ impl NetService {
     }
 
     fn status_web(&self) -> bool {
-        self.inner.listener.lock().unwrap().as_ref().is_some_and(|l| l.webrtc.is_some())
+        self.inner.listener.locked().as_ref().is_some_and(|l| l.webrtc.is_some())
     }
 
     pub fn cancel_invite(&self) {
-        *self.inner.invite.lock().unwrap() = None;
+        *self.inner.invite.locked() = None;
         self.changed();
     }
 
@@ -1035,9 +1077,10 @@ impl NetService {
     /// Pairs with the device that made `code`. Waits for its user's approval.
     /// `allow_read`/`allow_write` are what that device may then do here.
     pub async fn pair(&self, code: &str, allow_read: bool, allow_write: bool) -> AppResult<String> {
-        if !self.inner.config.lock().unwrap().enabled {
+        if !self.inner.config.locked().enabled {
             return Err(AppError::Command("turn on sync first".into()));
         }
+        self.usable()?;
         let code = parse_invite(code)?;
         let this = self.clone();
         tauri::async_runtime::spawn(async move { this.pair_inner(code, allow_read, allow_write).await })
@@ -1098,19 +1141,22 @@ impl NetService {
             allow_backup: false,
             paired_at: now_ms(),
         })?;
-        self.start_session(read, write, transport, peer_id.clone(), Some(address), true).await;
+        self.start_session(read, write, transport, peer_id.clone(), true).await;
         Ok(peer_id)
     }
 
     // ---- dialing paired devices ---------------------------------------------------------
 
+    /// Paired devices without a connection. Never holds both locks: `start_session` takes them the other way around.
+    fn unconnected(&self) -> Vec<Peer> {
+        let mut peers = self.inner.config.locked().peers.clone();
+        let conns = self.inner.conns.locked();
+        peers.retain(|p| !conns.contains_key(&p.id) && !p.addresses.is_empty());
+        peers
+    }
+
     async fn reconnect_all(&self) {
-        let peers: Vec<Peer> = {
-            let config = self.inner.config.lock().unwrap();
-            let conns = self.inner.conns.lock().unwrap();
-            config.peers.iter().filter(|p| !conns.contains_key(&p.id) && !p.addresses.is_empty()).cloned().collect()
-        };
-        for peer in peers {
+        for peer in self.unconnected() {
             let this = self.clone();
             tauri::async_runtime::spawn(async move {
                 let _ = this.dial(peer).await;
@@ -1120,12 +1166,13 @@ impl NetService {
 
     /// Connects to a paired device now.
     pub async fn connect(&self, id: &str) -> AppResult<()> {
-        let peer = self.inner.config.lock().unwrap().peer(id).cloned().ok_or_else(|| AppError::InvalidArgument("unknown device".into()))?;
+        let peer = self.inner.config.locked().peer(id).cloned().ok_or_else(|| AppError::InvalidArgument("unknown device".into()))?;
         let this = self.clone();
         tauri::async_runtime::spawn(async move { this.dial(peer).await }).await.map_err(|e| AppError::Internal(e.to_string()))?
     }
 
     async fn dial(&self, peer: Peer) -> AppResult<()> {
+        self.usable()?;
         let expected: [u8; 32] = from_hex(&peer.public_key).ok_or_else(|| AppError::Internal("bad stored key".into()))?;
         let addresses: Vec<SocketAddr> = peer.addresses.iter().filter_map(|a| a.parse().ok()).collect();
         let (mut stream, address) = dial_any(&addresses).await?;
@@ -1158,7 +1205,7 @@ impl NetService {
         }
         // Keep the device's name and where it listens up to date.
         {
-            let mut config = self.inner.config.lock().unwrap();
+            let mut config = self.inner.config.locked();
             if let Some(peer) = config.peer_mut(&peer_id) {
                 peer.name = clean_name(&name);
                 peer.platform = clean_platform(&platform);
@@ -1171,7 +1218,7 @@ impl NetService {
             }
         }
         let _ = self.save();
-        self.start_session(read, write, transport, peer_id, address, dialed).await;
+        self.start_session(read, write, transport, peer_id, dialed).await;
         Ok(())
     }
 
@@ -1181,7 +1228,6 @@ impl NetService {
         mut write: Writer,
         transport: Transport,
         peer_id: String,
-        address: Option<SocketAddr>,
         dialed: bool,
     ) {
         let (out, mut outgoing) = mpsc::channel::<Vec<u8>>(64);
@@ -1196,14 +1242,13 @@ impl NetService {
             tasks: Mutex::new(Vec::new()),
             closed: AtomicBool::new(false),
         });
-        let _ = address;
         // Two connections to the same device: both sides keep the one dialed by the smaller id.
         {
-            let mut conns = self.inner.conns.lock().unwrap();
+            let mut conns = self.inner.conns.locked();
             // Turned off while this connection was being made: it does not start.
             // The same for a device that was forgotten in the meantime.
-            let known = self.inner.config.lock().unwrap().peer(&peer_id).is_some();
-            if !known || self.inner.listener.lock().unwrap().is_none() {
+            let known = self.inner.config.locked().peer(&peer_id).is_some();
+            if !known || self.inner.listener.locked().is_none() {
                 drop(conns);
                 conn.close();
                 return;
@@ -1263,12 +1308,12 @@ impl NetService {
                         });
                     }
                     Wire::Res { id, ok, v, e } => {
-                        if let Some(waiter) = reader_conn.pending.lock().unwrap().remove(&id) {
+                        if let Some(waiter) = reader_conn.pending.locked().remove(&id) {
                             let _ = waiter.send(if ok { Ok(v) } else { Err(e) });
                         }
                     }
                     Wire::Access { read, write, shares } => {
-                        *reader_conn.remote.lock().unwrap() = RemoteAccess { read, write, shares };
+                        *reader_conn.remote.locked() = RemoteAccess { read, write, shares };
                         this.changed();
                     }
                     Wire::Ping => {}
@@ -1277,9 +1322,8 @@ impl NetService {
             }
             this.ended(&reader_conn);
         });
-        conn.tasks.lock().unwrap().extend([writer, pinger, reader]);
-        if conn.closed.load(Ordering::SeqCst) {
-            conn.close();
+        if !conn.run([writer, pinger, reader]) {
+            return;
         }
         let _ = conn.out.send(encode(&self.access_for(&peer_id))).await;
         self.changed();
@@ -1287,14 +1331,14 @@ impl NetService {
 
     fn ended(&self, conn: &Arc<Conn>) {
         {
-            let mut conns = self.inner.conns.lock().unwrap();
+            let mut conns = self.inner.conns.locked();
             if conns.get(&conn.peer_id).is_some_and(|c| Arc::ptr_eq(c, conn)) {
                 conns.remove(&conn.peer_id);
             }
         }
         conn.close();
         // Unfinished files from it are given up (their parts are deleted).
-        self.inner.incoming.lock().unwrap().retain(|_, i| i.try_lock().map_or(true, |i| i.peer_id != conn.peer_id));
+        self.inner.incoming.locked().retain(|_, i| i.peer_id != conn.peer_id);
         self.changed();
     }
 
@@ -1305,17 +1349,16 @@ impl NetService {
         let conn = self
             .inner
             .conns
-            .lock()
-            .unwrap()
+            .locked()
             .get(peer_id)
             .cloned()
             .ok_or_else(|| AppError::Command("the device is not connected".into()))?;
         let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
-        conn.pending.lock().unwrap().insert(id, tx);
+        conn.pending.locked().insert(id, tx);
         let message = encode(&Wire::Req { id, m: method.into(), p: params });
         if message.len() > channel::MAX_MESSAGE {
-            conn.pending.lock().unwrap().remove(&id);
+            conn.pending.locked().remove(&id);
             return Err(AppError::InvalidArgument("request too large".into()));
         }
         conn.out.send(message).await.map_err(|_| AppError::Command("the device disconnected".into()))?;
@@ -1325,7 +1368,7 @@ impl NetService {
             Ok(Ok(Err(e))) => Err(AppError::Command(e)),
             Ok(Err(_)) => Err(AppError::Command("the device disconnected".into())),
             Err(_) => {
-                conn.pending.lock().unwrap().remove(&id);
+                conn.pending.locked().remove(&id);
                 Err(AppError::Command("the device did not answer in time".into()))
             }
         }
@@ -1334,7 +1377,7 @@ impl NetService {
     /// A request from a paired device: checked against the access it has now.
     async fn handle_request(&self, peer_id: &str, method: &str, p: Value) -> AppResult<Value> {
         let (peer, shares) = {
-            let config = self.inner.config.lock().unwrap();
+            let config = self.inner.config.locked();
             let peer = config.peer(peer_id).cloned().ok_or_else(|| AppError::Command("this device is no longer paired".into()))?;
             (peer, fs_api::Scope { shares: config.shares.clone(), protected: self.inner.protected.clone() })
         };
@@ -1413,7 +1456,7 @@ impl NetService {
                 let data = base64::engine::general_purpose::STANDARD
                     .decode(str_param(&p, "data")?)
                     .map_err(|_| AppError::InvalidArgument("bad data".into()))?;
-                blocking(Box::new(move || incoming.lock().unwrap().write(index, &data, last).map(|_| Value::Null))).await
+                blocking(Box::new(move || incoming.locked().write(index, &data, last).map(|_| Value::Null))).await
             }
             "send.done" => self.receive_done(&peer, &p),
             "clipboard.set" => {
@@ -1435,16 +1478,17 @@ impl NetService {
             return Ok(json!({ "granted": true }));
         }
         {
-            let mut asking = self.inner.asking.lock().unwrap();
+            let mut asking = self.inner.asking.locked();
             // One question at a time, and not again within a minute of the last.
             if asking.get(&peer.id).is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
                 return Err(AppError::Command("wait a minute before asking again".into()));
             }
-            asking.insert(peer.id.clone(), Instant::now());
+            asking.insert(peer.id.clone(), Instant::now() + APPROVAL_TIMEOUT);
         }
         let answer = self
             .ask(json!({ "kind": "access", "peerId": peer.id, "peerName": peer.name, "platform": peer.platform, "write": write }))
             .await;
+        self.inner.asking.locked().insert(peer.id.clone(), Instant::now());
         let granted = answer.is_some_and(|a| a.accept);
         if granted {
             self.set_peer_access(&peer.id, true, write || peer.allow_write)?;
@@ -1471,6 +1515,15 @@ fn clean_platform(platform: &str) -> String {
     if ok { platform.to_string() } else { "unknown".into() }
 }
 
+/// Which of `count` offered files the other device asks for, each once.
+fn wanted_files(wanted: &Value, count: usize) -> Vec<usize> {
+    let asked = wanted.as_array().into_iter().flatten().filter_map(Value::as_u64);
+    let mut wanted: Vec<usize> = asked.filter_map(|i| usize::try_from(i).ok()).filter(|i| *i < count).collect();
+    wanted.sort_unstable();
+    wanted.dedup();
+    wanted
+}
+
 fn parse_invite(code: &str) -> AppResult<InviteCode> {
     let damaged = || AppError::InvalidArgument("that is not a CreaCore pairing code".into());
     let body = code.trim().strip_prefix(INVITE_PREFIX).ok_or_else(damaged)?;
@@ -1490,4 +1543,102 @@ async fn dial_any(addresses: &[SocketAddr]) -> AppResult<(TcpStream, SocketAddr)
         }
     }
     Err(AppError::Command("cannot reach the device (are both on the same network, with sync turned on?)".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn looking_for_unconnected_devices_holds_one_lock_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = NetService::new(dir.path().join("net"), &[], Arc::new(|_: &str, _: Value| {})).unwrap();
+        // A session that starts holds the connections and then reads the settings.
+        let conns = service.inner.conns.locked();
+        let looking = std::thread::spawn({
+            let service = service.clone();
+            move || service.unconnected().len()
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(service.inner.config.try_lock().is_ok(), "the settings are locked while waiting for the connections");
+        drop(conns);
+        assert_eq!(looking.join().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_connection_closed_while_it_starts_runs_nothing() {
+        let (out, _outgoing) = mpsc::channel(1);
+        let conn = Conn {
+            peer_id: "a".into(),
+            dialer: "a".into(),
+            out,
+            busy: Arc::new(Semaphore::new(1)),
+            pending: Mutex::new(HashMap::new()),
+            remote: Mutex::new(RemoteAccess::default()),
+            tasks: Mutex::new(Vec::new()),
+            closed: AtomicBool::new(false),
+        };
+        let task = || {
+            let alive = Arc::new(());
+            let held = Arc::downgrade(&alive);
+            let handle = tauri::async_runtime::spawn(async move {
+                let _alive = alive;
+                std::future::pending::<()>().await;
+            });
+            (handle, held)
+        };
+        let ends = |held: std::sync::Weak<()>| (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            held.upgrade().is_none()
+        });
+        let (first, first_alive) = task();
+        assert!(conn.run([first]));
+        assert!(first_alive.upgrade().is_some());
+        conn.close();
+        assert!(ends(first_alive));
+        let (late, late_alive) = task();
+        assert!(!conn.run([late]));
+        assert!(ends(late_alive), "a task of a closed connection keeps running");
+    }
+
+    #[test]
+    fn an_unreadable_key_keeps_sync_off_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let net = dir.path().join("net");
+        // A folder in its place stands for a file that cannot be read.
+        std::fs::create_dir_all(net.join("identity.key")).unwrap();
+        let service = NetService::new(net.clone(), &[], Arc::new(|_: &str, _: Value| {})).unwrap();
+        let error = tauri::async_runtime::block_on(service.set_enabled(true)).unwrap_err();
+        assert!(error.to_string().contains("device key"), "{error}");
+        assert!(!service.status().enabled && net.join("identity.key").is_dir());
+    }
+
+    #[test]
+    fn one_access_question_at_a_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = NetService::new(dir.path().join("net"), &[], Arc::new(|_: &str, _: Value| {})).unwrap();
+        let peer: Peer = serde_json::from_value(json!({ "id": "a", "name": "A", "publicKey": "", "addresses": [], "allowRead": false, "allowWrite": false, "pairedAt": 0 })).unwrap();
+        tauri::async_runtime::block_on(async {
+            let first = tokio::spawn({
+                let (service, peer) = (service.clone(), peer.clone());
+                async move { service.access_request(&peer, false).await }
+            });
+            while service.inner.prompts.locked().is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            // More than the minute of rest ahead: as long as the question may stay open.
+            assert!(service.inner.asking.locked()["a"] > Instant::now() + Duration::from_secs(60));
+            assert!(service.access_request(&peer, false).await.is_err());
+            let question = *service.inner.prompts.locked().keys().next().unwrap();
+            service.answer(question, Answer { accept: false, allow_read: false, allow_write: false });
+            assert_eq!(first.await.unwrap().unwrap(), json!({ "granted": false }));
+            assert!(service.inner.asking.locked()["a"] <= Instant::now());
+        });
+    }
+
+    #[test]
+    fn a_file_is_sent_once_however_often_it_is_asked_for() {
+        assert_eq!(wanted_files(&json!([1, 1, 0, 1, 7, -1, "0", 1]), 2), [0, 1]);
+        assert!(wanted_files(&Value::Null, 2).is_empty());
+    }
 }

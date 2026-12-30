@@ -1,6 +1,6 @@
 import type { Application } from '#lib/app/application.svelte.ts';
 import { pickOpenPath, pickSavePath } from '#lib/app/native.ts';
-import { deletePaths, nativeErrorMessage } from '#lib/app/native-project.ts';
+import { deletePaths, nativeErrorMessage, wasCancelled } from '#lib/app/native-project.ts';
 import { basename, dirname, join, stem } from '#lib/core/paths/paths.ts';
 import { isTauri } from '#lib/core/platform/platform.ts';
 import { captionStrip } from './captions';
@@ -112,8 +112,7 @@ export async function makePreviewCopies(app: Application, model: VideoModel, ass
 			}
 		});
 	} catch (error) {
-		const message = nativeErrorMessage(error);
-		if (!/cancel/i.test(message)) app.notifications.error('Could not make a preview copy', message);
+		if (!wasCancelled(error)) app.notifications.error('Could not make a preview copy', nativeErrorMessage(error));
 	}
 }
 
@@ -159,9 +158,8 @@ export async function exportEdit(app: Application, model: VideoModel, ext: strin
 		app.notifications.success(`Exported ${basename(output)}`, output);
 		app.project.notifyChanged([dirname(output)]);
 	} catch (error) {
-		const message = nativeErrorMessage(error);
-		if (message === 'export cancelled') app.notifications.info('Export cancelled');
-		else app.notifications.error('Export failed', message);
+		if (wasCancelled(error)) app.notifications.info('Export cancelled');
+		else app.notifications.error('Export failed', nativeErrorMessage(error));
 	} finally {
 		model.exporting = undefined;
 		if (isTauri()) void deletePaths(made, true).catch(() => {});

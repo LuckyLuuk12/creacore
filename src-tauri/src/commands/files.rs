@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use tauri::Manager;
 
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, AtPath};
 use crate::storage::atomic::write_atomic;
 
 const MAX_TEXT_FILE: u64 = 32 * 1024 * 1024;
@@ -31,7 +31,7 @@ pub(super) fn write_file(path: &Path, bytes: &[u8]) -> AppResult<()> {
     use crate::project::archive;
     match archive::inside(path) {
         Some((file, inner)) => archive::change(&file, &[archive::Change::Bytes(inner, bytes.to_vec())]),
-        None => Ok(write_atomic(path, bytes)?),
+        None => write_atomic(path, bytes).at(path),
     }
 }
 
@@ -253,7 +253,7 @@ fn patch(path: &Path, patches: &[Patch]) -> AppResult<()> {
         return write_file(path, &bytes);
     }
     let size = std::fs::metadata(path)?.len();
-    if patches.iter().any(|p| p.position.checked_add(p.bytes.len() as u64).map_or(true, |end| end > size)) {
+    if patches.iter().any(|p| p.position.checked_add(p.bytes.len() as u64).is_none_or(|end| end > size)) {
         return Err(AppError::InvalidArgument("the file is shorter than it was".into()));
     }
     crate::storage::atomic::replace_with(path, |copy| {

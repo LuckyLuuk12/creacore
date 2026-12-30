@@ -17,6 +17,7 @@ use snow::{HandshakeState, TransportState};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use crate::error::{AppError, AppResult};
+use crate::util::Locked;
 
 pub const NOISE_CONNECT: &str = "Noise_XX_25519_ChaChaPoly_BLAKE2s";
 pub const NOISE_PAIR: &str = "Noise_XXpsk3_25519_ChaChaPoly_BLAKE2s";
@@ -156,7 +157,7 @@ pub async fn send<W: AsyncWrite + Unpin>(w: &mut W, transport: &Transport, messa
     }
     let mut frames = Vec::with_capacity(message.len() / CHUNK + 2);
     {
-        let mut t = transport.lock().unwrap();
+        let mut t = transport.locked();
         let mut buf = vec![0u8; MAX_FRAME];
         let n = t.write_message(&(message.len() as u32).to_be_bytes(), &mut buf).map_err(noise_error)?;
         frames.push(buf[..n].to_vec());
@@ -176,7 +177,7 @@ pub async fn send<W: AsyncWrite + Unpin>(w: &mut W, transport: &Transport, messa
 pub async fn recv<R: AsyncRead + Unpin>(r: &mut R, transport: &Transport) -> AppResult<Vec<u8>> {
     let mut buf = vec![0u8; MAX_FRAME];
     let header = read_frame(r).await?;
-    let n = transport.lock().unwrap().read_message(&header, &mut buf).map_err(noise_error)?;
+    let n = transport.locked().read_message(&header, &mut buf).map_err(noise_error)?;
     let len = u32::from_be_bytes(buf[..n].try_into().map_err(|_| AppError::Command("malformed message".into()))?) as usize;
     if len > MAX_MESSAGE {
         return Err(AppError::Command("message too large".into()));
@@ -184,7 +185,7 @@ pub async fn recv<R: AsyncRead + Unpin>(r: &mut R, transport: &Transport) -> App
     let mut message = Vec::with_capacity(len);
     while message.len() < len {
         let frame = read_frame(r).await?;
-        let n = transport.lock().unwrap().read_message(&frame, &mut buf).map_err(noise_error)?;
+        let n = transport.locked().read_message(&frame, &mut buf).map_err(noise_error)?;
         message.extend_from_slice(&buf[..n]);
     }
     if message.len() != len {
@@ -227,7 +228,7 @@ mod tests {
     /// Prints fixed handshakes for the web version's Noise code (src/lib/modules/sync/web/noise.test.ts):
     /// `cargo test print_noise_vectors -- --ignored --nocapture`.
     #[test]
-    #[ignore]
+    #[ignore = "prints values for the test of the web version"]
     fn print_noise_vectors() {
         let hex = super::super::identity::to_hex;
         for (mode, psk) in [(Mode::Connect, None), (Mode::Pair, Some([7u8; 32]))] {

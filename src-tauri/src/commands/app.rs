@@ -3,6 +3,8 @@ use tauri::Manager;
 
 use crate::error::{AppError, AppResult};
 use crate::AppState;
+#[cfg(desktop)]
+use crate::util::Locked;
 
 /// The window of the configuration; others are `window-1` and on.
 #[cfg(desktop)]
@@ -83,7 +85,7 @@ pub fn launched_again<R: tauri::Runtime>(app: &tauri::AppHandle<R>, paths: Vec<S
     use tauri::Emitter;
 
     let files = !paths.is_empty();
-    app.state::<LaunchPaths>().0.lock().unwrap_or_else(|e| e.into_inner()).extend(paths);
+    app.state::<LaunchPaths>().0.locked().extend(paths);
     if let Some(window) = app.get_webview_window(MAIN) {
         if files {
             let _ = app.emit_to(MAIN, OPEN_PATHS_EVENT, ());
@@ -179,7 +181,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let window = handle.get_webview_window(MAIN).expect("the main window is back");
-        let waiting = || handle.state::<LaunchPaths>().0.lock().unwrap().clone();
+        let waiting = || handle.state::<LaunchPaths>().0.locked().clone();
         assert_eq!(waiting(), ["a.txt"]);
 
         // Now that it is there, it is told, and what it has not taken yet stays.

@@ -121,6 +121,8 @@ export class GitModel {
 	repositories = $state.raw<Repository[]>([]);
 	active = $state.raw<Repository | undefined>(undefined);
 	gitVersion = $state<string | undefined>(undefined);
+	/** What git says about a repository it does not want to use. */
+	problem = $state<string | undefined>(undefined);
 	checked = $state(false);
 
 	#disposables = new DisposableStore();
@@ -239,6 +241,7 @@ export class GitModel {
 			if (search !== this.#search) return;
 			this.gitVersion = info.gitVersion ?? undefined;
 			own = info.root ?? undefined;
+			this.problem = info.problem ?? undefined;
 		} catch (error) {
 			this.app.logs.scoped('git').warn(`git detection failed: ${nativeErrorMessage(error)}`);
 		}

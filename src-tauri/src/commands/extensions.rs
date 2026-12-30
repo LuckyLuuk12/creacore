@@ -8,13 +8,10 @@ use tauri::{AppHandle, Manager};
 
 use crate::error::{AppError, AppResult};
 use crate::extensions::{self, Installed};
+use crate::util::blocking;
 
 fn root(app: &AppHandle) -> AppResult<PathBuf> {
     Ok(app.path().app_data_dir().map_err(|e| AppError::Internal(e.to_string()))?.join("extensions"))
-}
-
-async fn blocking<T: Send + 'static>(job: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
-    tauri::async_runtime::spawn_blocking(job).await.map_err(|e| AppError::Internal(e.to_string()))?
 }
 
 #[tauri::command]

@@ -21,25 +21,6 @@ pub fn store<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     app.path().app_local_data_dir().ok().map(|dir| dir.join("converter-tools"))
 }
 
-fn mime_of(path: &Path) -> &'static str {
-    match path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase().as_str() {
-        "html" => "text/html; charset=utf-8",
-        "js" | "mjs" | "cjs" => "text/javascript; charset=utf-8",
-        "css" => "text/css; charset=utf-8",
-        "json" | "map" => "application/json",
-        "wasm" => "application/wasm",
-        "svg" => "image/svg+xml",
-        "png" => "image/png",
-        "ico" => "image/x-icon",
-        "woff" => "font/woff",
-        "woff2" => "font/woff2",
-        "ttf" => "font/ttf",
-        "otf" => "font/otf",
-        "txt" => "text/plain; charset=utf-8",
-        _ => "application/octet-stream",
-    }
-}
-
 fn status(code: StatusCode) -> Response<Vec<u8>> {
     Response::builder().status(code).body(Vec::new()).unwrap()
 }
@@ -77,7 +58,7 @@ pub fn respond<R: Runtime>(app: &AppHandle<R>, request: &Request<Vec<u8>>) -> Re
             let body = if head { Ok(Vec::new()) } else { std::fs::read(&path) };
             match body {
                 Ok(body) => Response::builder()
-                    .header(header::CONTENT_TYPE, mime_of(&path))
+                    .header(header::CONTENT_TYPE, crate::media::mime_of(&path))
                     .header(header::CONTENT_LENGTH, meta.len())
                     .header(header::CACHE_CONTROL, "no-cache")
                     .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")

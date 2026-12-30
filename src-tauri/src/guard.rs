@@ -18,18 +18,34 @@ pub fn ipc_script() -> String {
 /// Arguments that hold text of a file or a message, not a place.
 const NOT_PLACES: [&str; 15] = ["text", "prompt", "html", "contents", "content", "message", "data", "query", "url", "body", "patch", "value", "title", "pattern", "replace"];
 
-/// The other computer a Windows path is on (`\\server\share\...`), in lower case.
+/// Whether a device path (what follows `\\?\` or `\\.\`) is on a disk of this
+/// computer. Windows has many other names there that lead to the network
+/// (`GLOBALROOT\Device\Mup\server`), so only the known ones count, and none
+/// that goes back up from them (`C:\..\UNC\server`).
+fn on_own_disk(device: &str) -> bool {
+    let disk = device.split('\\').next().unwrap_or_default();
+    let letter = disk.len() == 2 && disk.ends_with(':') && disk.starts_with(|c: char| c.is_ascii_alphabetic());
+    let volume = disk.get(..7).is_some_and(|v| v.eq_ignore_ascii_case("Volume{"));
+    (letter || volume) && !goes_up(device)
+}
+
+/// Whether a part is `.` or `..`; Windows leaves out dots and spaces at its end.
+fn goes_up(path: &str) -> bool {
+    path.split('\\').any(|part| part.starts_with('.') && part.trim_end_matches(['.', ' ']).is_empty())
+}
+
+/// The other computer a Windows path is on (`\\server\share\...`), in lower
+/// case. For a device path that may be on one, all of the path.
 pub(crate) fn server_of(path: &str) -> Option<String> {
     let path = path.replace('/', "\\");
-    let mut rest = path.strip_prefix("\\\\")?;
-    // `\\?\UNC\server\share`, `\\.\UNC\...`; the others of these are on this computer.
-    if let Some(device) = rest.strip_prefix("?\\").or_else(|| rest.strip_prefix(".\\")) {
-        let head = device.get(..4)?;
-        if !head.eq_ignore_ascii_case("UNC\\") {
-            return None;
-        }
-        rest = &device[4..];
-    }
+    // `\??\` is what Windows itself makes of `\\?\`.
+    let device = ["\\\\?\\", "\\\\.\\", "\\??\\"].iter().find_map(|start| path.strip_prefix(start));
+    let rest = match device {
+        // `\\?\UNC\server\share`
+        Some(device) if device.get(..4).is_some_and(|head| head.eq_ignore_ascii_case("UNC\\")) && !goes_up(device) => &device[4..],
+        Some(device) => return (!on_own_disk(device)).then(|| device.to_lowercase()),
+        None => path.strip_prefix("\\\\")?,
+    };
     let name = rest.trim_start_matches('\\').split('\\').next()?.to_lowercase();
     let host = name.split('@').next().unwrap_or_default();
     let here = matches!(host, "" | "localhost" | "127.0.0.1" | "wsl$" | "wsl.localhost");
@@ -99,6 +115,7 @@ pub fn checked<R: Runtime>(handler: impl Fn(Invoke<R>) -> bool + Send + Sync + '
 mod ask {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
+    use crate::util::Locked;
 
     use tauri::{Manager, Runtime};
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
@@ -117,8 +134,7 @@ mod ask {
                 let saved: Vec<String> = saved.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
                 Mutex::new(saved.into_iter().map(|s| (s, true)).collect())
             })
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .locked();
         if let Some(answer) = answers.get(&server) {
             return *answer;
         }
@@ -158,6 +174,19 @@ mod tests {
             (r"\\evil@SSL@443\dav\a", Some("evil@ssl@443")),
             (r"\\evil", Some("evil")),
             (r"\\?\C:\a.txt", None),
+            (r"\??\UNC\evil\share", Some("evil")),
+            (r"\??\C:\a.txt", None),
+            (r"\\?\Volume{0f}\a.txt", None),
+            (r"\\.\GLOBALROOT\Device\Mup\Evil\a", Some(r"globalroot\device\mup\evil\a")),
+            (r"\\?\GLOBALROOT\??\UNC\evil\a", Some(r"globalroot\??\unc\evil\a")),
+            (r"\\.\Global\UNC\evil\a", Some(r"global\unc\evil\a")),
+            ("//?/C:/../UNC/evil/a", Some(r"c:\..\unc\evil\a")),
+            (r"\\.\C:\.. \UNC\evil", Some(r"c:\.. \unc\evil")),
+            (r"\\.\.\UNC\evil", Some(r".\unc\evil")),
+            (r"\\?\\UNC\evil", Some(r"\unc\evil")),
+            (r"\\.\UNC\localhost\..\evil", Some(r"unc\localhost\..\evil")),
+            (r"\\?\C:\a\...b\.git", None),
+            (r"\\?\UNC\localhost\c$", None),
             (r"\\wsl$\Ubuntu\home", None),
             (r"\\localhost\c$", None),
             (r"C:\a\\b", None),

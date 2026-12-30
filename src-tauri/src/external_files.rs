@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use serde::Serialize;
+use crate::util::Locked;
 
 /// Event with the paths of one drop, sent to the webview that asked.
 pub const DROP_EVENT: &str = "creacore://dropped-paths";
@@ -49,7 +50,7 @@ impl DropBridge {
     /// Starts handling drop messages of `webview`; does nothing when it already is.
     pub fn enable<R: tauri::Runtime>(&self, webview: &tauri::Webview<R>) -> Result<bool, String> {
         let label = webview.label().to_string();
-        let mut hooked = self.hooked.lock().map_err(|e| e.to_string())?;
+        let mut hooked = self.hooked.locked();
         if hooked.contains(&label) {
             return Ok(true);
         }
@@ -62,14 +63,12 @@ impl DropBridge {
 
     /// A closed window's webview goes; a new one with the same label is hooked again.
     pub fn forget(&self, label: &str) {
-        if let Ok(mut hooked) = self.hooked.lock() {
-            hooked.remove(label);
-        }
+        self.hooked.locked().remove(label);
     }
 
     #[cfg(desktop)]
     fn with_clipboard<T>(&self, f: impl FnOnce(&mut arboard::Clipboard) -> Result<T, arboard::Error>) -> Result<T, String> {
-        let mut slot = self.clipboard.lock().map_err(|e| e.to_string())?;
+        let mut slot = self.clipboard.locked();
         if slot.is_none() {
             *slot = Some(arboard::Clipboard::new().map_err(|e| e.to_string())?);
         }
@@ -124,6 +123,8 @@ fn hook<R: tauri::Runtime>(webview: &tauri::Webview<R>) -> Result<bool, String> 
     let app = webview.app_handle().clone();
     let label = webview.label().to_string();
     webview
+        // SAFETY: WebView2 calls this and the handler on its own thread, with interfaces that
+        // live during the call; each string is freed once, by `take_pwstr`.
         .with_webview(move |platform| unsafe {
             let core = match platform.controller().CoreWebView2() {
                 Ok(core) => core,

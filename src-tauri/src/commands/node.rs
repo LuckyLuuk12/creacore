@@ -8,13 +8,10 @@ use tauri::{AppHandle, Manager, State};
 
 use crate::error::{AppError, AppResult};
 use crate::node::{self, HostEvent, NodeHosts, NodeRuntime};
+use crate::util::blocking;
 
 fn data_dir(app: &AppHandle) -> AppResult<PathBuf> {
     app.path().app_data_dir().map_err(|e| AppError::Internal(e.to_string()))
-}
-
-async fn blocking<T: Send + 'static>(job: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
-    tauri::async_runtime::spawn_blocking(job).await.map_err(|e| AppError::Internal(e.to_string()))?
 }
 
 /// Node.js installations found on this computer, newest first.

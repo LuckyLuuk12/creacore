@@ -11,9 +11,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use tauri::http::{header, Request, Response, StatusCode};
+use crate::util::Locked;
 
 struct Page {
-    root: PathBuf,
+    /// Nothing when its folder cannot be found: then no other files are served.
+    root: Option<PathBuf>,
     name: String,
     html: String,
 }
@@ -30,14 +32,13 @@ fn status(code: StatusCode) -> Response<Vec<u8>> {
 impl PreviewServer {
     /// Shows `html` as the page `file` (its folder serves the rest) under `id`.
     pub fn set(&self, id: &str, file: &Path, html: String) {
-        let root = file.parent().map(Path::to_path_buf).unwrap_or_default();
-        let root = std::fs::canonicalize(&root).unwrap_or(root);
+        let root = file.parent().and_then(|folder| std::fs::canonicalize(folder).ok());
         let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "index.html".into());
-        self.pages.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), Page { root, name, html });
+        self.pages.locked().insert(id.to_string(), Page { root, name, html });
     }
 
     pub fn remove(&self, id: &str) {
-        self.pages.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+        self.pages.locked().remove(id);
     }
 
     pub fn respond(&self, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
@@ -52,7 +53,7 @@ impl PreviewServer {
                 Err(_) => return status(StatusCode::BAD_REQUEST),
             }
         }
-        let pages = self.pages.lock().unwrap_or_else(|e| e.into_inner());
+        let pages = self.pages.locked();
         let Some(page) = pages.get(&id) else { return status(StatusCode::NOT_FOUND) };
         let relative = parts.join("/");
         if relative.is_empty() || relative == page.name {
@@ -62,8 +63,8 @@ impl PreviewServer {
                 .body(page.html.clone().into_bytes())
                 .unwrap();
         }
-        let path = parts.iter().fold(page.root.clone(), |p, s| p.join(s));
-        let root = page.root.clone();
+        let Some(root) = page.root.clone() else { return status(StatusCode::NOT_FOUND) };
+        let path = parts.iter().fold(root.clone(), |p, s| p.join(s));
         drop(pages);
         // Links out of the folder (symbolic links included) are refused.
         match std::fs::canonicalize(&path) {
@@ -109,6 +110,10 @@ mod tests {
         assert_eq!(get(&server, "p1/%2E%2E/secret.txt").status(), StatusCode::FORBIDDEN);
         assert_eq!(get(&server, "p1/..%5Csecret.txt").status(), StatusCode::FORBIDDEN);
         assert_eq!(get(&server, "p2/index.html").status(), StatusCode::NOT_FOUND);
+        // Without a folder there is only the page itself.
+        server.set("p3", Path::new("index.html"), "<h1>alone</h1>".into());
+        assert_eq!(get(&server, "p3/index.html").status(), StatusCode::OK);
+        assert_eq!(get(&server, "p3/Cargo.toml").status(), StatusCode::NOT_FOUND);
         assert!(!css.headers().contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
         server.set("webview-1", &site.join("page.html"), String::new());
         assert_eq!(get(&server, "webview-1/style.css").headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");

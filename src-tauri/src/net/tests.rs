@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use super::config::Peer;
 use super::identity::to_hex;
 use super::service::{Answer, NetService, PROMPT_EVENT};
+use crate::util::Locked;
 
 struct Device {
     service: NetService,
@@ -27,12 +28,12 @@ fn device(answer: Answer) -> Device {
     let decline = Arc::new(Mutex::new(false));
     let (c, p, e, d) = (cell.clone(), prompts.clone(), events.clone(), decline.clone());
     let emit = Arc::new(move |event: &str, payload: Value| {
-        e.lock().unwrap().push((event.to_string(), payload.clone()));
+        e.locked().push((event.to_string(), payload.clone()));
         if event == PROMPT_EVENT && payload.get("done").is_none() {
-            p.lock().unwrap().push(payload.clone());
+            p.locked().push(payload.clone());
             let id = payload["id"].as_u64().unwrap();
             let c = c.clone();
-            let answer = if *d.lock().unwrap() { Answer { accept: false, ..answer } } else { answer };
+            let answer = if *d.locked() { Answer { accept: false, ..answer } } else { answer };
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(50));
                 c.get().unwrap().answer(id, answer);
@@ -81,7 +82,7 @@ fn pairing_access_and_refusals() {
         let phone_id = phone.service.device_id();
         assert_eq!(desktop_id, desktop.service.device_id());
         wait_until("both connected", || connected(&desktop, &phone_id) && connected(&phone, &desktop_id));
-        assert_eq!(desktop.prompts.lock().unwrap()[0]["kind"], "pair");
+        assert_eq!(desktop.prompts.locked()[0]["kind"], "pair");
         wait_until("access message", || phone.service.status().peers[0].remote.write);
 
         // The desktop's user gave the phone read and write access.
@@ -165,22 +166,22 @@ fn sending_files_and_the_clipboard() {
         let downloads = desktop._dir.path().join("Downloads");
         assert_eq!(std::fs::read(downloads.join("big.bin")).unwrap(), big);
         assert!(downloads.join("empty.txt").is_file());
-        assert_eq!(desktop.prompts.lock().unwrap().iter().filter(|p| p["kind"] == "send").count(), 1);
-        wait_until("the news", || desktop.events.lock().unwrap().iter().any(|(e, p)| e == "net://received" && p["paths"].as_array().unwrap().len() == 2));
+        assert_eq!(desktop.prompts.locked().iter().filter(|p| p["kind"] == "send").count(), 1);
+        wait_until("the news", || desktop.events.locked().iter().any(|(e, p)| e == "net://received" && p["paths"].as_array().unwrap().len() == 2));
 
         // A backup asks once, then only sends what is new.
         let first = phone.service.send_files(&desktop_id, &paths, true, 2).await.unwrap();
         assert_eq!((first.sent, first.already), (2, 0));
         let again = phone.service.send_files(&desktop_id, &paths, true, 3).await.unwrap();
         assert_eq!((again.sent, again.already), (0, 2));
-        assert_eq!(desktop.prompts.lock().unwrap().iter().filter(|p| p["kind"] == "backup").count(), 1);
+        assert_eq!(desktop.prompts.locked().iter().filter(|p| p["kind"] == "backup").count(), 1);
 
         // Nothing without an accepted offer, and folders are not files.
         assert!(phone.service.call(&desktop_id, "send.data", json!({ "id": 1, "file": 0, "data": "eA==", "last": true })).await.is_err());
         assert!(phone.service.send_files(&desktop_id, &[here.path().to_path_buf()], false, 4).await.is_err());
 
         // The clipboard: both sides have to turn it on.
-        let got = |d: &Device| d.events.lock().unwrap().iter().filter(|(e, _)| e == "net://clipboard").count();
+        let got = |d: &Device| d.events.locked().iter().filter(|(e, _)| e == "net://clipboard").count();
         phone.service.set_peer_options(&desktop_id, true, false).unwrap();
         assert!(phone.service.call(&desktop_id, "clipboard.set", json!({ "text": "x" })).await.is_err());
         assert_eq!(got(&desktop), 0);
@@ -204,16 +205,16 @@ fn a_declined_offer_sends_nothing() {
         let desktop_id = phone.service.pair(&invite.code, false, false).await.unwrap();
         let phone_id = phone.service.device_id();
         wait_until("both connected", || connected(&desktop, &phone_id) && connected(&phone, &desktop_id));
-        *desktop.decline.lock().unwrap() = true;
+        *desktop.decline.locked() = true;
         let here = tempfile::tempdir().unwrap();
         let file = here.path().join("a.txt");
         std::fs::write(&file, b"x").unwrap();
-        let result = phone.service.send_files(&desktop_id, &[file.clone()], false, 1).await.unwrap();
+        let result = phone.service.send_files(&desktop_id, std::slice::from_ref(&file), false, 1).await.unwrap();
         assert!(!result.accepted);
         assert!(!desktop._dir.path().join("Downloads").exists());
         // Asking again at once is refused without a question.
         assert!(phone.service.send_files(&desktop_id, &[file], false, 2).await.is_err());
-        assert_eq!(desktop.prompts.lock().unwrap().iter().filter(|p| p["kind"] == "send").count(), 1);
+        assert_eq!(desktop.prompts.locked().iter().filter(|p| p["kind"] == "send").count(), 1);
     });
 }
 
@@ -227,7 +228,7 @@ fn from_status_key(d: &Device, id: &str) -> [u8; 32] {
 /// the file named by `CREACORE_WEB_TEST_INVITE` and runs until stopped:
 /// `cargo test web_test_server -- --ignored --nocapture`.
 #[test]
-#[ignore]
+#[ignore = "a server for the test of the web version, which runs until it is stopped"]
 fn web_test_server() {
     tauri::async_runtime::block_on(async {
         let desktop = device(YES_ALL);
@@ -258,4 +259,56 @@ fn web_test_server() {
             tokio::time::sleep(Duration::from_secs(3)).await;
         }
     });
+}
+
+/// Findings 2 and 3 of docs/review: sessions that start and end at the same time.
+#[test]
+fn turning_sync_off_and_on_while_connecting() {
+    let (done, finished) = std::sync::mpsc::channel();
+    // Apart, so that a lock that is never given back fails the test instead of keeping it waiting.
+    std::thread::spawn(move || {
+        tauri::async_runtime::block_on(async {
+            let desktop = device(YES_ALL);
+            let phone = device(YES_ALL);
+            desktop.service.set_enabled(true).await.unwrap();
+            phone.service.set_enabled(true).await.unwrap();
+            let invite = desktop.service.create_invite().unwrap();
+            let desktop_id = phone.service.pair(&invite.code, true, true).await.unwrap();
+            let phone_id = phone.service.device_id();
+            let mut work = Vec::new();
+            for (service, other) in [(desktop.service.clone(), phone_id.clone()), (phone.service.clone(), desktop_id.clone())] {
+                let dialing = service.clone();
+                work.push(tokio::spawn(async move {
+                    for _ in 0..30 {
+                        let _ = tokio::time::timeout(Duration::from_secs(2), dialing.connect(&other)).await;
+                        dialing.status();
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                }));
+                work.push(tokio::spawn(async move {
+                    for round in 0..15u64 {
+                        service.set_enabled(false).await.unwrap();
+                        assert!(service.status().peers.iter().all(|p| !p.connected), "connected while off");
+                        tokio::time::sleep(Duration::from_millis(round * 3)).await;
+                        service.set_enabled(true).await.unwrap();
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                }));
+            }
+            for task in work {
+                task.await.unwrap();
+            }
+            // And afterwards it still works.
+            for _ in 0..50 {
+                if connected(&desktop, &phone_id) && connected(&phone, &desktop_id) {
+                    break;
+                }
+                let _ = tokio::time::timeout(Duration::from_secs(2), phone.service.connect(&desktop_id)).await;
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            assert!(phone.service.call(&desktop_id, "fs.shares", json!({})).await.is_ok(), "no connection afterwards");
+        });
+        let _ = done.send(());
+    });
+    finished.recv_timeout(Duration::from_secs(60)).expect("sync stood still or failed (see above)");
 }

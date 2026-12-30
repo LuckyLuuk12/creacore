@@ -13,6 +13,8 @@ export interface SearchScope {
 	include: string[];
 	exclude: string[];
 	useIgnoreFiles: boolean;
+	/** Also files that are only online (OneDrive and others), which downloads them. */
+	onlineFiles?: boolean;
 	/** Files with unsaved changes; the caller searches those itself. */
 	skip: string[];
 }
@@ -25,6 +27,8 @@ export interface FileMatches {
 export interface SearchSummary {
 	matches: number;
 	tooLarge: number;
+	/** Files left out because they are only online (only in the app). */
+	online: number;
 	limited: boolean;
 	/** Files whose search took too long (only in a browser). */
 	timedOut: string[];
@@ -57,7 +61,7 @@ async function runNative(query: SearchQuery, scope: SearchScope, signal: AbortSi
 }
 
 async function runInWorker(query: SearchQuery, scope: SearchScope, signal: AbortSignal, found: (file: FileMatches) => void): Promise<SearchSummary> {
-	const summary: SearchSummary = { matches: 0, tooLarge: 0, limited: false, timedOut: [] };
+	const summary: SearchSummary = { matches: 0, tooLarge: 0, online: 0, limited: false, timedOut: [] };
 	const { files } = await listFiles(scope.root, { showHidden: true, exclude: scope.exclude, root: scope.root });
 	const included = scope.include.length ? pathMatcher(scope.include) : () => true;
 	const skip = new Set(scope.skip);

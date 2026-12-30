@@ -6,10 +6,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::error::{AppError, AppResult};
 use crate::spotify::{self, Spotify, SpotifyAccount};
-
-async fn blocking<T: Send + 'static>(job: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
-    tauri::async_runtime::spawn_blocking(job).await.map_err(|e| AppError::Internal(e.to_string()))?
-}
+use crate::util::blocking;
 
 /// The redirect URI to register in the Spotify app, and the built-in client ID, if any.
 #[tauri::command]

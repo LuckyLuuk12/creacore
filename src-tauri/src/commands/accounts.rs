@@ -2,10 +2,7 @@ use std::path::PathBuf;
 
 use crate::accounts::{self, Account, HelperInfo, Provider, PublishOptions};
 use crate::error::{AppError, AppResult};
-
-async fn blocking<T: Send + 'static>(task: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
-    tauri::async_runtime::spawn_blocking(task).await.map_err(|e| AppError::Internal(e.to_string()))?
-}
+use crate::util::blocking;
 
 fn check_host(host: &str) -> AppResult<()> {
     let ok = !host.is_empty() && host.len() < 254 && host.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'));

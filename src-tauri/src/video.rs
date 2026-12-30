@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
+use crate::util::{hide_window, Locked};
 
 #[derive(Serialize, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -100,15 +101,6 @@ pub fn probe(ffmpeg: &Path, path: &Path) -> AppResult<MediaInfo> {
         return Err(AppError::Command(format!("{} has no audio or video ffmpeg can read", path.display())));
     }
     Ok(info)
-}
-
-pub(crate) fn hide_window(command: &mut Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
-    let _ = command;
 }
 
 #[derive(Deserialize, Debug, Clone, Copy)]
@@ -477,7 +469,8 @@ fn precise(v: f64) -> String {
 
 /// `atempo` takes 0.5 to 2 per filter; other speeds chain several.
 fn atempo(speed: f64) -> Vec<String> {
-    let mut s = speed;
+    // A project file can say anything; the loop below never ends for zero and less.
+    let mut s = speed.max(0.01);
     let mut out = Vec::new();
     while s > 2.0 {
         out.push("atempo=2".into());
@@ -723,13 +716,74 @@ pub fn speech_samples(ffmpeg: &Path, path: &Path, start: f64, seconds: f64) -> A
 /// Running exports by id, so they can be cancelled.
 #[derive(Default, Clone)]
 pub struct Exports {
-    running: Arc<Mutex<HashMap<String, Child>>>,
+    running: Arc<Mutex<HashMap<String, Export>>>,
+}
+
+#[derive(Default)]
+struct Export {
+    /// FFmpeg, once it runs.
+    child: Option<Child>,
+    cancelled: bool,
+}
+
+impl Export {
+    fn cancel(&mut self) {
+        self.cancelled = true;
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+        }
+    }
+}
+
+/// An export from its first step to its last, taken off the list when it is dropped.
+struct Started<'a> {
+    exports: &'a Exports,
+    id: &'a str,
+}
+
+impl Started<'_> {
+    fn with<T>(&self, f: impl FnOnce(&mut Export) -> T) -> T {
+        f(self.exports.list().entry(self.id.to_string()).or_default())
+    }
+}
+
+impl Drop for Started<'_> {
+    fn drop(&mut self) {
+        self.exports.list().remove(self.id);
+    }
 }
 
 impl Exports {
+    fn list(&self) -> std::sync::MutexGuard<'_, HashMap<String, Export>> {
+        self.running.locked()
+    }
+
+    fn start<'a>(&'a self, id: &'a str) -> AppResult<Started<'a>> {
+        match self.list().entry(id.to_string()) {
+            std::collections::hash_map::Entry::Occupied(_) => return Err(AppError::InvalidArgument("this export is already running".into())),
+            std::collections::hash_map::Entry::Vacant(place) => place.insert(Export::default()),
+        };
+        Ok(Started { exports: self, id })
+    }
+
     pub fn cancel(&self, id: &str) {
-        if let Some(child) = self.running.lock().unwrap_or_else(|e| e.into_inner()).get_mut(id) {
-            let _ = child.kill();
+        if let Some(export) = self.list().get_mut(id) {
+            export.cancel();
+        }
+    }
+
+    /// For when the app closes: FFmpeg must not go on without it. Waits a moment, so that unfinished files are deleted.
+    pub fn cancel_all(&self) {
+        let began = std::time::Instant::now();
+        loop {
+            let mut list = self.list();
+            list.values_mut().for_each(Export::cancel);
+            let none = list.is_empty();
+            drop(list);
+            if none || began.elapsed() > std::time::Duration::from_millis(1500) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
 
@@ -737,6 +791,7 @@ impl Exports {
     /// place, so exporting over a source of the edit works and a failed
     /// export leaves nothing behind. `progress` gets 0 to 1.
     pub fn run(&self, ffmpeg: &Path, project: &ExportProject, output: &Path, id: &str, progress: impl Fn(f64) + Send + 'static) -> AppResult<()> {
+        let started = self.start(id)?;
         // Drawn text comes along as a picture (data URL), not as a file.
         for clip in project.clips.iter().filter(|c| !c.source.starts_with("data:image/png;base64,")) {
             refuse_playlist(Path::new(&clip.source))?;
@@ -778,7 +833,7 @@ impl Exports {
                 }
             }
         }
-        let result = build_args(&project, &temp).and_then(|args| self.render(ffmpeg, args, total, output, &temp, id, progress));
+        let result = build_args(&project, &temp).and_then(|args| started.render(ffmpeg, args, total, output, &temp, progress));
         cleanup(&written);
         result
     }
@@ -794,6 +849,7 @@ impl Exports {
         if !make {
             return Ok(None);
         }
+        let started = self.start(id)?;
         std::fs::create_dir_all(folder)?;
         // Copies of a month ago make room.
         for old in std::fs::read_dir(folder)?.flatten() {
@@ -812,13 +868,15 @@ impl Exports {
                 .map(String::from),
         );
         args.push(temp.display().to_string());
-        self.render(ffmpeg, args, info.duration.max(0.04), &output, &temp, id, progress)?;
+        started.render(ffmpeg, args, info.duration.max(0.04), &output, &temp, progress)?;
         Ok(Some(output))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn render(&self, ffmpeg: &Path, mut args: Vec<String>, total: f64, output: &Path, temp: &Path, id: &str, progress: impl Fn(f64) + Send + 'static) -> AppResult<()> {
-        let graph = LongGraph::shorten(ffmpeg, &mut args, id)?;
+}
+
+impl Started<'_> {
+    fn render(&self, ffmpeg: &Path, mut args: Vec<String>, total: f64, output: &Path, temp: &Path, progress: impl Fn(f64) + Send + 'static) -> AppResult<()> {
+        let graph = LongGraph::shorten(ffmpeg, &mut args, self.id)?;
         let mut command = Command::new(ffmpeg);
         command.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         hide_window(&mut command);
@@ -840,26 +898,27 @@ impl Exports {
             }
             String::from_utf8_lossy(&bytes).into_owned()
         });
-        self.running.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), child);
+        self.with(|export| {
+            export.child = Some(child);
+            // Asked for while FFmpeg was not there yet.
+            if export.cancelled {
+                export.cancel();
+            }
+        });
         let status = loop {
-            let done = {
-                let mut running = self.running.lock().unwrap_or_else(|e| e.into_inner());
-                let child = running.get_mut(id).expect("export is registered");
-                child.try_wait()?
-            };
-            if let Some(status) = done {
+            if let Some(status) = self.with(|export| export.child.as_mut().map(Child::try_wait).transpose())?.flatten() {
                 break status;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         };
-        self.running.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
         drop(graph);
         let _ = reader.join();
         let stderr = errors.join().unwrap_or_default();
-        if !status.success() {
+        let cancelled = self.with(|export| export.cancelled);
+        if cancelled || !status.success() {
             let _ = std::fs::remove_file(temp);
-            let line = stderr.lines().map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("ffmpeg failed");
-            return Err(AppError::Command(if status.code().is_none() || line.contains("Exiting normally") { "export cancelled".into() } else { line.to_string() }));
+            let line = stderr.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("ffmpeg failed");
+            return Err(if cancelled { AppError::Cancelled } else { AppError::Command(line.to_string()) });
         }
         // Replaces an older file in one step, so that one stays when this fails.
         if let Err(error) = std::fs::rename(temp, output) {
@@ -888,7 +947,7 @@ mod tests {
 
     /// Renders with a real FFmpeg: `cargo test captions_render -- --ignored`, with ffmpeg on the PATH.
     #[test]
-    #[ignore]
+    #[ignore = "needs FFmpeg"]
     fn captions_render() {
         let ffmpeg = Path::new("ffmpeg");
         let dir = tempfile::tempdir().unwrap();
@@ -915,7 +974,7 @@ mod tests {
 
     /// `cargo test effects_render -- --ignored`: a half red, half green picture without its green, over blue.
     #[test]
-    #[ignore]
+    #[ignore = "needs FFmpeg"]
     fn effects_render() {
         let ffmpeg = Path::new("ffmpeg");
         let dir = tempfile::tempdir().unwrap();
@@ -950,7 +1009,7 @@ mod tests {
 
     /// `cargo test motion_render -- --ignored`: a red square that moves, grows and fades in over a held blue one.
     #[test]
-    #[ignore]
+    #[ignore = "needs FFmpeg"]
     fn motion_render() {
         let ffmpeg = Path::new("ffmpeg");
         let dir = tempfile::tempdir().unwrap();
@@ -991,7 +1050,7 @@ mod tests {
 
     /// `cargo test preview_copy -- --ignored`
     #[test]
-    #[ignore]
+    #[ignore = "needs FFmpeg"]
     fn makes_a_preview_copy() {
         let ffmpeg = Path::new("ffmpeg");
         let dir = tempfile::tempdir().unwrap();
@@ -1010,7 +1069,7 @@ mod tests {
 
     /// `cargo test sound_cleanup -- --ignored`: the filters exist and give sound.
     #[test]
-    #[ignore]
+    #[ignore = "needs FFmpeg"]
     fn sound_cleanup() {
         let ffmpeg = Path::new("ffmpeg");
         let dir = tempfile::tempdir().unwrap();
@@ -1043,6 +1102,57 @@ mod tests {
         assert!(cleaned < noisy / 2.0, "{noisy} {cleaned}");
     }
 
+    /// Stands for FFmpeg: a program that goes on until it is stopped.
+    fn endless() -> (PathBuf, Vec<String>) {
+        if cfg!(windows) {
+            let system = std::env::var_os("SystemRoot").map_or_else(|| "C:\\Windows".into(), PathBuf::from);
+            (system.join("System32").join("ping.exe"), ["-n", "60", "127.0.0.1"].map(String::from).to_vec())
+        } else {
+            ("sleep".into(), vec!["60".into()])
+        }
+    }
+
+    #[test]
+    fn exports_stop_when_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let (program, args) = endless();
+        let (output, temp) = (dir.path().join("a.mp4"), dir.path().join("a.part.mp4"));
+        let exports = Exports::default();
+        let render = || {
+            let started = exports.start("x").unwrap();
+            assert!(exports.start("x").is_err(), "the same export twice");
+            std::fs::write(&temp, "half").unwrap();
+            started.render(&program, args.clone(), 1.0, &output, &temp, |_| {})
+        };
+        let began = std::time::Instant::now();
+        std::thread::scope(|s| {
+            let running = s.spawn(render);
+            while exports.list().get("x").is_none_or(|e| e.child.is_none()) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            exports.cancel("x");
+            assert!(matches!(running.join().unwrap(), Err(AppError::Cancelled)));
+        });
+        assert!(!temp.exists() && !output.exists() && exports.list().is_empty());
+
+        // Before FFmpeg runs.
+        let early = exports.start("y").unwrap();
+        exports.cancel("y");
+        assert!(matches!(early.render(&program, args.clone(), 1.0, &output, &temp, |_| {}), Err(AppError::Cancelled)));
+        drop(early);
+
+        // When the app closes.
+        std::thread::scope(|s| {
+            let running = s.spawn(render);
+            while exports.list().is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            exports.cancel_all();
+            assert!(running.join().unwrap().is_err() && !temp.exists());
+        });
+        assert!(began.elapsed() < std::time::Duration::from_secs(20));
+    }
+
     #[test]
     fn reads_ffmpeg_reports() {
         let report = "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'a.mp4':\n  Duration: 00:01:02.50, start: 0.000000, bitrate: 1205 kb/s\n  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(progressive), 1920x1080 [SAR 1:1 DAR 16:9], 1100 kb/s, 29.97 fps, 29.97 tbr, 30k tbn (default)\n  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 96 kb/s (default)\n";
@@ -1061,6 +1171,8 @@ mod tests {
         assert_eq!(atempo(4.0), ["atempo=2", "atempo=2"]);
         assert_eq!(atempo(0.25), ["atempo=0.5", "atempo=0.5"]);
         assert!(atempo(1.0).is_empty());
+        assert_eq!(atempo(0.0), atempo(0.01));
+        assert_eq!(atempo(-1.0), atempo(0.01));
     }
 
     #[test]

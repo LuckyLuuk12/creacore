@@ -153,6 +153,12 @@
 	{:else if model.summary?.limited}
 		<p class="note">Only the first {model.count.toLocaleString(locale())} matches are shown. Search for something more specific to see the rest.</p>
 	{/if}
+	{#if model.summary?.online}
+		<div class="note undo">
+			<span>Files left out because they are only online: {model.summary.online}</span>
+			<Button size="sm" title="Downloads these files" onclick={() => ((model.onlineFiles = true), void model.run())}>Search Them Too</Button>
+		</div>
+	{/if}
 	{#if model.summary?.tooLarge}
 		<p class="note">{model.summary.tooLarge} {model.summary.tooLarge === 1 ? 'file' : 'files'} over 5 MB left out.</p>
 	{/if}

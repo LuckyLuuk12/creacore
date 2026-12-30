@@ -76,7 +76,7 @@ fn hex_vec(text: &str) -> Option<Vec<u8>> {
     if text.is_empty() || text.len() % 2 != 0 {
         return None;
     }
-    (0..text.len() / 2).map(|i| from_hex::<1>(&text[i * 2..i * 2 + 2]).map(|b| b[0])).collect()
+    (0..text.len() / 2).map(|i| from_hex::<1>(text.get(i * 2..i * 2 + 2)?).map(|b| b[0])).collect()
 }
 
 /// The certificate's SHA-256 (hex), which browsers check during the connection.
@@ -336,6 +336,12 @@ mod tests {
         let b = load_or_create_cert(dir.path()).unwrap();
         assert_eq!(fingerprint(&a), fingerprint(&b));
         assert_eq!(fingerprint(&a).len(), 64);
+    }
+
+    #[test]
+    fn a_damaged_certificate_file_is_no_panic() {
+        assert_eq!(hex_vec(" 00ff "), Some(vec![0, 255]));
+        assert_eq!(hex_vec("a€"), None);
     }
 
     #[test]

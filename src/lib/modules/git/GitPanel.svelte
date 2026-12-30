@@ -76,6 +76,12 @@
 		<p class="message">Looking for a repository…</p>
 	{:else if !model.gitVersion}
 		<p class="message">Git was not found. Install Git and make sure it is on your PATH, then reopen the folder.</p>
+	{:else if !model.root && model.problem}
+		<div class="message">
+			<p>There is a Git repository here, but Git cannot use it:</p>
+			<p class="problem">{model.problem}</p>
+			<button type="button" disabled={!!model.busy} onclick={() => void model?.reload()}>Try Again</button>
+		</div>
 	{:else if !model.root}
 		<div class="message">
 			<p>There is no Git repository in this folder{app.settings.get('git.searchDepth') ? ' or its subfolders' : ''}.</p>
@@ -260,6 +266,12 @@
 	}
 	.message p {
 		margin: 0;
+	}
+	.message .problem {
+		color: var(--cc-fg);
+		overflow-wrap: anywhere;
+		white-space: pre-wrap;
+		user-select: text;
 	}
 	.header {
 		display: flex;

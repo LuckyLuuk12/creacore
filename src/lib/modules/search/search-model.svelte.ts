@@ -35,6 +35,8 @@ export class SearchModel {
 	include = $state('');
 	exclude = $state('');
 	useIgnoreFiles = $state(true);
+	/** Also searches files that are only online, which downloads them. */
+	onlineFiles = $state(false);
 	replacing = $state(false);
 	showFilters = $state(false);
 
@@ -128,7 +130,7 @@ export class SearchModel {
 				const matches = searchText(textOf(document)!, query, MAX_MATCHES);
 				if (matches.length) add({ path: document.resource!, matches });
 			}
-			const summary = await runSearch(query, { root, include, exclude, useIgnoreFiles: this.useIgnoreFiles, skip: open.map((d) => d.resource!) }, abort.signal, add);
+			const summary = await runSearch(query, { root, include, exclude, useIgnoreFiles: this.useIgnoreFiles, onlineFiles: this.onlineFiles, skip: open.map((d) => d.resource!) }, abort.signal, add);
 			if (abort.signal.aborted) return;
 			show();
 			this.summary = summary;

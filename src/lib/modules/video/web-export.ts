@@ -29,7 +29,6 @@ interface FlatProject {
 }
 
 const RATE = 48000;
-const CANCELLED = 'export cancelled';
 
 /** Formats the browser can write. */
 export const WEB_EXPORT_FORMATS = new Set(['mp4', 'webm', 'mov', 'mkv', 'wav', 'm4a', 'ogg']);
@@ -306,7 +305,8 @@ export function exportInBrowser(project: FlatProject, output: string, onProgress
 	let cancelled = false;
 	let cancelOutput: (() => Promise<void>) | undefined;
 	const check = () => {
-		if (cancelled) throw new Error(CANCELLED);
+		// `kind` as in errors of the native side.
+		if (cancelled) throw Object.assign(new Error('export cancelled'), { kind: 'cancelled' });
 	};
 
 	const done = (async () => {

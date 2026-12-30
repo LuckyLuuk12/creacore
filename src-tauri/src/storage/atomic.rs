@@ -31,6 +31,15 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
 /// Lets `make` write the new file at the path it is given, then puts that in
 /// place of `path`.
 pub fn replace_with(path: &Path, make: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+    put_with(path, make, replace)
+}
+
+/// As `replace_with`, but fails when there is something at `path` by the time it is made.
+pub fn create_with(path: &Path, make: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<()> {
+    put_with(path, make, rename_new)
+}
+
+fn put_with(path: &Path, make: impl FnOnce(&Path) -> io::Result<()>, put: impl FnOnce(&Path, &Path) -> io::Result<()>) -> io::Result<()> {
     let target = match fs::symlink_metadata(path) {
         Ok(meta) if meta.file_type().is_symlink() => fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
         _ => path.to_path_buf(),
@@ -49,7 +58,7 @@ pub fn replace_with(path: &Path, make: impl FnOnce(&Path) -> io::Result<()>) -> 
 
     let result = (|| {
         make(&tmp)?;
-        replace(&tmp, path)
+        put(&tmp, path)
     })();
 
     if result.is_err() {
@@ -74,6 +83,65 @@ fn replace(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// Renames, and fails with `AlreadyExists` when something has the new name.
+///
+/// The system checks that itself, so nothing can come in between. Where a disk
+/// or an old system cannot (FAT, some network folders, Android), it is looked up first.
+pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    match rename_exclusive(from, to) {
+        Some(result) => result,
+        None if fs::symlink_metadata(to).is_ok() => Err(io::ErrorKind::AlreadyExists.into()),
+        None => fs::rename(from, to),
+    }
+}
+
+/// `None` when the system cannot do this here.
+#[cfg(windows)]
+fn rename_exclusive(from: &Path, to: &Path) -> Option<io::Result<()>> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVE_FILE_FLAGS};
+
+    let wide = |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain(Some(0)).collect() };
+    let (from, to) = (wide(from), wide(to));
+    // Longer paths need another spelling, which `fs::rename` takes care of; a zero would cut the name off.
+    if [&from, &to].iter().any(|p| p.len() > 248 || p[..p.len() - 1].contains(&0)) {
+        return None;
+    }
+    // SAFETY: both end with a zero and outlive the call.
+    let moved = unsafe { MoveFileExW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr()), MOVE_FILE_FLAGS(0)) };
+    // From the code of Windows, so that the kind and the text are those of `fs::rename`.
+    Some(moved.map_err(|e| io::Error::from_raw_os_error(e.code().0 & 0xFFFF)))
+}
+
+/// Android may end an app for a call that its version does not expect.
+#[cfg(not(any(windows, target_os = "linux", target_vendor = "apple")))]
+fn rename_exclusive(_from: &Path, _to: &Path) -> Option<io::Result<()>> {
+    None
+}
+
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+fn rename_exclusive(from: &Path, to: &Path) -> Option<io::Result<()>> {
+    use std::os::unix::ffi::OsStrExt;
+    let name = |path: &Path| std::ffi::CString::new(path.as_os_str().as_bytes()).ok();
+    let (from, to) = (name(from)?, name(to)?);
+    // Not through the C library: an old one does not have it.
+    #[cfg(target_os = "linux")]
+    // SAFETY: both names end with a zero and outlive the call; the other arguments are numbers.
+    let result = unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, from.as_ptr(), libc::AT_FDCWD, to.as_ptr(), libc::RENAME_NOREPLACE) };
+    #[cfg(target_vendor = "apple")]
+    // SAFETY: both names end with a zero and outlive the call.
+    let result = unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) };
+    if result == 0 {
+        return Some(Ok(()));
+    }
+    let error = io::Error::last_os_error();
+    match error.raw_os_error() {
+        Some(libc::ENOSYS | libc::EINVAL | libc::ENOTSUP | libc::EPERM) => None,
+        _ => Some(Err(error)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,6 +154,38 @@ mod tests {
         write_atomic(&file, b"two").unwrap();
         assert_eq!(fs::read(&file).unwrap(), b"two");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_new_name_never_replaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        let long = "n".repeat(240);
+        for (from, to) in [("a", "b"), ("c", long.as_str())] {
+            let (from, to) = (path(from), path(to));
+            fs::write(&from, "new").unwrap();
+            fs::write(&to, "old").unwrap();
+            assert_eq!(rename_new(&from, &to).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(fs::read(&to).unwrap(), b"old");
+            fs::remove_file(&to).unwrap();
+            rename_new(&from, &to).unwrap();
+            assert!(!from.exists() && fs::read(&to).unwrap() == b"new");
+        }
+        // Folders too.
+        fs::create_dir(path("one")).unwrap();
+        fs::create_dir(path("two")).unwrap();
+        assert!(rename_new(&path("one"), &path("two")).is_err());
+        rename_new(&path("one"), &path("three")).unwrap();
+        assert_eq!(rename_new(&path("gone"), &path("x")).unwrap_err().kind(), io::ErrorKind::NotFound);
+
+        // Made while the file was being written.
+        let made = create_with(&path("zip"), |tmp| {
+            fs::write(path("zip"), "other")?;
+            fs::write(tmp, "mine")
+        });
+        assert_eq!(made.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(path("zip")).unwrap(), b"other");
+        assert!(!fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".tmp")));
     }
 
     #[cfg(unix)]

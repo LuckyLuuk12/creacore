@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 use tauri::ipc::Channel;
 
 use crate::error::{AppError, AppResult};
+use crate::util::Locked;
 
 const MOST_HEAD: u64 = 32 * 1024;
 const MOST_BODY: usize = 20 * 1024 * 1024;
@@ -104,7 +105,7 @@ impl McpServers {
             tell,
         });
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
-        self.servers.lock().map_err(|_| AppError::Internal("lock".into()))?.insert(id, Server { shared: shared.clone(), token, owner: owner.to_string() });
+        self.servers.locked().insert(id, Server { shared: shared.clone(), token, owner: owner.to_string() });
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 if shared.stop.load(Ordering::Relaxed) {
@@ -126,33 +127,31 @@ impl McpServers {
     }
 
     pub fn answer(&self, id: u32, call: u64, body: String) {
-        let sender = self.servers.lock().ok().and_then(|s| s.get(&id)?.shared.waiting.lock().ok()?.remove(&call));
+        let sender = self.servers.locked().get(&id).and_then(|s| s.shared.waiting.locked().remove(&call));
         if let Some(sender) = sender {
             let _ = sender.send(body);
         }
     }
 
     pub fn stop(&self, id: u32) {
-        let server = self.servers.lock().ok().and_then(|mut s| s.remove(&id));
+        let server = self.servers.locked().remove(&id);
         if let Some(server) = server {
             server.shared.stop.store(true, Ordering::Relaxed);
             // Those that wait hear that nobody answers any more.
-            if let Ok(mut waiting) = server.shared.waiting.lock() {
-                waiting.clear();
-            }
+            server.shared.waiting.locked().clear();
             // Wakes the listener, which then ends.
             let _ = TcpStream::connect_timeout(&(Ipv4Addr::LOCALHOST, server.shared.port).into(), Duration::from_secs(1));
         }
     }
 
     pub fn stop_window(&self, owner: &str) {
-        let ids: Vec<u32> = self.servers.lock().map(|s| s.iter().filter(|(_, s)| s.owner == owner).map(|(id, _)| *id).collect()).unwrap_or_default();
+        let ids: Vec<u32> = self.servers.locked().iter().filter(|(_, s)| s.owner == owner).map(|(id, _)| *id).collect();
         ids.into_iter().for_each(|id| self.stop(id));
     }
 
     /// Address and token, for a program started from here or a setup text.
     pub fn access(&self, id: u32) -> AppResult<(String, String)> {
-        let servers = self.servers.lock().map_err(|_| AppError::Internal("lock".into()))?;
+        let servers = self.servers.locked();
         let server = servers.get(&id).ok_or_else(|| AppError::InvalidArgument("the server is not on".into()))?;
         Ok((format!("http://127.0.0.1:{}/mcp", server.shared.port), server.token.clone()))
     }
@@ -264,10 +263,8 @@ fn serve(shared: &Shared, mut stream: TcpStream) -> std::io::Result<()> {
 
     let call = shared.calls.fetch_add(1, Ordering::Relaxed);
     let (sender, answers) = mpsc::channel();
-    if let Ok(mut waiting) = shared.waiting.lock() {
-        waiting.insert(call, sender);
-    }
-    let forget = || shared.waiting.lock().map(|mut w| w.remove(&call)).is_ok();
+    shared.waiting.locked().insert(call, sender);
+    let forget = || drop(shared.waiting.locked().remove(&call));
     if shared.stop.load(Ordering::Relaxed) || !(shared.tell)(McpEvent::Message { call: Some(call), body: text }) {
         forget();
         return reply(&mut stream, "503 Service Unavailable", "{}");
@@ -354,7 +351,7 @@ mod tests {
         let started = servers
             .open("main", 0, TOKEN.into(), Arc::new(move |event| {
                 if let McpEvent::Message { call, body } = event {
-                    list.lock().unwrap().push(body);
+                    list.locked().push(body);
                     if let Some(call) = call {
                         calls.send(call).unwrap();
                     }
@@ -383,7 +380,7 @@ mod tests {
         ] {
             assert!(ask(port, &head, list).starts_with(&format!("HTTP/1.1 {status}")), "{head}");
         }
-        assert!(heard.lock().unwrap().is_empty());
+        assert!(heard.locked().is_empty());
 
         let good = format!("POST /mcp HTTP/1.1\r\n{host}\r\n{key}");
         let answer = ask(port, &good, list);
@@ -392,7 +389,7 @@ mod tests {
         assert!(ask(port, &good, "[1]").starts_with("HTTP/1.1 400"));
         let streamed = ask(port, &format!("{good}\r\nAccept: application/json, text/event-stream"), r#"{"jsonrpc":"2.0","id":"a","method":"tools/call","params":{}}"#);
         assert!(streamed.contains("text/event-stream") && streamed.contains("data: {\"ok\":1}\n\n"), "{streamed}");
-        assert_eq!(heard.lock().unwrap().len(), 3);
+        assert_eq!(heard.locked().len(), 3);
 
         servers.stop(started.id);
         std::thread::sleep(Duration::from_millis(200));

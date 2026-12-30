@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::error::{AppError, AppResult};
+use crate::util::hide_window;
 
 /// Longest side of a thumbnail, in pixels.
 pub const SIZE: u32 = 256;
@@ -79,7 +80,8 @@ pub fn thumbnail(path: &Path, cache: &Path, ffmpeg: Option<&Path>) -> AppResult<
         },
     };
     let _ = std::fs::create_dir_all(cache);
-    let _ = std::fs::write(&cached, &bytes);
+    // In one step: half a file would be shown from then on.
+    let _ = crate::storage::write_atomic(&cached, &bytes);
     Ok(bytes)
 }
 
@@ -127,10 +129,12 @@ mod shell {
         COM.with(|done| {
             if !done.get() {
                 // S_FALSE (already set up) and a different apartment both still allow the calls below.
+                // SAFETY: the setup of this thread; no pointers are passed.
                 let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
                 done.set(true);
             }
         });
+        // SAFETY: COM was set up on this thread just above.
         let (width, height, mut pixels) = unsafe { bitmap(path)? };
         to_rgba(&mut pixels);
         let image = image::RgbaImage::from_raw(width, height, pixels)?;
@@ -138,6 +142,10 @@ mod shell {
     }
 
     /// Width, height and top-down BGRA pixels of the shell's thumbnail.
+    ///
+    /// # Safety
+    /// COM is set up on this thread. `GetDIBits` fills `height` rows of `width`
+    /// pixels, for which `buffer_size` makes room.
     unsafe fn bitmap(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
         // The shell reads only backslashes.
         let name = HSTRING::from(path.to_string_lossy().replace('/', "\\"));
@@ -166,7 +174,7 @@ mod shell {
                 },
                 ..Default::default()
             };
-            let mut pixels = vec![0u8; (width * height * 4) as usize];
+            let mut pixels = vec![0u8; super::buffer_size(width, height)?];
             let dc = GetDC(None);
             let lines = GetDIBits(dc, handle, 0, height, Some(pixels.as_mut_ptr().cast()), &mut header, DIB_RGB_COLORS);
             ReleaseDC(None, dc);
@@ -196,6 +204,15 @@ mod shell {
     }
 }
 
+/// Bytes for a picture of 4 bytes a pixel; nothing for one far larger than any
+/// thumbnail. Windows fills all of it, so this must never come out too small.
+#[cfg(windows)]
+fn buffer_size(width: u32, height: u32) -> Option<usize> {
+    const MOST: u64 = 256 * 1024 * 1024;
+    let bytes = u64::from(width).checked_mul(u64::from(height))?.checked_mul(4)?;
+    if bytes > MOST { None } else { usize::try_from(bytes).ok() }
+}
+
 /// A frame a second in (the first frame of shorter videos), scaled down.
 fn video(path: &Path, ffmpeg: &Path) -> AppResult<Vec<u8>> {
     crate::video::refuse_playlist(path)?;
@@ -210,9 +227,9 @@ fn video(path: &Path, ffmpeg: &Path) -> AppResult<Vec<u8>> {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        crate::video::hide_window(&mut command);
+        hide_window(&mut command);
         let output = command.output()?;
-        if output.stdout.is_empty() {
+        if !output.status.success() || output.stdout.is_empty() {
             return Err(AppError::Command("FFmpeg gave no frame".into()));
         }
         Ok(output.stdout)
@@ -228,6 +245,15 @@ pub fn cache_dir(base: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn huge_thumbnails_are_refused() {
+        assert_eq!(buffer_size(256, 128), Some(131_072));
+        // 2^32 bytes and a little: as a 32-bit number only the little is left.
+        assert_eq!(buffer_size(32_768, 32_769), None);
+        assert_eq!(buffer_size(u32::MAX, u32::MAX), None);
+    }
 
     #[test]
     fn scales_pictures_and_caches_them() {

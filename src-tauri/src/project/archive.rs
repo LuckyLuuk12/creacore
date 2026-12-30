@@ -16,7 +16,8 @@ use zip::write::SimpleFileOptions;
 use zip::{ZipArchive, ZipWriter};
 
 use super::{unpack, Entry};
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, AtPath};
+use crate::util::Locked;
 
 /// Largest entry that is read into memory.
 const MAX_ENTRY: u64 = 256 * 1024 * 1024;
@@ -174,7 +175,7 @@ pub fn read(archive: &Path, inner: &str) -> AppResult<Vec<u8>> {
 }
 
 fn missing(archive: &Path, inner: &str) -> AppError {
-    AppError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("{inner} is not in {}", archive.display())))
+    AppError::NotFound(format!("{inner} is not in {}", archive.display()))
 }
 
 /// Gives the size and contents of one file.
@@ -213,18 +214,30 @@ fn safe_path(name: &str) -> Option<PathBuf> {
             // Also `C:` and other streams of a file (`a:b`), and names Windows keeps for devices.
             let clean: String = part.chars().map(|c| if c < ' ' || "<>:\"|?*".contains(c) { '_' } else { c }).collect();
             let clean = clean.trim_end_matches(['.', ' ']).to_string();
-            let stem = clean.split('.').next().unwrap_or("").to_ascii_uppercase();
-            let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.ends_with(|c: char| c.is_ascii_digit()));
-            if clean.is_empty() || device { format!("_{clean}") } else { clean }
+            if clean.is_empty() || crate::util::is_device_name(&clean) { format!("_{clean}") } else { clean }
         };
         path.push(part);
     }
     (!path.as_os_str().is_empty()).then_some(path)
 }
 
+/// What happens with something that cannot be copied as it is: a link, or a
+/// name that this system does not take.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Uncopyable {
+    /// The rest is copied.
+    LeaveOut,
+    /// Nothing is: for a move, which deletes the original after it.
+    Refuse,
+}
+
+pub fn not_moved(what: impl std::fmt::Display) -> AppError {
+    AppError::Command(format!("{what} cannot be copied there, so nothing was moved"))
+}
+
 /// Copies a file or folder (`""`: everything) out of an archive to `to`,
 /// which must not exist or be an empty folder.
-pub fn extract(archive: &Path, inner: &str, to: &Path) -> AppResult<()> {
+pub fn extract(archive: &Path, inner: &str, to: &Path, uncopyable: Uncopyable) -> AppResult<()> {
     let prefix = if inner.is_empty() { String::new() } else { format!("{inner}/") };
     let mut found = inner.is_empty();
     // `None` for the file itself.
@@ -234,38 +247,78 @@ pub fn extract(archive: &Path, inner: &str, to: &Path) -> AppResult<()> {
         }
         name.strip_prefix(&prefix).and_then(safe_path).map(Some)
     };
-    let mut write = |name: &str, is_dir: bool, file: Option<&mut dyn Read>| -> AppResult<()> {
+    let refuse = uncopyable == Uncopyable::Refuse;
+    // A name that leads out of the folder has no place.
+    let refused = |name: &str| refuse && name.strip_prefix(&prefix).is_some_and(|rest| rest.split(['/', '\\']).any(|part| part == ".."));
+    // A small archive can hold more than any disk. Each file gets the size it says and no more, and all of them have to fit.
+    let mut room = crate::util::free_space(to).unwrap_or(u64::MAX);
+    let mut fits = |size: u64| -> AppResult<()> {
+        room = room.checked_sub(size).ok_or_else(|| AppError::Command("there is not enough space on this disk to unpack that".into()))?;
+        Ok(())
+    };
+    let mut write = |name: &str, is_dir: bool, size: u64, file: &mut dyn Read| -> AppResult<()> {
         let Some(rest) = place(name) else { return Ok(()) };
         found = true;
         let target = rest.map_or_else(|| to.to_path_buf(), |rest| to.join(rest));
         if is_dir {
             std::fs::create_dir_all(&target)?;
-        } else if let Some(file) = file {
+        } else {
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            std::io::copy(file, &mut File::create(&target)?)?;
+            // Two names can become the same one here (`a:b` and `a_b`, `A` and `a`).
+            let made = if refuse { File::options().write(true).create_new(true).open(&target) } else { File::create(&target) };
+            let mut out = match made {
+                Err(error) if refuse && error.kind() == std::io::ErrorKind::AlreadyExists => return Err(not_moved(name)),
+                made => made?,
+            };
+            let copied = match std::io::copy(&mut file.take(size.saturating_add(1)), &mut out) {
+                Ok(copied) if copied > size => Err(AppError::InvalidArgument(format!("{name} is larger than the archive says"))),
+                copied => copied.at(&target),
+            };
+            if let Err(error) = copied {
+                // Half a file looks like a whole one.
+                drop(out);
+                let _ = std::fs::remove_file(&target);
+                return Err(error);
+            }
         }
         Ok(())
     };
     if unpack::handles(archive) {
         let unpacked = unpack::open(archive)?;
+        for item in unpacked.items.iter().filter(|item| place(&item.name).is_some()) {
+            fits(item.size)?;
+        }
         for item in &unpacked.items {
+            if refused(&item.name) {
+                return Err(not_moved(&item.name));
+            }
             if place(&item.name).is_some() {
-                write(&item.name, item.is_dir, Some(&mut unpacked.reader(item)?))?;
+                write(&item.name, item.is_dir, item.size, &mut unpacked.reader(item)?)?;
             }
         }
     } else {
         let mut zip = open(archive)?;
+        // Before the first file, so that nothing is left half unpacked.
+        for i in 0..zip.len() {
+            let Ok(file) = zip.by_index_raw(i) else { continue };
+            if file.name().is_ok_and(|name| place(&normal(&name)).is_some()) {
+                fits(file.size())?;
+            }
+        }
         for i in 0..zip.len() {
             let Some(Ok(name)) = zip.name_for_index(i).map(|n| n.map(|n| normal(&n))) else { continue };
+            if refused(&name) {
+                return Err(not_moved(name));
+            }
             if place(&name).is_none() {
                 continue;
             }
             let mut file = zip.by_index(i).map_err(|e| AppError::InvalidArgument(format!("{name} cannot be read: {e}")))?;
             // A link is written as a file with where it goes, never followed.
-            let is_dir = file.is_dir();
-            write(&name, is_dir, Some(&mut file))?;
+            let (is_dir, size) = (file.is_dir(), file.size());
+            write(&name, is_dir, size, &mut file)?;
         }
     }
     if !found {
@@ -297,7 +350,7 @@ fn is_or_in(name: &str, folder: &str) -> bool {
 /// one. What does not change is copied as it is, without unpacking.
 pub fn change(archive: &Path, changes: &[Change]) -> AppResult<()> {
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let _guard = ONE_AT_A_TIME.locked();
     if unpack::handles(archive) {
         return Err(AppError::InvalidArgument("only zip files can be changed; extract this archive instead".into()));
     }
@@ -376,8 +429,8 @@ fn put(out: &mut ZipWriter<BufWriter<File>>, change: &Change) -> std::io::Result
     }
 }
 
-/// The changes that put a file or folder at `name`. Links are left out: they could go around in circles.
-pub fn adding(from: &Path, name: &str) -> std::io::Result<Vec<Change>> {
+/// The changes that put a file or folder at `name`. Links in it are never followed: they could go around in circles.
+pub fn adding(from: &Path, name: &str, uncopyable: Uncopyable) -> AppResult<Vec<Change>> {
     let mut changes = Vec::new();
     let mut todo = vec![(from.to_path_buf(), name.to_string())];
     while let Some((path, name)) = todo.pop() {
@@ -386,11 +439,13 @@ pub fn adding(from: &Path, name: &str) -> std::io::Result<Vec<Change>> {
             continue;
         }
         changes.push(Change::Folder(name.clone()));
-        let mut children = std::fs::read_dir(&path)?.collect::<Result<Vec<_>, _>>()?;
+        let mut children = std::fs::read_dir(&path).at(&path)?.collect::<Result<Vec<_>, _>>()?;
         children.sort_by_key(|c| std::cmp::Reverse(c.file_name()));
         for child in children {
             if !child.file_type()?.is_symlink() {
                 todo.push((child.path(), format!("{name}/{}", child.file_name().to_string_lossy())));
+            } else if uncopyable == Uncopyable::Refuse {
+                return Err(not_moved(format!("the link {}", child.path().display())));
             }
         }
     }
@@ -405,9 +460,9 @@ pub fn compress(paths: &[PathBuf], to: &Path) -> AppResult<()> {
     let mut changes = Vec::new();
     for path in paths {
         let name = path.file_name().ok_or_else(|| AppError::InvalidArgument("this folder cannot be compressed".into()))?;
-        changes.extend(adding(path, &name.to_string_lossy())?);
+        changes.extend(adding(path, &name.to_string_lossy(), Uncopyable::LeaveOut)?);
     }
-    crate::storage::atomic::replace_with(to, |tmp| {
+    crate::storage::atomic::create_with(to, |tmp| {
         let mut out = ZipWriter::new(BufWriter::new(File::create(tmp)?));
         for change in &changes {
             put(&mut out, change)?;
@@ -421,7 +476,7 @@ pub fn compress(paths: &[PathBuf], to: &Path) -> AppResult<()> {
 pub fn read_path(path: &Path) -> AppResult<Vec<u8>> {
     match split(path) {
         Some((archive, inner)) => read(&archive, &inner),
-        None => Ok(std::fs::read(path)?),
+        None => std::fs::read(path).at(path),
     }
 }
 
@@ -430,8 +485,8 @@ pub fn size_of(path: &Path) -> AppResult<u64> {
     match split(path) {
         Some((archive, inner)) => stat(&archive, &inner)?
             .map(|e| e.size)
-            .ok_or_else(|| AppError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, path.display().to_string()))),
-        None => Ok(std::fs::metadata(path)?.len()),
+            .ok_or_else(|| missing(&archive, &inner)),
+        None => Ok(std::fs::metadata(path).at(path)?.len()),
     }
 }
 
@@ -486,6 +541,31 @@ mod tests {
     }
 
     #[test]
+    fn unpacks_no_more_than_fits() {
+        let dir = tempfile::tempdir().unwrap();
+        let zip = dir.path().join("a.zip");
+        let mut out = zip::ZipWriter::new(File::create(&zip).unwrap());
+        out.start_file("a.txt", SimpleFileOptions::default()).unwrap();
+        out.write_all(&vec![b'a'; 100_000]).unwrap();
+        out.finish().unwrap();
+        let good = std::fs::read(&zip).unwrap();
+        // The size in the list at the end of the file, 24 bytes into its entry.
+        let at = good.windows(4).position(|w| w == b"PK\x01\x02").unwrap() + 24;
+        let says = |size: u32| {
+            let mut bytes = good.clone();
+            bytes[at..at + 4].copy_from_slice(&size.to_le_bytes());
+            std::fs::write(&zip, bytes).unwrap();
+        };
+        let to = dir.path().join("out");
+        says(10);
+        assert!(extract(&zip, "", &to, Uncopyable::LeaveOut).is_err());
+        assert!(!to.join("a.txt").exists());
+        says(100_000);
+        extract(&zip, "", &to, Uncopyable::LeaveOut).unwrap();
+        assert_eq!(std::fs::metadata(to.join("a.txt")).unwrap().len(), 100_000);
+    }
+
+    #[test]
     fn changes_zip_files() {
         let dir = tempfile::tempdir().unwrap();
         let jar = sample(dir.path());
@@ -493,7 +573,7 @@ mod tests {
         std::fs::create_dir_all(extra.join("sub")).unwrap();
         std::fs::write(extra.join("sub/a.txt"), "a").unwrap();
         let mut changes = vec![Change::Bytes("META-INF/MANIFEST.MF".into(), b"new".to_vec()), Change::Remove("empty".into()), Change::Rename("com".into(), "org".into())];
-        changes.extend(adding(&extra, "more").unwrap());
+        changes.extend(adding(&extra, "more", Uncopyable::LeaveOut).unwrap());
         change(&jar, &changes).unwrap();
         assert_eq!(names(&jar), ["META-INF/MANIFEST.MF", "org/example/Main.java", "readme.txt", "more/", "more/sub/", "more/sub/a.txt"]);
         assert_eq!(read(&jar, "META-INF/MANIFEST.MF").unwrap(), b"new");
@@ -510,12 +590,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let jar = sample(dir.path());
         let out = dir.path().join("out");
-        extract(&jar, "", &out).unwrap();
+        extract(&jar, "", &out, Uncopyable::LeaveOut).unwrap();
         assert_eq!(std::fs::read_to_string(out.join("com/example/Main.java")).unwrap(), "class Main {}");
         assert!(out.join("empty").is_dir());
-        extract(&jar, "readme.txt", &dir.path().join("one.txt")).unwrap();
+        extract(&jar, "readme.txt", &dir.path().join("one.txt"), Uncopyable::LeaveOut).unwrap();
         assert_eq!(std::fs::read_to_string(dir.path().join("one.txt")).unwrap(), "hello");
-        assert!(extract(&jar, "nothing", &dir.path().join("x")).is_err());
+        assert!(extract(&jar, "nothing", &dir.path().join("x"), Uncopyable::LeaveOut).is_err());
         let made = dir.path().join("made.zip");
         compress(&[out], &made).unwrap();
         assert_eq!(read(&made, "out/readme.txt").unwrap(), b"hello");
@@ -536,7 +616,7 @@ mod tests {
         zip.start_file("../out.txt", SimpleFileOptions::default()).unwrap();
         zip.write_all(b"x").unwrap();
         zip.finish().unwrap();
-        extract(&path, "", &dir.path().join("in")).unwrap();
+        extract(&path, "", &dir.path().join("in"), Uncopyable::LeaveOut).unwrap();
         assert!(!dir.path().join("out.txt").exists());
     }
 
@@ -562,13 +642,11 @@ mod tests {
         // Made by the program that reads them, where the system has it.
         if cfg!(windows) {
             let files = dir.path().join("files");
-            extract(&plain, "", &files).unwrap();
-            for ext in ["7z"] {
-                let to = dir.path().join(format!("a.{ext}"));
-                let made = std::process::Command::new("C:\\Windows\\System32\\tar.exe").args(["-a", "-cf"]).arg(&to).arg("-C").arg(&files).arg(".").status().unwrap();
-                assert!(made.success());
-                all.push(to);
-            }
+            extract(&plain, "", &files, Uncopyable::LeaveOut).unwrap();
+            let to = dir.path().join("a.7z");
+            let made = std::process::Command::new("C:\\Windows\\System32\\tar.exe").args(["-a", "-cf"]).arg(&to).arg("-C").arg(&files).arg(".").status().unwrap();
+            assert!(made.success());
+            all.push(to);
         }
         if cfg!(any(windows, target_os = "macos")) {
             // As GNU tar makes them.
@@ -583,7 +661,7 @@ mod tests {
             assert_eq!(read(&archive, "src/main.rs").unwrap(), b"fn main() {}");
             assert!(change(&archive, &[Change::Remove("src".into())]).is_err());
             let out = dir.path().join("out");
-            extract(&archive, "src", &out).unwrap();
+            extract(&archive, "src", &out, Uncopyable::Refuse).unwrap();
             assert!(out.join("main.rs").exists());
             std::fs::remove_dir_all(out).unwrap();
         }

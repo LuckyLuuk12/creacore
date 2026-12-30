@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 use crate::error::{AppError, AppResult};
+use crate::util::{hide_window, Locked};
 
 /// Most of the output that is kept: its start and its end.
 const MOST: usize = 100 * 1024;
@@ -22,16 +23,6 @@ pub struct Ran {
     pub output: String,
     /// Stopped because it took too long, or by the person.
     pub stopped: bool,
-}
-
-pub fn hide_window(command: &mut Command) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
-    #[cfg(not(windows))]
-    let _ = command;
 }
 
 /// A process that `kill_tree` can end with everything it started.
@@ -126,9 +117,7 @@ pub fn run(command: &str, folder: &Path, seconds: u64, cancel: &AtomicBool) -> A
         open.push(std::thread::spawn(move || {
             let mut buffer = [0u8; 8192];
             while let Ok(n @ 1..) = pipe.read(&mut buffer) {
-                if let Ok(mut kept) = kept.lock() {
-                    kept.add(&buffer[..n]);
-                }
+                kept.locked().add(&buffer[..n]);
             }
         }));
     }
@@ -150,7 +139,7 @@ pub fn run(command: &str, folder: &Path, seconds: u64, cancel: &AtomicBool) -> A
     while open.iter().any(|t| !t.is_finished()) && ended.elapsed() < Duration::from_secs(2) {
         std::thread::sleep(Duration::from_millis(20));
     }
-    let output = kept.lock().map(|k| k.text()).unwrap_or_default();
+    let output = kept.locked().text();
     Ok(Ran { code, output, stopped })
 }
 

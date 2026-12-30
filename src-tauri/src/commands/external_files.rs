@@ -1,5 +1,6 @@
 //! Dropped and pasted files from outside the app (docs/decisions/0028).
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -7,7 +8,7 @@ use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Manager, State};
 
 use crate::commands::images::percent_decode;
-use crate::error::{AppError, AppResult};
+use crate::error::{AppError, AppResult, AtPath};
 use crate::external_files::DropBridge;
 use crate::project;
 
@@ -65,9 +66,21 @@ pub async fn fs_import_bytes(app: AppHandle, request: Request<'_>) -> AppResult<
     };
     let bytes = bytes.clone();
     tauri::async_runtime::spawn_blocking(move || -> AppResult<String> {
-        std::fs::create_dir_all(&folder)?;
-        let target = project::unique_path(&folder.join(name));
-        std::fs::write(&target, &bytes)?;
+        std::fs::create_dir_all(&folder).at(&folder)?;
+        let wanted = folder.join(name);
+        // The next name when another program takes this one first.
+        let (target, mut file) = loop {
+            let target = project::unique_path(&wanted);
+            match std::fs::File::create_new(&target) {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                made => break (target.clone(), made.at(&target)?),
+            }
+        };
+        if let Err(error) = file.write_all(&bytes) {
+            drop(file);
+            let _ = std::fs::remove_file(&target);
+            return Err(error).at(&target);
+        }
         Ok(target.display().to_string())
     })
     .await

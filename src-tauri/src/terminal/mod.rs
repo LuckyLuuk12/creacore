@@ -16,6 +16,7 @@ use serde::Serialize;
 use tauri::ipc::Channel;
 
 use crate::error::{AppError, AppResult};
+use crate::util::Locked;
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -108,8 +109,7 @@ impl TerminalManager {
             })
             .map_err(|e| AppError::Internal(e.to_string()))?;
         self.sessions
-            .lock()
-            .map_err(|_| AppError::Internal("terminal state poisoned".into()))?
+            .locked()
             .insert(id, Session { master: pair.master, input, killer });
 
         let sessions = self.sessions.clone();
@@ -134,7 +134,7 @@ impl TerminalManager {
                 }
                 let code = child.wait().ok().map(|status| status.exit_code());
                 // Closed after the lock is released: closing a terminal can take a moment.
-                let ended = sessions.lock().ok().and_then(|mut map| map.remove(&id));
+                let ended = sessions.locked().remove(&id);
                 drop(ended);
                 let _ = events.send(TerminalEvent::Exit { code });
             })
@@ -145,13 +145,13 @@ impl TerminalManager {
     }
 
     pub fn write(&self, id: u32, data: &str) -> AppResult<()> {
-        let map = self.lock()?;
+        let map = self.sessions.locked();
         let session = map.get(&id).ok_or_else(|| unknown(id))?;
         session.input.send(data.as_bytes().to_vec()).map_err(|_| unknown(id))
     }
 
     pub fn resize(&self, id: u32, cols: u16, rows: u16) -> AppResult<()> {
-        let map = self.lock()?;
+        let map = self.sessions.locked();
         let session = map.get(&id).ok_or_else(|| unknown(id))?;
         session
             .master
@@ -160,7 +160,7 @@ impl TerminalManager {
     }
 
     pub fn kill(&self, id: u32) -> AppResult<()> {
-        let session = self.lock()?.remove(&id);
+        let session = self.sessions.locked().remove(&id);
         if let Some(mut session) = session {
             let _ = session.killer.kill();
         }
@@ -169,17 +169,9 @@ impl TerminalManager {
 
     /// Ends every session (on application exit).
     pub fn kill_all(&self) {
-        if let Ok(mut map) = self.sessions.lock() {
-            for (_, mut session) in map.drain() {
-                let _ = session.killer.kill();
-            }
+        for (_, mut session) in self.sessions.locked().drain() {
+            let _ = session.killer.kill();
         }
-    }
-
-    fn lock(&self) -> AppResult<std::sync::MutexGuard<'_, HashMap<u32, Session>>> {
-        self.sessions
-            .lock()
-            .map_err(|_| AppError::Internal("terminal state poisoned".into()))
     }
 }
 

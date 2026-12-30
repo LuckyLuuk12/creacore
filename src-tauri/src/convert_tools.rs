@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::error::{AppError, AppResult};
+use crate::util::Locked;
 
 /// File name of the manifest in the converter's build (scripts/convert-tools.ts).
 const MANIFEST: &str = "creacore-tools.json";
@@ -137,7 +138,7 @@ pub struct Downloads(Mutex<HashMap<String, Arc<AtomicBool>>>);
 impl Downloads {
     /// Notes that a download begins; its flag turns false to stop it.
     pub fn begin(&self, id: &str) -> AppResult<Arc<AtomicBool>> {
-        let mut going = self.0.lock().map_err(|_| AppError::Internal("lock".into()))?;
+        let mut going = self.0.locked();
         if going.contains_key(id) {
             return Err(AppError::Command("This tool is being downloaded already.".into()));
         }
@@ -147,13 +148,11 @@ impl Downloads {
     }
 
     pub fn end(&self, id: &str) {
-        if let Ok(mut going) = self.0.lock() {
-            going.remove(id);
-        }
+        self.0.locked().remove(id);
     }
 
     pub fn stop(&self, id: &str) {
-        if let Some(flag) = self.0.lock().ok().and_then(|going| going.get(id).cloned()) {
+        if let Some(flag) = self.0.locked().get(id) {
             flag.store(false, Ordering::Relaxed);
         }
     }

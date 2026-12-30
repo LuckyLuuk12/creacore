@@ -9,6 +9,7 @@ use tauri::ipc::{InvokeBody, Request, Response};
 
 use crate::error::{AppError, AppResult};
 use crate::storage::atomic::write_atomic;
+use crate::util::blocking;
 
 /// Largest blob accepted (images keep their undo steps as PNG patches).
 const MAX_BLOB: usize = 128 * 1024 * 1024;
@@ -23,10 +24,6 @@ fn blob_path(app: &tauri::AppHandle, key: &str) -> AppResult<PathBuf> {
         return Err(AppError::InvalidArgument(format!("invalid history key {key:?}")));
     }
     Ok(dir(app).join(format!("{key}.bin")))
-}
-
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| AppError::Internal(e.to_string()))?
 }
 
 /// The stored blob, or an empty body when there is none.

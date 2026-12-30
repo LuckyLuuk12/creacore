@@ -20,7 +20,13 @@ be two, and some with none.
   (Windows). A file can name a picture on `\\server\share`, and Windows signs
   in there by itself. Every backend call is checked in one place, for any
   argument that is such a path. A yes is remembered, a no until CreaCore
-  closes. Links to such places are not followed to list a folder.
+  closes. Links to such places are not followed to list a folder. Windows has
+  many spellings for such a place (`\\.\GLOBALROOT\...`, `\\.\C:\..\UNC\...`),
+  so of the paths that start with `\\?\` or `\\.\` only plain ones on a drive or
+  volume count as local.
+- **Git that only looks** (status, diffs, history, blame) does not fetch what is
+  missing in a partial clone: the repository itself names the program for that.
+  A diff then says that files are missing. Git knows this setting since 2.45.
 - **Playlists dressed as videos** are refused before FFmpeg sees them, as they
   can name any other file.
 - **An SVG that is converted** gets pictures from its own folder only. It can
@@ -29,6 +35,11 @@ be two, and some with none.
   its script formats.
 - **LibreOffice** runs with a profile of our own: no macros, no active
   content, nothing loaded from elsewhere, whatever the person's own settings.
+- **Pandoc** runs in its sandbox: a document could name any other file (`\input`,
+  `.. include::`) and have it in the result. The sandbox also keeps out the
+  pictures beside a document, so CreaCore puts those from the document's own
+  folder in, and leaves the description of the others. Needs Pandoc 2.15.
+- **Programs that convert** a document or picture are stopped after ten minutes.
 - **Extensions with Node.js** start in a folder, and see files, only when the
   folder is trusted (`vscode.askTrust`, `vscode.trustedFolders`). Many load
   settings and code from the project. A message asks once per folder.

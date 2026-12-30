@@ -12,10 +12,7 @@ use crate::assistant::{self, AiRequest, Running};
 use crate::error::{AppError, AppResult};
 use crate::external_files::DropBridge;
 use crate::node::{HostEvent, NodeHosts};
-
-async fn blocking<T: Send + 'static>(job: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
-    tauri::async_runtime::spawn_blocking(job).await.map_err(|e| AppError::Internal(e.to_string()))?
-}
+use crate::util::blocking;
 
 /// Keeps a key in the credential store, for one address. No command gives it back.
 #[tauri::command]

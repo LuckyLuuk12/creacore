@@ -19,6 +19,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 
 use crate::error::{AppError, AppResult};
+use crate::util::Locked;
 use formats::Format;
 use handlers::{Edge, HandlerId, Programs, Tool};
 
@@ -93,7 +94,7 @@ pub struct Converter {
 
 impl Converter {
     pub fn programs(&self, refresh: bool) -> Programs {
-        let mut guard = self.programs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.programs.locked();
         if refresh || guard.is_none() {
             *guard = Some(Programs::detect());
         }
@@ -151,6 +152,13 @@ impl Converter {
         }
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
+        }
+        // A conversion can take a while: what was put there in the meantime stays.
+        if !overwrite && !same_path(source, target) {
+            match std::fs::File::create_new(target) {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(AppError::InvalidArgument(format!("{} already exists", target.display()))),
+                made => drop(made?),
+            }
         }
         std::fs::copy(&current, target)?;
         Ok(Converted { output: target.display().to_string(), steps })

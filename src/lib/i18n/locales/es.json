@@ -6734,5 +6734,9 @@
 	"“Add Type…” takes any extension or file name.": "“Añadir tipo…” acepta cualquier extensión o nombre de archivo.",
 	"“{0}” cannot be saved yet": "“{0}” todavía no se puede guardar",
 	"“{0}” has unsaved changes.": "“{0}” tiene cambios sin guardar.",
-	"✓ Everything the pack names is there": "✓ Está todo lo que nombra el paquete"
+	"✓ Everything the pack names is there": "✓ Está todo lo que nombra el paquete",
+	"There is a Git repository here, but Git cannot use it:": "Aquí hay un repositorio Git, pero Git no puede usarlo:",
+	"Files left out because they are only online: {0}": "Archivos omitidos porque solo están en línea: {0}",
+	"Downloads these files": "Descarga estos archivos",
+	"Search Them Too": "Buscar también en ellos"
 }
