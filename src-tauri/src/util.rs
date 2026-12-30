@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use crate::error::{AppError, AppResult};
 
@@ -25,6 +26,16 @@ impl<T> Locked<T> for Mutex<T> {
 /// Runs work that waits (files, programs, the network) off the threads that answer the page.
 pub async fn blocking<T: Send + 'static>(work: impl FnOnce() -> AppResult<T> + Send + 'static) -> AppResult<T> {
     tauri::async_runtime::spawn_blocking(work).await.map_err(|e| AppError::Internal(e.to_string()))?
+}
+
+/// Removes the files in `folder` that were not changed for `keep`. For what can be made again.
+pub fn clear_old(folder: &Path, keep: Duration) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let Ok(meta) = entry.metadata() else { continue };
+        if meta.is_file() && meta.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > keep) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Starts a console program without a window of its own on Windows.
@@ -55,6 +66,19 @@ pub fn free_space(path: &Path) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clears_only_old_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        std::fs::write(path("new"), "").unwrap();
+        std::fs::write(path("old"), "").unwrap();
+        std::fs::create_dir(path("folder")).unwrap();
+        let hours = |n: u64| Duration::from_secs(n * 3600);
+        std::fs::File::options().write(true).open(path("old")).unwrap().set_modified(std::time::SystemTime::now() - hours(3)).unwrap();
+        clear_old(dir.path(), hours(2));
+        assert!(path("new").exists() && path("folder").exists() && !path("old").exists());
+    }
 
     #[test]
     fn a_lock_works_after_a_panic() {

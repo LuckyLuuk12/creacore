@@ -88,7 +88,7 @@ pub(crate) fn write_private(file: &Path, contents: &str) -> AppResult<()> {
     f.write_all(contents.as_bytes())?;
     f.sync_all()?;
     drop(f);
-    std::fs::rename(&temp, file)?;
+    crate::storage::atomic::replace(&temp, file)?;
     Ok(())
 }
 

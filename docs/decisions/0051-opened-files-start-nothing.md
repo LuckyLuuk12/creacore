@@ -19,6 +19,10 @@ terminal, hooks and filters included.
   set their own SSH command, credential helper or transport.
   Searching subfolders for repositories only looks at files, and skips a
   `.git` file that points to another computer, as opening it would connect.
+  See 0065 for the other places a repository can name.
+- **Notebooks** (`kernel.rs`): the Python environments beside a notebook are
+  known by their `pyvenv.cfg`. Their Python runs only after the person agreed
+  to run the notebook.
 - **FFmpeg** (`video.rs`, `LOCAL_ONLY`): every input may only be a local
   file, so a playlist dressed as a video cannot reach the internet in any
   FFmpeg version.

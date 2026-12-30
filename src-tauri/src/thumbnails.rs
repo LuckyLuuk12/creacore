@@ -53,12 +53,17 @@ pub fn cache_name(path: &Path, len: u64, modified: Option<std::time::SystemTime>
     format!("{:016x}.png", hasher.finish())
 }
 
-/// A PNG thumbnail of the picture or video at `path`, from `cache` when it is there.
+/// A PNG thumbnail of the picture or video at `path`, from `cache` when it is
+/// there. Empty when that would download the file (OneDrive and others).
 pub fn thumbnail(path: &Path, cache: &Path, ffmpeg: Option<&Path>) -> AppResult<Vec<u8>> {
     let meta = std::fs::metadata(path)?;
     let cached = cache.join(cache_name(path, meta.len(), meta.modified().ok()));
     if let Ok(bytes) = std::fs::read(&cached) {
         return Ok(bytes);
+    }
+    if crate::project::scan::online_only(&meta) {
+        // Windows may have one without the file. Not kept: a better one is possible once the file is here.
+        return Ok(shell(path).unwrap_or_default());
     }
     let ext = extension(path);
     let picture_type = PICTURES.contains(&ext.as_str());

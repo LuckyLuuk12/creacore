@@ -105,10 +105,7 @@ pub async fn archive_create(paths: Vec<String>, to: String) -> AppResult<()> {
 #[tauri::command]
 pub async fn archive_extract(path: String, to: String) -> AppResult<()> {
     blocking(move || {
-        if Path::new(&to).exists() {
-            return Err(AppError::InvalidArgument(format!("{to} already exists")));
-        }
-        project::archive::extract(Path::new(&path), "", Path::new(&to), project::archive::Uncopyable::LeaveOut)
+        project::archive::extract_all(Path::new(&path), Path::new(&to))
     })
     .await
 }

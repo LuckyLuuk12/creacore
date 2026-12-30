@@ -9,6 +9,9 @@
 //! What runs by itself (status, diffs, blame, automatic fetching) must not
 //! start programs named in the repository's own settings: a downloaded
 //! folder can bring its own `.git/config`. See `read` and `auto_fetch`.
+//! Nor may it make git read from another computer, see `places`.
+
+mod places;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -33,6 +36,7 @@ pub fn git_command(cwd: &Path) -> Command {
 
 /// Runs git and returns stdout; a non-zero exit becomes an error with stderr.
 pub fn run(cwd: &Path, args: &[&str]) -> AppResult<String> {
+    places::stay_here(cwd)?;
     output_of(git_command(cwd).args(args))
 }
 
@@ -47,6 +51,7 @@ fn looking_command(cwd: &Path) -> Command {
 
 /// As `run`, for commands that only look.
 fn look(cwd: &Path, args: &[&str]) -> AppResult<String> {
+    places::stay_here(cwd)?;
     output_of(looking_command(cwd).args(args))
 }
 
@@ -133,10 +138,19 @@ fn runs_when_fetching(key: &str) -> bool {
 
 /// Fetching on a timer: nobody asked for it just now, so it does less than
 /// the Fetch button. Hooks are off, and repositories that bring their own
-/// programs are left alone.
+/// programs or fetch from a folder on another computer are left alone.
 pub fn auto_fetch(root: &Path) -> AppResult<String> {
-    if let Some((key, _)) = own_settings(root)?.iter().find(|(key, _)| runs_when_fetching(key)) {
+    let settings = own_settings(root)?;
+    if let Some((key, _)) = settings.iter().find(|(key, _)| runs_when_fetching(key)) {
         return Err(AppError::Command(format!("not fetched by itself: this repository sets {key}")));
+    }
+    // The address is the value, or for `url.<address>.insteadOf` in the key.
+    let elsewhere = |(key, value): &(String, String)| {
+        let instead = key.strip_prefix("url.").and_then(|k| k.rsplit_once('.')).map(|(address, _)| address);
+        (key.starts_with("remote.") && places::is_elsewhere(root, value)) || instead.is_some_and(|address| places::is_elsewhere(root, address))
+    };
+    if settings.iter().any(elsewhere) {
+        return Err(AppError::Command("not fetched by itself: the remote is a folder on another computer".into()));
     }
     run(root, &["-c", "core.hooksPath=/dev/null", "-c", "core.alternateRefsCommand=", "-c", "protocol.ext.allow=never", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--all", "--prune", "--no-recurse-submodules"])
 }
@@ -259,9 +273,7 @@ fn is_repository(folder: &Path) -> bool {
         return dot_git.join("HEAD").is_file();
     }
     // Submodules and worktrees have a file with the place. One on another computer would be connected to by just looking.
-    meta.is_file()
-        && meta.len() < 4096
-        && std::fs::read_to_string(&dot_git).is_ok_and(|text| text.strip_prefix("gitdir:").is_some_and(|to| !to.trim().replace('\\', "/").starts_with("//")))
+    meta.is_file() && meta.len() < 4096 && std::fs::read_to_string(&dot_git).is_ok_and(|text| text.starts_with("gitdir:")) && places::stay_here(folder).is_ok()
 }
 
 /// Repositories in the subfolders of `root`, up to `depth` levels down; the nearest are found first.
@@ -672,6 +684,22 @@ mod tests {
         stage(root, &["a.txt".into()]).unwrap();
         remove_history(&root.join(".git")).unwrap();
         assert!(!root.join(".git").exists() && root.join("a.txt").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn does_not_open_what_leads_to_another_computer() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        run(root, &["init", "-q"]).unwrap();
+        assert!(info(root).root.is_some());
+        run(root, &["config", "remote.nas.url", "//far.invalid/git/a"]).unwrap();
+        assert!(info(root).root.is_some());
+        assert!(auto_fetch(root).unwrap_err().to_string().contains("another computer"));
+        run(root, &["config", "include.path", "//far.invalid/share/x"]).unwrap();
+        let info = info(root);
+        assert!(info.root.is_none() && info.problem.unwrap().contains("far.invalid"));
+        assert!(status(root).is_err() && log(root, 1).is_err());
     }
 
     #[test]

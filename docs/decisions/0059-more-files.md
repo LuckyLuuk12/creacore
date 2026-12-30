@@ -18,7 +18,7 @@ for special files are off until one is opened (ADR 0055).
   vector editor. (Changed by ADR 0062: they are edited in place.)
 - **Archives** other than zip (`tar`, `7z`, `rar` and packed ones) are read
   only. They are unpacked once into one plain tar in the cache folder. Gzip is
-  unpacked by CreaCore, the others by the system's `bsdtar`.
+  unpacked by CreaCore, 7z and rar by the system's `bsdtar` (0065 says why).
 - **HEIC and JPEG XL** are decoded by the system (Windows' imaging, or
   ImageMagick), as HEIC is covered by patents. Raw photos show the picture
   that the camera put in them.

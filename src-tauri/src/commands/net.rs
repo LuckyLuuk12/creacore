@@ -8,6 +8,7 @@ use tauri::{AppHandle, State};
 use crate::error::{AppError, AppResult};
 use crate::net::service::{Answer, InviteInfo, NetStatus, SendResult};
 use crate::net::NetService;
+use crate::util::blocking;
 
 #[tauri::command]
 pub fn net_status(net: State<'_, NetService>) -> NetStatus {
@@ -20,18 +21,21 @@ pub async fn net_set_enabled(net: State<'_, NetService>, enabled: bool) -> AppRe
 }
 
 #[tauri::command]
-pub fn net_set_device_name(net: State<'_, NetService>, name: String) -> AppResult<()> {
-    net.set_device_name(&name)
+pub async fn net_set_device_name(net: State<'_, NetService>, name: String) -> AppResult<()> {
+    let net = net.inner().clone();
+    blocking(move || net.set_device_name(&name)).await
 }
 
 #[tauri::command]
-pub fn net_add_share(net: State<'_, NetService>, name: String, path: String) -> AppResult<()> {
-    net.add_share(&name, &path)
+pub async fn net_add_share(net: State<'_, NetService>, name: String, path: String) -> AppResult<()> {
+    let net = net.inner().clone();
+    blocking(move || net.add_share(&name, &path)).await
 }
 
 #[tauri::command]
-pub fn net_remove_share(net: State<'_, NetService>, name: String) -> AppResult<()> {
-    net.remove_share(&name)
+pub async fn net_remove_share(net: State<'_, NetService>, name: String) -> AppResult<()> {
+    let net = net.inner().clone();
+    blocking(move || net.remove_share(&name)).await
 }
 
 #[derive(Serialize)]
@@ -88,13 +92,15 @@ pub fn net_answer(net: State<'_, NetService>, prompt: u64, answer: Answer) {
 }
 
 #[tauri::command]
-pub fn net_set_peer_access(net: State<'_, NetService>, id: String, allow_read: bool, allow_write: bool) -> AppResult<()> {
-    net.set_peer_access(&id, allow_read, allow_write)
+pub async fn net_set_peer_access(net: State<'_, NetService>, id: String, allow_read: bool, allow_write: bool) -> AppResult<()> {
+    let net = net.inner().clone();
+    blocking(move || net.set_peer_access(&id, allow_read, allow_write)).await
 }
 
 #[tauri::command]
-pub fn net_forget_peer(net: State<'_, NetService>, id: String) -> AppResult<()> {
-    net.forget_peer(&id)
+pub async fn net_forget_peer(net: State<'_, NetService>, id: String) -> AppResult<()> {
+    let net = net.inner().clone();
+    blocking(move || net.forget_peer(&id)).await
 }
 
 #[tauri::command]
@@ -136,14 +142,16 @@ pub async fn net_send_clipboard(net: State<'_, NetService>, text: String) -> App
 }
 
 #[tauri::command]
-pub fn net_set_peer_options(net: State<'_, NetService>, id: String, clipboard: bool, allow_backup: bool) -> AppResult<()> {
-    net.set_peer_options(&id, clipboard, allow_backup)
+pub async fn net_set_peer_options(net: State<'_, NetService>, id: String, clipboard: bool, allow_backup: bool) -> AppResult<()> {
+    let net = net.inner().clone();
+    blocking(move || net.set_peer_options(&id, clipboard, allow_backup)).await
 }
 
 /// Where received files go; null for the Downloads folder.
 #[tauri::command]
-pub fn net_set_receive_folder(net: State<'_, NetService>, path: Option<String>) -> AppResult<()> {
-    net.set_receive_folder(path)
+pub async fn net_set_receive_folder(net: State<'_, NetService>, path: Option<String>) -> AppResult<()> {
+    let net = net.inner().clone();
+    blocking(move || net.set_receive_folder(path)).await
 }
 
 /// Starts listening and reconnecting when sync was left on. The Sync module

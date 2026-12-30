@@ -3,7 +3,7 @@ name = "creacore"
 version = "0.1.0"
 description = "Modular desktop environment for creative and productivity work"
 edition = "2021"
-rust-version = "1.82"
+rust-version = "1.94"
 
 [lib]
 # The `_lib` suffix avoids a name clash with the binary on Windows (cargo#8519).
@@ -45,6 +45,9 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 # Archives that are no zip (project/unpack.rs).
 tar = { version = "0.4", default-features = false }
 flate2 = "1"
+bzip2 = "0.6"
+lzma-rust2 = { version = "0.16", default-features = false, features = ["std", "xz"] }
+ruzstd = "0.9"
 # Checks the Node.js download for VS Code extensions against nodejs.org's checksums.
 sha2 = "0.11"
 # The Android updater (docs/decisions/0042): checks downloaded APKs against the updater key, and compares versions.

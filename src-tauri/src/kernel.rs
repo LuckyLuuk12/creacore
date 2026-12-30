@@ -23,10 +23,22 @@ pub struct Python {
     pub environment: Option<String>,
 }
 
-fn check(path: &Path, environment: Option<String>) -> Option<Python> {
+/// A Python of this computer, which runs to say its version.
+fn check(path: &Path) -> Option<Python> {
     let version = version_line(path)?;
     let version = version.strip_prefix("Python ")?.to_string();
-    version.starts_with("3.").then(|| Python { path: path.to_string_lossy().into_owned(), version, environment })
+    version.starts_with("3.").then(|| Python { path: path.to_string_lossy().into_owned(), version, environment: None })
+}
+
+/// A virtual environment, by what it says about itself. Its Python does not run
+/// for this: a folder from the internet can bring its own (docs/decisions/0051).
+fn environment(folder: &Path, name: &str) -> Option<Python> {
+    let path = in_environment(folder);
+    let text = std::fs::read_to_string(folder.join("pyvenv.cfg")).ok()?;
+    let version = text.lines().filter_map(|line| line.split_once('=')).find(|(key, _)| matches!(key.trim(), "version" | "version_info"))?.1;
+    // `3.12.1.final.0`, as virtualenv writes it.
+    let version = version.trim().split('.').take_while(|part| part.starts_with(|c: char| c.is_ascii_digit())).take(3).collect::<Vec<_>>().join(".");
+    (path.is_file() && version.starts_with("3.")).then(|| Python { path: path.to_string_lossy().into_owned(), version, environment: Some(name.to_string()) })
 }
 
 fn in_environment(folder: &Path) -> PathBuf {
@@ -34,15 +46,13 @@ fn in_environment(folder: &Path) -> PathBuf {
 }
 
 /// The Pythons for a notebook in `folder`: virtual environments there and in
-/// the folders above it first, then those of the computer.
+/// the folders above it first, then those of the computer. Called when a
+/// notebook opens, so nothing from its folder runs.
 pub fn find(folder: Option<&Path>) -> Vec<Python> {
     let mut out: Vec<Python> = vec![];
     for dir in folder.into_iter().flat_map(|f| f.ancestors().take(8)) {
         for name in [".venv", "venv", "env", ".env"] {
-            let path = in_environment(&dir.join(name));
-            if path.is_file() {
-                out.extend(check(&path, Some(name.to_string())));
-            }
+            out.extend(environment(&dir.join(name), name));
         }
     }
     let mut candidates: Vec<PathBuf> = vec![];
@@ -60,7 +70,7 @@ pub fn find(folder: Option<&Path>) -> Vec<Python> {
     for path in candidates {
         let real = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
         if path.is_file() && seen.insert(real) {
-            out.extend(check(&path, None));
+            out.extend(check(&path));
         }
     }
     out
@@ -82,6 +92,24 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::process::Stdio;
+
+    #[test]
+    fn finds_environments_without_running_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let make = |name: &str, settings: &str| {
+            let python = in_environment(&dir.path().join(name));
+            std::fs::create_dir_all(python.parent().unwrap()).unwrap();
+            // No program: running it would give no version.
+            std::fs::write(python, "x").unwrap();
+            std::fs::write(dir.path().join(name).join("pyvenv.cfg"), settings).unwrap();
+        };
+        make(".venv", "home = C:\\Python312\ninclude-system-site-packages = false\nversion = 3.12.1\n");
+        make("venv", "home = /usr/bin\nversion_info = 3.11.4.final.0\n");
+        make("env", "version = 2.7.18\n");
+        std::fs::create_dir_all(dir.path().join("notebooks")).unwrap();
+        let found: Vec<_> = find(Some(&dir.path().join("notebooks"))).into_iter().filter(|p| Path::new(&p.path).starts_with(dir.path())).map(|p| (p.environment.unwrap(), p.version)).collect();
+        assert_eq!(found, [(".venv".to_string(), "3.12.1".to_string()), ("venv".to_string(), "3.11.4".to_string())]);
+    }
 
     /// Runs cells with the Python of this computer, when it has one.
     #[test]

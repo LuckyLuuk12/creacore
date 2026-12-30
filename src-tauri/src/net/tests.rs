@@ -145,6 +145,31 @@ fn pairing_access_and_refusals() {
 }
 
 #[test]
+fn settings_that_cannot_be_saved_give_no_new_rights() {
+    tauri::async_runtime::block_on(async {
+        let d = device(YES_ALL);
+        let peer: Peer = serde_json::from_value(json!({ "id": "a", "name": "Phone", "publicKey": "", "allowRead": true, "allowWrite": false, "pairedAt": 0 })).unwrap();
+        d.service.remember(peer).unwrap();
+        d.service.set_device_name("Desk").unwrap();
+        // Nothing can be written over a folder.
+        let file = d._dir.path().join("net").join("sync.json");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir_all(file.join("x")).unwrap();
+
+        assert!(d.service.set_device_name("Other").is_err());
+        assert_eq!(d.service.status().device_name, "Desk");
+        assert!(d.service.set_peer_access("a", true, true).is_err());
+        let rights = || d.service.status().peers.first().map(|p| (p.allow_read, p.allow_write));
+        assert_eq!(rights(), Some((true, false)));
+        // What is taken away is gone at once.
+        assert!(d.service.set_peer_access("a", false, false).is_err());
+        assert_eq!(rights(), Some((false, false)));
+        assert!(d.service.forget_peer("a").is_err());
+        assert_eq!(rights(), None);
+    });
+}
+
+#[test]
 fn sending_files_and_the_clipboard() {
     tauri::async_runtime::block_on(async {
         let desktop = device(YES_ALL);

@@ -173,8 +173,11 @@ fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
 
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
+        .https_only(true)
         .timeout_connect(Some(Duration::from_secs(20)))
-        .timeout_global(Some(Duration::from_secs(900)))
+        // How long nothing may arrive. A limit for all of it would never let a slow connection finish.
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .timeout_per_read(Some(Duration::from_secs(60)))
         .http_status_as_error(false)
         .user_agent("CreaCore")
         .build()
@@ -288,9 +291,9 @@ pub fn install_lts(root: &Path, progress: impl Fn(u64, Option<u64>)) -> AppResul
         let _ = std::fs::remove_dir_all(&staging);
         return Err(error);
     }
-    let _ = std::fs::remove_dir_all(&target);
-    std::fs::rename(staging.join(&folder), &target)?;
+    let placed = crate::storage::atomic::replace_folder(&staging.join(&folder), &target);
     let _ = std::fs::remove_dir_all(&staging);
+    placed?;
     let found = version_of(&binary).ok_or_else(|| AppError::Command("the installed Node.js does not start".into()))?;
     Ok(NodeRuntime { path: binary.to_string_lossy().into_owned(), version: found, source: "CreaCore".into(), managed: true })
 }
@@ -349,6 +352,8 @@ struct Host {
 #[derive(Default)]
 pub struct NodeHosts {
     hosts: Mutex<HashMap<u32, Host>>,
+    /// Told to stop, but maybe not ended yet.
+    stopping: Arc<Mutex<Vec<Arc<Mutex<Child>>>>>,
     next: AtomicU32,
 }
 
@@ -361,9 +366,27 @@ pub fn script_file(cache: &Path, name: &str, extension: &str, text: &str) -> App
         std::fs::create_dir_all(cache)?;
         let temp = cache.join(format!(".{name}-{hash}.tmp"));
         std::fs::write(&temp, text)?;
-        std::fs::rename(&temp, &path)?;
+        crate::storage::atomic::replace(&temp, &path)?;
+        clear_old_scripts(cache, name, extension, &path);
     }
     Ok(path)
+}
+
+/// Takes away the scripts of earlier versions. Another CreaCore may be starting one that is new.
+fn clear_old_scripts(cache: &Path, name: &str, extension: &str, current: &Path) {
+    for entry in std::fs::read_dir(cache).into_iter().flatten().flatten() {
+        let (path, file) = (entry.path(), entry.file_name());
+        let hash = file.to_str().and_then(|f| f.strip_prefix(name)?.strip_prefix('-')?.strip_suffix(extension)?.strip_suffix('.'));
+        let ours = hash.is_some_and(|h| h.len() == 12 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+        let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > Duration::from_secs(24 * 60 * 60));
+        if ours && old && path != current {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+fn has_ended(child: &Arc<Mutex<Child>>) -> bool {
+    !matches!(child.locked().try_wait(), Ok(None))
 }
 
 impl NodeHosts {
@@ -483,15 +506,18 @@ impl NodeHosts {
                 }
                 return;
             }
+            let stopping = self.stopping.clone();
+            stopping.locked().push(child.clone());
             std::thread::spawn(move || {
                 let started = Instant::now();
-                while started.elapsed() < Duration::from_secs(4) {
-                    if matches!(child.locked().try_wait(), Ok(Some(_))) {
-                        return;
+                while !has_ended(&child) {
+                    if started.elapsed() > Duration::from_secs(4) {
+                        let _ = child.locked().kill();
+                        break;
                     }
                     std::thread::sleep(Duration::from_millis(100));
                 }
-                let _ = child.locked().kill();
+                stopping.locked().retain(|c| !Arc::ptr_eq(c, &child));
             });
         }
     }
@@ -504,10 +530,20 @@ impl NodeHosts {
         }
     }
 
+    /// For when the app closes: the threads that wait for hosts end with it, so
+    /// this waits a moment itself, and ends the ones that hang.
     pub fn stop_all(&self) {
         let ids: Vec<u32> = self.hosts.locked().keys().copied().collect();
         for id in ids {
             self.stop(id);
+        }
+        let left = self.stopping.locked().clone();
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_millis(1500) && !left.iter().all(has_ended) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        for child in left.iter().filter(|c| !has_ended(c)) {
+            let _ = child.locked().kill();
         }
     }
 }
@@ -515,6 +551,41 @@ impl NodeHosts {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As a host that hangs: it does not end when its input does.
+    #[test]
+    fn nothing_goes_on_after_the_app_closes() {
+        let hosts = NodeHosts::default();
+        let mut command = Command::new("ping");
+        command.args([if cfg!(windows) { "-n" } else { "-c" }, "30", "127.0.0.1"]);
+        let id = hosts.run("main", command, None, Channel::new(|_| Ok(()))).unwrap();
+        let child = hosts.hosts.locked()[&id].child.clone();
+        // Its window closes first, then the app.
+        hosts.stop_window("main");
+        assert!(!has_ended(&child));
+        let began = Instant::now();
+        hosts.stop_all();
+        assert!(began.elapsed() < Duration::from_secs(3));
+        let _ = child.locked().wait();
+        assert!(began.elapsed() < Duration::from_secs(4));
+    }
+
+    #[test]
+    fn keeps_one_script_of_each_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        for name in ["host-0123456789ab.cjs", "host-other.cjs", "kernel-0123456789ab.py", "host-ba9876543210.cjs"] {
+            std::fs::write(path(name), "old").unwrap();
+            if name != "host-ba9876543210.cjs" {
+                std::fs::File::options().write(true).open(path(name)).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(48 * 3600)).unwrap();
+            }
+        }
+        let made = script_file(dir.path(), "host", "cjs", "new").unwrap();
+        assert!(made.exists() && !path("host-0123456789ab.cjs").exists());
+        for left in ["host-other.cjs", "kernel-0123456789ab.py", "host-ba9876543210.cjs"] {
+            assert!(path(left).exists(), "{left}");
+        }
+    }
 
     #[test]
     fn reads_versions_and_checksums() {

@@ -153,16 +153,23 @@ impl Converter {
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        // A conversion can take a while: what was put there in the meantime stays.
-        if !overwrite && !same_path(source, target) {
-            match std::fs::File::create_new(target) {
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(AppError::InvalidArgument(format!("{} already exists", target.display()))),
-                made => drop(made?),
-            }
-        }
-        std::fs::copy(&current, target)?;
+        put(&current, target, overwrite || same_path(source, target))?;
         Ok(Converted { output: target.display().to_string(), steps })
     }
+}
+
+/// Copies the result to its place, whole or not at all: an older file stays when the disk is full.
+fn put(made: &Path, target: &Path, overwrite: bool) -> AppResult<()> {
+    use crate::storage::atomic;
+    let copy = |to: &Path| std::fs::copy(made, to).map(drop);
+    if overwrite {
+        return Ok(atomic::replace_with(target, copy)?);
+    }
+    // A conversion can take a while: what was put there in the meantime stays.
+    atomic::create_with(target, copy).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => AppError::InvalidArgument(format!("{} already exists", target.display())),
+        _ => e.into(),
+    })
 }
 
 fn same_path(a: &Path, b: &Path) -> bool {
@@ -172,6 +179,23 @@ fn same_path(a: &Path, b: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_result_replaces_a_file_whole_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let (made, target) = (dir.path().join("made"), dir.path().join("a.txt"));
+        std::fs::write(&target, "old").unwrap();
+        // Cannot be read, as when copying breaks off.
+        assert!(put(&made, &target, true).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert!(put(&made, &dir.path().join("b.txt"), false).is_err());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        std::fs::write(&made, "new").unwrap();
+        assert!(put(&made, &target, false).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        put(&made, &target, true).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+    }
 
     #[test]
     fn finds_multi_step_paths() {

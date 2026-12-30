@@ -27,6 +27,14 @@ be two, and some with none.
 - **Git that only looks** (status, diffs, history, blame) does not fetch what is
   missing in a partial clone: the repository itself names the program for that.
   A diff then says that files are missing. Git knows this setting since 2.45.
+- **Git that would read from another computer** is not started
+  (`git/places.rs`). A repository can name files to read: more settings, its
+  history, objects of another repository. CreaCore reads those files first and
+  says which place is the problem. The computer the repository itself is on is
+  fine, and so are remotes there, but Auto Fetch leaves such remotes alone.
+- **Compressed tars** (gzip, bzip2, xz, zstd) are unpacked by CreaCore itself.
+  `bsdtar` looks for itself what is in them, and also reads mtree: a list that
+  takes in any file of this or another computer. It gets only 7z and rar.
 - **Playlists dressed as videos** are refused before FFmpeg sees them, as they
   can name any other file.
 - **An SVG that is converted** gets pictures from its own folder only. It can

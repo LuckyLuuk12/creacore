@@ -91,18 +91,12 @@ fn components(rel: &str) -> AppResult<Vec<&str>> {
         }
         // Windows drops trailing dots and spaces (". ." would mean ".."), and
         // device names such as "CON" are not files.
-        if part.contains(['\\', ':', '\0']) || part.ends_with(['.', ' ']) || part.chars().any(char::is_control) || reserved(part) {
+        if part.contains(['\\', ':', '\0']) || part.ends_with(['.', ' ']) || part.chars().any(char::is_control) || crate::util::is_device_name(part) {
             return Err(denied("a path outside the shared folder"));
         }
         parts.push(part);
     }
     Ok(parts)
-}
-
-fn reserved(name: &str) -> bool {
-    let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_uppercase();
-    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-        || (stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.as_bytes()[3].is_ascii_digit())
 }
 
 fn share_root(scope: &Scope, share: &str) -> AppResult<PathBuf> {

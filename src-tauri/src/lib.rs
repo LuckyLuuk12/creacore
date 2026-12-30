@@ -158,6 +158,12 @@ pub fn run() {
             if let Ok(cache) = app.path().app_cache_dir() {
                 project::unpack::set_cache(cache.join("archives"));
                 convert::handlers::set_office_profile(cache.join("office"));
+                // What can be made again goes after two months. Dropped files stay: a project may use them.
+                std::thread::spawn(move || {
+                    for folder in [thumbnails::cache_dir(cache.clone()), video_analysis::cache_dir(cache), commands::convert::preview_dir()] {
+                        util::clear_old(&folder, std::time::Duration::from_secs(60 * 24 * 60 * 60));
+                    }
+                });
             }
             app.manage(terminal::TerminalManager::default());
             app.manage(project::ProjectWatcher::default());

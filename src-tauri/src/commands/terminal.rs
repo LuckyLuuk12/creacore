@@ -3,11 +3,11 @@ use tauri::Manager;
 
 use crate::error::AppResult;
 use crate::terminal::{TerminalEvent, TerminalInfo, TerminalManager};
+use crate::util::blocking;
 
 #[tauri::command]
-pub fn terminal_spawn(
+pub async fn terminal_spawn(
     app: tauri::AppHandle,
-    manager: tauri::State<'_, TerminalManager>,
     shell: Option<String>,
     cwd: Option<String>,
     cols: u16,
@@ -15,7 +15,7 @@ pub fn terminal_spawn(
     on_event: Channel<TerminalEvent>,
 ) -> AppResult<TerminalInfo> {
     let home = app.path().home_dir().ok();
-    manager.spawn(shell, cwd, cols, rows, home, on_event)
+    blocking(move || app.state::<TerminalManager>().spawn(shell, cwd, cols, rows, home, on_event)).await
 }
 
 #[tauri::command]
@@ -29,8 +29,8 @@ pub fn terminal_resize(manager: tauri::State<'_, TerminalManager>, id: u32, cols
 }
 
 #[tauri::command]
-pub fn terminal_kill(manager: tauri::State<'_, TerminalManager>, id: u32) -> AppResult<()> {
-    manager.kill(id)
+pub async fn terminal_kill(app: tauri::AppHandle, id: u32) -> AppResult<()> {
+    blocking(move || app.state::<TerminalManager>().kill(id)).await
 }
 
 #[tauri::command]

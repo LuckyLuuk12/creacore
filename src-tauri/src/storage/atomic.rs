@@ -67,14 +67,14 @@ fn put_with(path: &Path, make: impl FnOnce(&Path) -> io::Result<()>, put: impl F
     result
 }
 
-/// Renames, trying again for a moment: virus scanners and search indexers
-/// hold files open just after they change, which Windows answers with
-/// "access denied".
-fn replace(from: &Path, to: &Path) -> io::Result<()> {
+/// Tries again for a moment: virus scanners and search indexers hold files
+/// open just after they change. Windows then answers "access denied" (5) for
+/// the file that is replaced and "sharing violation" (32) for the new one.
+fn patiently(rename: impl Fn() -> io::Result<()>, worth_it: impl Fn() -> bool) -> io::Result<()> {
     let mut tries = 0;
     loop {
-        match fs::rename(from, to) {
-            Err(error) if cfg!(windows) && tries < 5 && error.kind() == io::ErrorKind::PermissionDenied && !fs::metadata(to).is_ok_and(|m| m.permissions().readonly() || m.is_dir()) => {
+        match rename() {
+            Err(error) if cfg!(windows) && tries < 5 && matches!(error.raw_os_error(), Some(5 | 32)) && worth_it() => {
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(20 * tries));
             }
@@ -83,16 +83,42 @@ fn replace(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
+/// Renames over what is there, trying again while another program holds one of the two.
+pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    patiently(|| fs::rename(from, to), || !fs::metadata(to).is_ok_and(|m| m.permissions().readonly() || m.is_dir()))
+}
+
 /// Renames, and fails with `AlreadyExists` when something has the new name.
 ///
 /// The system checks that itself, so nothing can come in between. Where a disk
 /// or an old system cannot (FAT, some network folders, Android), it is looked up first.
 pub fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
-    match rename_exclusive(from, to) {
+    let rename = || match rename_exclusive(from, to) {
         Some(result) => result,
         None if fs::symlink_metadata(to).is_ok() => Err(io::ErrorKind::AlreadyExists.into()),
         None => fs::rename(from, to),
+    };
+    patiently(rename, || true)
+}
+
+/// Puts the folder `new` in the place of `folder`, which may not exist. The
+/// old one stays until then, and comes back when this fails.
+pub fn replace_folder(new: &Path, folder: &Path) -> io::Result<()> {
+    let name = folder.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
+    let old = folder.with_file_name(format!(".{}.old", name.to_string_lossy()));
+    let _ = fs::remove_dir_all(&old);
+    let replaces = folder.exists();
+    if replaces {
+        rename_new(folder, &old)?;
     }
+    if let Err(error) = rename_new(new, folder) {
+        if replaces {
+            let _ = rename_new(&old, folder);
+        }
+        return Err(error);
+    }
+    let _ = fs::remove_dir_all(&old);
+    Ok(())
 }
 
 /// `None` when the system cannot do this here.
@@ -186,6 +212,51 @@ mod tests {
         assert_eq!(made.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(fs::read(path("zip")).unwrap(), b"other");
         assert!(!fs::read_dir(dir.path()).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".tmp")));
+    }
+
+    #[test]
+    fn a_folder_is_replaced_or_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let (new, folder) = (dir.path().join("new"), dir.path().join("app"));
+        for text in ["one", "two"] {
+            fs::create_dir(&new).unwrap();
+            fs::write(new.join("a"), text).unwrap();
+            replace_folder(&new, &folder).unwrap();
+            assert_eq!(fs::read_to_string(folder.join("a")).unwrap(), text);
+        }
+        assert!(replace_folder(&new, &folder).is_err());
+        assert_eq!(fs::read_to_string(folder.join("a")).unwrap(), "two");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// As a virus scanner does with a file that was just written.
+    #[cfg(windows)]
+    #[test]
+    fn waits_for_files_that_are_held_open() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (from, to) = (dir.path().join("from"), dir.path().join("to"));
+        let hold = |path: &Path| {
+            // Others may read and write it, but not rename it.
+            let file = fs::OpenOptions::new().read(true).share_mode(3).open(path).unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                drop(file);
+            })
+        };
+        for held in [&from, &to] {
+            fs::write(&from, "new").unwrap();
+            fs::write(&to, "old").unwrap();
+            let holder = hold(held);
+            replace(&from, &to).unwrap();
+            assert_eq!(fs::read(&to).unwrap(), b"new");
+            holder.join().unwrap();
+        }
+        fs::remove_file(&to).unwrap();
+        fs::write(&from, "new").unwrap();
+        let holder = hold(&from);
+        rename_new(&from, &to).unwrap();
+        holder.join().unwrap();
     }
 
     #[cfg(unix)]

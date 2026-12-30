@@ -92,6 +92,11 @@ pub async fn convert_tool_remove(app: AppHandle, id: String) -> AppResult<()> {
 /// Converts an Office file (Word, Excel, PowerPoint, OpenDocument) to PDF
 /// with LibreOffice for viewing, and returns the PDF's path. The result is
 /// cached in the temp folder until the source changes.
+/// Where the PDFs of `office_preview` are kept.
+pub fn preview_dir() -> PathBuf {
+    std::env::temp_dir().join("creacore-preview")
+}
+
 #[tauri::command]
 pub async fn office_preview(converter: State<'_, Arc<Converter>>, path: String) -> AppResult<String> {
     let converter = converter.inner().clone();
@@ -110,9 +115,11 @@ pub async fn office_preview(converter: State<'_, Arc<Converter>>, path: String) 
         path.hash(&mut hasher);
         meta.len().hash(&mut hasher);
         meta.modified().ok().hash(&mut hasher);
-        let dir = std::env::temp_dir().join("creacore-preview");
+        let dir = preview_dir();
         std::fs::create_dir_all(&dir)?;
         let output = dir.join(format!("{:016x}.pdf", hasher.finish()));
+        // Used again: keep it longer (see `clear_old` in lib.rs).
+        let _ = std::fs::File::options().write(true).open(&output).and_then(|f| f.set_modified(std::time::SystemTime::now()));
         if !output.exists() {
             // Made next to it and then renamed: half a file would be shown from then on.
             let work = tempfile::tempdir_in(&dir)?;

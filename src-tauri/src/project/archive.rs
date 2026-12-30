@@ -7,7 +7,7 @@
 //! browse by hand and keeps no state between calls. Archives inside
 //! archives are not opened.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -235,6 +235,21 @@ pub fn not_moved(what: impl std::fmt::Display) -> AppError {
     AppError::Command(format!("{what} cannot be copied there, so nothing was moved"))
 }
 
+/// Unpacks everything into a new folder, which goes away again when that fails.
+pub fn extract_all(archive: &Path, to: &Path) -> AppResult<()> {
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent).at(parent)?;
+    }
+    // Made here, so that what is taken away again is ours.
+    match std::fs::create_dir(to) {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Err(AppError::InvalidArgument(format!("{} already exists", to.display()))),
+        made => made.at(to)?,
+    }
+    extract(archive, "", to, Uncopyable::LeaveOut).inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(to);
+    })
+}
+
 /// Copies a file or folder (`""`: everything) out of an archive to `to`,
 /// which must not exist or be an empty folder.
 pub fn extract(archive: &Path, inner: &str, to: &Path, uncopyable: Uncopyable) -> AppResult<()> {
@@ -256,22 +271,38 @@ pub fn extract(archive: &Path, inner: &str, to: &Path, uncopyable: Uncopyable) -
         room = room.checked_sub(size).ok_or_else(|| AppError::Command("there is not enough space on this disk to unpack that".into()))?;
         Ok(())
     };
+    // Where each file went, by its name in the archive.
+    let mut written: HashMap<String, PathBuf> = HashMap::new();
     let mut write = |name: &str, is_dir: bool, size: u64, file: &mut dyn Read| -> AppResult<()> {
         let Some(rest) = place(name) else { return Ok(()) };
         found = true;
-        let target = rest.map_or_else(|| to.to_path_buf(), |rest| to.join(rest));
+        let mut target = rest.map_or_else(|| to.to_path_buf(), |rest| to.join(rest));
         if is_dir {
             std::fs::create_dir_all(&target)?;
         } else {
             if let Some(parent) = target.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            // Two names can become the same one here (`a:b` and `a_b`, `A` and `a`).
-            let made = if refuse { File::options().write(true).create_new(true).open(&target) } else { File::create(&target) };
-            let mut out = match made {
-                Err(error) if refuse && error.kind() == std::io::ErrorKind::AlreadyExists => return Err(not_moved(name)),
-                made => made?,
+            let mut out = loop {
+                match File::create_new(&target) {
+                    // Two names can become the same one here (`a:b` and `a_b`, `A` and `a`).
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        if refuse {
+                            return Err(not_moved(name));
+                        }
+                        // The same name once more is a newer version of the file, as in a tar that was added to.
+                        if let Some(earlier) = written.get(name) {
+                            target.clone_from(earlier);
+                            break File::create(&target).at(&target)?;
+                        }
+                        target = super::unique_path(&target);
+                    }
+                    made => break made.at(&target)?,
+                }
             };
+            if !refuse {
+                written.insert(name.to_string(), target.clone());
+            }
             let copied = match std::io::copy(&mut file.take(size.saturating_add(1)), &mut out) {
                 Ok(copied) if copied > size => Err(AppError::InvalidArgument(format!("{name} is larger than the archive says"))),
                 copied => copied.at(&target),
@@ -602,6 +633,98 @@ mod tests {
         assert!(compress(&[jar], &made).is_err());
     }
 
+    fn zip_of(path: &Path, files: &[(&str, &str)]) {
+        let mut zip = ZipWriter::new(File::create(path).unwrap());
+        for (name, text) in files {
+            zip.start_file(*name, SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn unpacks_names_that_become_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let (zip, to) = (dir.path().join("a.zip"), dir.path().join("out"));
+        zip_of(&zip, &[("A.txt", "first"), ("a.txt", "second"), ("sub/x", "third")]);
+        extract_all(&zip, &to).unwrap();
+        let mut texts: Vec<_> = std::fs::read_dir(&to).unwrap().flatten().filter_map(|e| std::fs::read_to_string(e.path()).ok()).collect();
+        texts.sort();
+        assert_eq!(texts, ["first", "second"]);
+        assert!(extract_all(&zip, &to).is_err() && to.join("sub/x").exists());
+
+        // A tar that was added to: the last one counts.
+        let tar = dir.path().join("a.tar");
+        let mut builder = tar::Builder::new(File::create(&tar).unwrap());
+        for text in ["older", "new"] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(text.len() as u64);
+            header.set_mode(0o644);
+            builder.append_data(&mut header, "a.txt", text.as_bytes()).unwrap();
+        }
+        builder.finish().unwrap();
+        let to = dir.path().join("added");
+        extract_all(&tar, &to).unwrap();
+        assert_eq!(std::fs::read_dir(&to).unwrap().count(), 1);
+        assert_eq!(std::fs::read_to_string(to.join("a.txt")).unwrap(), "new");
+    }
+
+    #[test]
+    fn leaves_nothing_of_a_damaged_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let (zip, to) = (dir.path().join("a.zip"), dir.path().join("out"));
+        zip_of(&zip, &[("one.txt", "good"), ("two.txt", "DAMAGE-ME")]);
+        let mut bytes = std::fs::read(&zip).unwrap();
+        let at = bytes.windows(9).position(|w| w == b"DAMAGE-ME").unwrap();
+        bytes[at] = b'X';
+        std::fs::write(&zip, bytes).unwrap();
+        assert!(extract_all(&zip, &to).is_err());
+        assert!(!to.exists());
+    }
+
+    #[test]
+    fn many_archives_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let archives: Vec<_> = (0..12)
+            .map(|i| {
+                let path = dir.path().join(format!("{i}.txt.gz"));
+                let mut writer = flate2::write::GzEncoder::new(File::create(&path).unwrap(), flate2::Compression::default());
+                write!(writer, "text {i}").unwrap();
+                writer.finish().unwrap();
+                path
+            })
+            .collect();
+        std::thread::scope(|s| {
+            for start in 0..6 {
+                let archives = &archives;
+                s.spawn(move || {
+                    for i in (0..24).map(|n| (n + start) % 12) {
+                        assert_eq!(read(&archives[i], &format!("{i}.txt")).unwrap(), format!("text {i}").as_bytes());
+                    }
+                });
+            }
+        });
+    }
+
+    /// bsdtar would read the list and take in the file it names.
+    #[test]
+    fn a_list_of_files_is_only_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join("secret.txt");
+        std::fs::write(&secret, "SECRET").unwrap();
+        let place = secret.to_string_lossy().replace('\\', "/");
+        for (name, start) in [("a.tar.bz2", "#mtree\n"), ("b.tar.bz2", "")] {
+            let packed = dir.path().join(name);
+            let mut writer = bzip2::write::BzEncoder::new(File::create(&packed).unwrap(), bzip2::Compression::default());
+            writeln!(writer, "{start}./note.txt type=file mode=0644 contents={place}").unwrap();
+            writer.finish().unwrap();
+            let entries = list(&packed, "", |_| true).unwrap();
+            assert_eq!(entries.len(), 1);
+            assert!(read(&packed, "note.txt").is_err());
+            assert!(!String::from_utf8_lossy(&read(&packed, &entries[0].name).unwrap()).contains("SECRET"));
+        }
+    }
+
     #[test]
     fn stays_in_the_folder() {
         for bad in ["../x", "a/../../x", "..\\x"] {
@@ -638,7 +761,26 @@ mod tests {
         make(Box::new(File::create(&plain).unwrap()));
         let packed = dir.path().join("a.tgz");
         make(Box::new(flate2::write::GzEncoder::new(File::create(&packed).unwrap(), flate2::Compression::default())));
-        let mut all = vec![plain.clone(), packed];
+        let bz = dir.path().join("a.tar.bz2");
+        make(Box::new(bzip2::write::BzEncoder::new(File::create(&bz).unwrap(), bzip2::Compression::default())));
+        // In two frames with a note between them, as programs that work on several at once write it.
+        let zst = dir.path().join("a.tar.zst");
+        let whole = std::fs::read(&plain).unwrap();
+        let frame = |part: &[u8]| ruzstd::encoding::compress_to_vec(part, ruzstd::encoding::CompressionLevel::Fastest);
+        let (one, two) = whole.split_at(700);
+        std::fs::write(&zst, [frame(one), b"\x50\x2a\x4d\x18\x03\0\0\0abc".to_vec(), frame(two)].concat()).unwrap();
+        // Without `ustar`, as before 1988.
+        let old = dir.path().join("a.taz");
+        let mut header = tar::Header::new_old();
+        header.set_path("a.txt").unwrap();
+        header.set_size(2);
+        header.set_mode(0o644);
+        header.set_cksum();
+        let mut builder = tar::Builder::new(flate2::write::GzEncoder::new(File::create(&old).unwrap(), flate2::Compression::default()));
+        builder.append(&header, &b"hi"[..]).unwrap();
+        builder.into_inner().unwrap().finish().unwrap();
+        assert_eq!(read(&old, "a.txt").unwrap(), b"hi");
+        let mut all = vec![plain.clone(), packed, bz, zst];
         // Made by the program that reads them, where the system has it.
         if cfg!(windows) {
             let files = dir.path().join("files");
@@ -648,7 +790,7 @@ mod tests {
             assert!(made.success());
             all.push(to);
         }
-        if cfg!(any(windows, target_os = "macos")) {
+        {
             // As GNU tar makes them.
             let xz = "fd377a585a000004e6d6b4460200210116000000742fe5a3e027ff00845d00170bcae78971c5ff4004aa71ba19c68267d5063c20d6da5028e2011e17feb1531440f3b5231cea72934b10d63c6b35f5dd2a71b8d2e958fd0ea0103f5c3f1e8c9a52a4e7c86d7ec48921c32e86cee51d97801fa74e3d5cbf5bd2f6b51785b0f348ddab2ef16f533180e6ea92945179b606be6f481e3c566ae97aaecd811b64b5ef368900005c680c057a75fa670001a001805000000874cc66b1c467fb020000000004595a";
             let to = dir.path().join("a.tar.xz");

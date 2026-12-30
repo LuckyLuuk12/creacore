@@ -485,12 +485,13 @@ fn external(program: &Path, args: &[String], limit: Option<Duration>) -> AppResu
     own_group(&mut command);
     let mut child = command.spawn()?;
     let mut pipe = child.stderr.take();
+    let stderr = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = stderr.clone();
     let errors = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        if let Some(pipe) = &mut pipe {
-            let _ = pipe.read_to_end(&mut bytes);
+        let mut buffer = [0u8; 8192];
+        while let Some(Ok(n @ 1..)) = pipe.as_mut().map(|p| p.read(&mut buffer)) {
+            kept.locked().extend_from_slice(&buffer[..n]);
         }
-        bytes
     });
     let began = Instant::now();
     let status = loop {
@@ -505,7 +506,12 @@ fn external(program: &Path, args: &[String], limit: Option<Duration>) -> AppResu
         // Small conversions take a moment, so look often at first.
         std::thread::sleep(if began.elapsed() < Duration::from_secs(1) { Duration::from_millis(5) } else { Duration::from_millis(50) });
     };
-    let stderr = errors.join().unwrap_or_default();
+    // Something it left running can hold on to the output: what is there by now is enough.
+    let ended = Instant::now();
+    while !errors.is_finished() && ended.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let stderr = std::mem::take(&mut *stderr.locked());
     if status.success() {
         Ok(())
     } else {
@@ -910,6 +916,19 @@ mod tests {
         assert_eq!(magick_name(Path::new("a.heif"), "heic"), "heic");
         assert_eq!(magick_name(Path::new("a.msl"), "png"), "png");
         assert_eq!(magick_name(Path::new("a"), "psd"), "psd");
+    }
+
+    /// A program that leaves another one running with its output still open.
+    #[test]
+    fn does_not_wait_for_what_a_program_leaves_running() {
+        let began = Instant::now();
+        #[cfg(windows)]
+        let (program, args) = ("cmd.exe", ["/d", "/c", "echo why 1>&2 & start /b ping -n 9 127.0.0.1 & exit 3"]);
+        #[cfg(unix)]
+        let (program, args) = ("/bin/sh", ["-e", "-c", "echo why >&2; sleep 8 & exit 3"]);
+        let error = external(Path::new(program), &args.map(String::from), None).unwrap_err().to_string();
+        assert!(error.contains("why"), "{error}");
+        assert!(began.elapsed() < Duration::from_secs(6), "{:?}", began.elapsed());
     }
 
     #[test]

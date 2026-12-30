@@ -143,13 +143,19 @@ pub struct AiRequest {
 pub struct Running(Mutex<HashMap<String, Arc<AtomicBool>>>);
 
 impl Running {
-    pub fn add(&self, id: &str) -> Arc<AtomicBool> {
+    /// Does `work`, which should stop once the flag it gets is true.
+    pub fn during<T>(&self, id: &str, work: impl FnOnce(&AtomicBool) -> T) -> T {
+        /// Takes it off the list, also after a panic.
+        struct Listed<'a>(&'a Running, &'a str);
+        impl Drop for Listed<'_> {
+            fn drop(&mut self) {
+                self.0 .0.locked().remove(self.1);
+            }
+        }
         let flag = Arc::new(AtomicBool::new(false));
         self.0.locked().insert(id.to_string(), flag.clone());
-        flag
-    }
-    pub fn done(&self, id: &str) {
-        self.0.locked().remove(id);
+        let _listed = Listed(self, id);
+        work(&flag)
     }
     pub fn cancel(&self, id: &str) {
         if let Some(flag) = self.0.locked().get(id) {

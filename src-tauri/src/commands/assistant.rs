@@ -35,12 +35,8 @@ pub async fn ai_key_origin(connection: String) -> AppResult<Option<String>> {
 #[tauri::command]
 pub async fn ai_send(app: AppHandle, request: AiRequest, on_text: Channel<String>) -> AppResult<u16> {
     blocking(move || {
-        let running = app.state::<Running>();
         let id = request.id.clone();
-        let cancel = running.add(&id);
-        let result = assistant::send(request, &cancel, &on_text);
-        running.done(&id);
-        result
+        app.state::<Running>().during(&id, |cancel| assistant::send(request, cancel, &on_text))
     })
     .await
 }
@@ -49,11 +45,7 @@ pub async fn ai_send(app: AppHandle, request: AiRequest, on_text: Channel<String
 #[tauri::command]
 pub async fn ai_run(app: AppHandle, id: String, command: String, folder: String, seconds: u64) -> AppResult<Ran> {
     blocking(move || {
-        let running = app.state::<Running>();
-        let cancel = running.add(&id);
-        let result = run::run(&command, Path::new(&folder), seconds, &cancel);
-        running.done(&id);
-        result
+        app.state::<Running>().during(&id, |cancel| run::run(&command, Path::new(&folder), seconds, cancel))
     })
     .await
 }

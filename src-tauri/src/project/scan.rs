@@ -74,7 +74,7 @@ impl Walk<'_> {
 
     fn count(&mut self) {
         self.files += 1;
-        if self.files % 2000 == 0 {
+        if self.files.is_multiple_of(2000) {
             (self.progress)(Progress { files: self.files, fraction: None });
         }
     }
@@ -213,7 +213,7 @@ pub struct Duplicates {
 }
 
 /// Files that only exist online (OneDrive and others) would be downloaded by reading them.
-pub(super) fn online_only(meta: &Metadata) -> bool {
+pub(crate) fn online_only(meta: &Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
@@ -271,7 +271,7 @@ fn split_groups(groups: Vec<(u64, Vec<Candidate>)>, work: &(dyn Fn(&Path) -> Opt
             });
         }
     });
-    out.into_inner().unwrap()
+    out.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Files under `root` with exactly the same contents, the largest waste first.

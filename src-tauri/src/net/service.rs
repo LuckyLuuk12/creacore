@@ -390,11 +390,27 @@ impl NetService {
         (self.inner.emit)(CHANGED_EVENT, Value::Null);
     }
 
-    /// Written without holding the settings, which the connections need. One
-    /// at a time, so that the latest settings are the ones that stay.
-    fn save(&self) -> AppResult<()> {
+    /// Changes the settings once they are saved: what the person is told did
+    /// not work is not in use either. Written without holding the settings,
+    /// which the connections need; one at a time, so that no change gets lost.
+    /// All changes go through here or `take_away`.
+    fn change<T>(&self, change: impl FnOnce(&mut NetConfig) -> AppResult<T>) -> AppResult<T> {
         let _saving = self.inner.saving.locked();
-        let config = self.inner.config.locked().clone();
+        let mut config = self.inner.config.locked().clone();
+        let result = change(&mut config)?;
+        config.save(&self.inner.dir)?;
+        *self.inner.config.locked() = config;
+        Ok(result)
+    }
+
+    /// As `change`, for what others may no longer do: that ends at once, even when it cannot be saved.
+    fn take_away(&self, change: impl FnOnce(&mut NetConfig)) -> AppResult<()> {
+        let _saving = self.inner.saving.locked();
+        let config = {
+            let mut config = self.inner.config.locked();
+            change(&mut config);
+            config.clone()
+        };
         config.save(&self.inner.dir)
     }
 
@@ -448,15 +464,19 @@ impl NetService {
     /// Turns the network on (listening and reconnecting) or off (everything closed).
     pub async fn set_enabled(&self, enabled: bool) -> AppResult<()> {
         self.usable()?;
-        self.inner.config.locked().enabled = enabled;
-        self.save()?;
-        if enabled {
-            self.start().await?;
+        let saved = if enabled {
+            self.change(|config| {
+                config.enabled = true;
+                Ok(())
+            })?;
+            self.start().await
         } else {
+            let saved = self.take_away(|config| config.enabled = false);
             self.stop();
-        }
+            saved
+        };
         self.changed();
-        Ok(())
+        saved
     }
 
     /// Starts listening and reconnecting, when turned on (at app start too).
@@ -479,8 +499,10 @@ impl NetService {
         .map_err(|e| AppError::Internal(e.to_string()))??;
         let bound = listener.local_addr()?.port();
         if bound != port {
-            this.inner.config.locked().port = bound;
-            this.save()?;
+            this.change(|config| {
+                config.port = bound;
+                Ok(())
+            })?;
         }
         let accept = this.clone();
         let task = tauri::async_runtime::spawn(async move { accept.accept_loop(listener).await });
@@ -553,8 +575,10 @@ impl NetService {
         if name.is_empty() || name.len() > 64 {
             return Err(AppError::InvalidArgument("enter a name of up to 64 characters".into()));
         }
-        self.inner.config.locked().device_name = name.into();
-        self.save()?;
+        self.change(|config| {
+            config.device_name = name.into();
+            Ok(())
+        })?;
         self.changed();
         Ok(())
     }
@@ -571,39 +595,52 @@ impl NetService {
         if self.inner.protected.iter().any(|p| fs_api::under(&real, p)) {
             return Err(AppError::InvalidArgument("CreaCore's own folders cannot be shared".into()));
         }
-        {
-            let mut config = self.inner.config.locked();
+        self.change(|config| {
             if config.shares.iter().any(|s| s.name.eq_ignore_ascii_case(name)) {
                 return Err(AppError::InvalidArgument("a shared folder has that name already".into()));
             }
             config.shares.push(super::config::Share { name: name.into(), path: path.into() });
-        }
-        self.save()?;
+            Ok(())
+        })?;
         self.broadcast_access();
         self.changed();
         Ok(())
     }
 
     pub fn remove_share(&self, name: &str) -> AppResult<()> {
-        self.inner.config.locked().shares.retain(|s| s.name != name);
-        self.save()?;
+        let saved = self.take_away(|config| config.shares.retain(|s| s.name != name));
         self.broadcast_access();
         self.changed();
-        Ok(())
+        saved
     }
 
     /// Changes what a paired device may do here; takes effect on its next request.
     pub fn set_peer_access(&self, id: &str, allow_read: bool, allow_write: bool) -> AppResult<()> {
-        {
-            let mut config = self.inner.config.locked();
-            let peer = config.peer_mut(id).ok_or_else(|| AppError::InvalidArgument("unknown device".into()))?;
+        let saved = self.change_peer(id, |peer| {
             peer.allow_read = allow_read || allow_write;
             peer.allow_write = allow_write;
-        }
-        self.save()?;
+        });
         self.send_access(id);
         self.changed();
-        Ok(())
+        saved
+    }
+
+    /// Changes what a device may do. When that cannot be saved, it gets no new rights but still loses the others.
+    fn change_peer(&self, id: &str, change: impl Fn(&mut Peer)) -> AppResult<()> {
+        self.change(|config| {
+            config.peer_mut(id).map(&change).ok_or_else(|| AppError::InvalidArgument("unknown device".into()))
+        })
+        .inspect_err(|_| {
+            let mut config = self.inner.config.locked();
+            if let Some(peer) = config.peer_mut(id) {
+                let before = peer.clone();
+                change(peer);
+                peer.allow_read &= before.allow_read;
+                peer.allow_write &= before.allow_write;
+                peer.clipboard &= before.clipboard;
+                peer.allow_backup &= before.allow_backup;
+            }
+        })
     }
 
     /// Downloads and Pictures of this system, for received files and photo backups.
@@ -622,22 +659,21 @@ impl NetService {
                 return Err(AppError::InvalidArgument("files cannot be received in that folder".into()));
             }
         }
-        self.inner.config.locked().receive_folder = path;
-        self.save()?;
+        self.change(|config| {
+            config.receive_folder = path;
+            Ok(())
+        })?;
         self.changed();
         Ok(())
     }
 
     pub fn set_peer_options(&self, id: &str, clipboard: bool, allow_backup: bool) -> AppResult<()> {
-        {
-            let mut config = self.inner.config.locked();
-            let peer = config.peer_mut(id).ok_or_else(|| AppError::InvalidArgument("unknown device".into()))?;
+        let saved = self.change_peer(id, |peer| {
             peer.clipboard = clipboard;
             peer.allow_backup = allow_backup;
-        }
-        self.save()?;
+        });
         self.changed();
-        Ok(())
+        saved
     }
 
     // ---- sending -----------------------------------------------------------------
@@ -742,14 +778,11 @@ impl NetService {
         let total = transfer::check_offer(&files)?;
         let backup = p.get("backup").and_then(Value::as_bool).unwrap_or(false);
         // Forgotten ones make room; a device has two at once at most.
-        let mine = {
-            let mut incoming = self.inner.incoming.locked();
+        let has_room = |incoming: &mut HashMap<u64, Arriving>| {
             incoming.retain(|_, i| i.files.try_lock().map_or(true, |i| i.last.elapsed() < transfer::SILENCE));
-            incoming.values().filter(|i| i.peer_id == peer.id).count()
+            if incoming.values().filter(|i| i.peer_id == peer.id).count() < 2 { Ok(()) } else { Err(AppError::Command("other files are still being sent".into())) }
         };
-        if mine >= 2 {
-            return Err(AppError::Command("other files are still being sent".into()));
-        }
+        has_room(&mut self.inner.incoming.locked())?;
         if !(backup && peer.allow_backup) {
             let key = format!("send:{}", peer.id);
             {
@@ -774,10 +807,12 @@ impl NetService {
             }
             if backup {
                 // Only this: other options may have changed while the question was open.
-                if let Some(p) = self.inner.config.locked().peer_mut(&peer.id) {
-                    p.allow_backup = true;
-                }
-                self.save()?;
+                self.change(|config| {
+                    if let Some(p) = config.peer_mut(&peer.id) {
+                        p.allow_backup = true;
+                    }
+                    Ok(())
+                })?;
                 self.changed();
             }
         }
@@ -791,7 +826,10 @@ impl NetService {
         let wanted = incoming.wanted();
         let id = self.inner.next_id.fetch_add(1, Ordering::SeqCst);
         if !wanted.is_empty() {
-            self.inner.incoming.locked().insert(id, Arriving { peer_id: peer.id.clone(), files: Arc::new(Mutex::new(incoming)) });
+            let mut arriving = self.inner.incoming.locked();
+            // Others may have come while the question was open.
+            has_room(&mut arriving)?;
+            arriving.insert(id, Arriving { peer_id: peer.id.clone(), files: Arc::new(Mutex::new(incoming)) });
         }
         Ok(json!({ "accepted": true, "id": id, "wanted": wanted }))
     }
@@ -815,10 +853,10 @@ impl NetService {
     }
 
     pub fn forget_peer(&self, id: &str) -> AppResult<()> {
-        self.inner.config.locked().peers.retain(|p| p.id != id);
+        let saved = self.take_away(|config| config.peers.retain(|p| p.id != id));
         self.disconnect(id);
         self.inner.incoming.locked().retain(|_, i| i.peer_id != id);
-        self.save()
+        saved
     }
 
     pub fn disconnect(&self, id: &str) {
@@ -1010,12 +1048,11 @@ impl NetService {
     }
 
     pub(crate) fn remember(&self, peer: Peer) -> AppResult<()> {
-        {
-            let mut config = self.inner.config.locked();
+        self.change(|config| {
             config.peers.retain(|p| p.id != peer.id);
             config.peers.push(peer);
-        }
-        self.save()?;
+            Ok(())
+        })?;
         self.changed();
         Ok(())
     }
@@ -1204,8 +1241,7 @@ impl NetService {
             return Err(AppError::Command("unexpected device".into()));
         }
         // Keep the device's name and where it listens up to date.
-        {
-            let mut config = self.inner.config.locked();
+        let _ = self.change(|config| {
             if let Some(peer) = config.peer_mut(&peer_id) {
                 peer.name = clean_name(&name);
                 peer.platform = clean_platform(&platform);
@@ -1216,8 +1252,8 @@ impl NetService {
                     peer.addresses.truncate(6);
                 }
             }
-        }
-        let _ = self.save();
+            Ok(())
+        });
         self.start_session(read, write, transport, peer_id, dialed).await;
         Ok(())
     }
@@ -1330,15 +1366,19 @@ impl NetService {
     }
 
     fn ended(&self, conn: &Arc<Conn>) {
-        {
+        let gone = {
             let mut conns = self.inner.conns.locked();
             if conns.get(&conn.peer_id).is_some_and(|c| Arc::ptr_eq(c, conn)) {
                 conns.remove(&conn.peer_id);
             }
-        }
+            !conns.contains_key(&conn.peer_id)
+        };
         conn.close();
-        // Unfinished files from it are given up (their parts are deleted).
-        self.inner.incoming.locked().retain(|_, i| i.peer_id != conn.peer_id);
+        // Unfinished files from it are given up (their parts are deleted), unless
+        // the device is connected anew: those may come over the new connection.
+        if gone {
+            self.inner.incoming.locked().retain(|_, i| i.peer_id != conn.peer_id);
+        }
         self.changed();
     }
 

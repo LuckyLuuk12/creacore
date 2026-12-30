@@ -36,6 +36,15 @@ pub enum McpEvent {
 
 type Tell = Arc<dyn Fn(McpEvent) -> bool + Send + Sync>;
 
+/// One of the `MOST_CONNECTIONS`, given back when this goes away, also after a panic.
+struct Place(Arc<Shared>);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.open.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 struct Shared {
     token: [u8; 32],
     port: u16,
@@ -116,10 +125,9 @@ impl McpServers {
                     continue;
                 }
                 shared.open.fetch_add(1, Ordering::Relaxed);
-                let shared = shared.clone();
+                let place = Place(shared.clone());
                 std::thread::spawn(move || {
-                    let _ = serve(&shared, stream);
-                    shared.open.fetch_sub(1, Ordering::Relaxed);
+                    let _ = serve(&place.0, stream);
                 });
             }
         });

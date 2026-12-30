@@ -68,6 +68,8 @@ struct Access {
 #[derive(Default)]
 pub struct Spotify {
     access: Mutex<HashMap<String, Access>>,
+    /// Held while a login is renewed: a second renewal would use a token that the first one replaced.
+    renewing: Mutex<()>,
     cancel: AtomicBool,
 }
 
@@ -272,13 +274,16 @@ impl Spotify {
         Ok(())
     }
 
-    fn token(&self, account: &str, renew: bool) -> AppResult<String> {
-        if !renew {
-            if let Some(access) = self.access.locked().get(account) {
-                if access.expires > Instant::now() {
-                    return Ok(access.token.clone());
-                }
-            }
+    /// A token for requests, but not `refused`, which Spotify no longer takes.
+    fn token(&self, account: &str, refused: Option<&str>) -> AppResult<String> {
+        let known = || self.access.locked().get(account).filter(|a| a.expires > Instant::now() && Some(a.token.as_str()) != refused).map(|a| a.token.clone());
+        if let Some(token) = known() {
+            return Ok(token);
+        }
+        let _renewing = self.renewing.locked();
+        // Another request may have renewed it just now.
+        if let Some(token) = known() {
+            return Ok(token);
         }
         let stored = load(account)?;
         let tokens = token_request(&[("grant_type", "refresh_token"), ("refresh_token", &stored.refresh_token), ("client_id", &stored.client_id)])
@@ -299,11 +304,13 @@ impl Spotify {
     /// Returns the status and the body (Null when empty).
     pub fn request(&self, account: &str, method: &str, path: &str, body: Option<&Value>) -> AppResult<(u16, Value)> {
         let url = format!("{API}/{path}");
+        // Songs would be added twice when only the answer to a request got lost.
+        let repeatable = method != "POST";
         let mut renewed = false;
         let mut attempt = 0;
         loop {
             attempt += 1;
-            let token = self.token(account, false)?;
+            let token = self.token(account, None)?;
             let auth = format!("Bearer {token}");
             let agent = agent();
             let result = match (method, body) {
@@ -315,12 +322,13 @@ impl Spotify {
             };
             let mut response = match result {
                 Ok(r) => r,
-                Err(e) if attempt < 3 => {
+                Err(e) if repeatable && attempt < 3 => {
                     log::warn!("Spotify request failed, retrying: {e}");
                     std::thread::sleep(Duration::from_millis(500 * attempt));
                     continue;
                 }
-                Err(e) => return Err(AppError::Command(format!("cannot reach Spotify: {e}"))),
+                Err(e) if repeatable => return Err(AppError::Command(format!("cannot reach Spotify: {e}"))),
+                Err(e) => return Err(AppError::Command(format!("no answer from Spotify, so look first whether it was done before trying again: {e}"))),
             };
             let status = response.status().as_u16();
             let retry_after = response.headers().get("retry-after").and_then(|v| v.to_str().ok()?.parse::<u64>().ok());
@@ -329,14 +337,14 @@ impl Spotify {
             match status {
                 401 if !renewed => {
                     renewed = true;
-                    self.token(account, true)?;
+                    self.token(account, Some(&token))?;
                 }
                 429 if attempt < 8 => {
                     let wait = retry_after.unwrap_or(2).clamp(1, 60);
                     log::info!("Spotify rate limit: waiting {wait} s");
                     std::thread::sleep(Duration::from_secs(wait));
                 }
-                500..=599 if attempt < 4 => std::thread::sleep(Duration::from_millis(800 * attempt)),
+                500..=599 if repeatable && attempt < 4 => std::thread::sleep(Duration::from_millis(800 * attempt)),
                 _ => return Ok((status, value)),
             }
         }

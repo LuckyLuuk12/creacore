@@ -80,7 +80,9 @@ fn agent() -> ureq::Agent {
         .https_only(true)
         .max_redirects(5)
         .timeout_connect(Some(Duration::from_secs(20)))
-        .timeout_recv_body(Some(Duration::from_secs(60)))
+        // How long nothing may arrive. A limit for all of it would never let a slow connection finish.
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .timeout_per_read(Some(Duration::from_secs(60)))
         .http_status_as_error(false)
         .user_agent("CreaCore")
         .build()

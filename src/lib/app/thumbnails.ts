@@ -105,6 +105,8 @@ async function make(path: string): Promise<string | undefined> {
 		try {
 			const { invoke } = await import('#lib/core/platform/backend.ts');
 			const bytes = await invoke<ArrayBuffer>('thumbnail', { path });
+			// A file that is only online: reading it here would download it.
+			if (!bytes.byteLength) return undefined;
 			return URL.createObjectURL(new Blob([bytes], { type: 'image/png' }));
 		} catch {
 			// Not readable natively (or no FFmpeg): let the webview try.

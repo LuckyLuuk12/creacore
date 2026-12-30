@@ -50,12 +50,15 @@ pub struct StartedHost {
 }
 
 #[tauri::command]
-pub fn node_host_start(app: AppHandle, window: tauri::Window, hosts: State<'_, NodeHosts>, node_path: String, cwd: Option<String>, on_event: Channel<HostEvent>) -> AppResult<StartedHost> {
+pub async fn node_host_start(app: AppHandle, window: tauri::Window, node_path: String, cwd: Option<String>, on_event: Channel<HostEvent>) -> AppResult<StartedHost> {
     let cache = app.path().app_cache_dir().map_err(|e| AppError::Internal(e.to_string()))?;
     let storage = data_dir(&app)?.join("extension-storage");
-    std::fs::create_dir_all(&storage)?;
-    let id = hosts.start(window.label(), Path::new(&node_path), &cache, cwd.as_deref().map(Path::new), on_event)?;
-    Ok(StartedHost { id, storage_root: storage.to_string_lossy().into_owned() })
+    blocking(move || {
+        std::fs::create_dir_all(&storage)?;
+        let id = app.state::<NodeHosts>().start(window.label(), Path::new(&node_path), &cache, cwd.as_deref().map(Path::new), on_event)?;
+        Ok(StartedHost { id, storage_root: storage.to_string_lossy().into_owned() })
+    })
+    .await
 }
 
 #[tauri::command]

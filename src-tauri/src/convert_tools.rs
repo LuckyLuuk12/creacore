@@ -177,7 +177,9 @@ fn download(tool: &Tool, to: &Path, going: &AtomicBool, progress: impl Fn(u64, u
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(true)
         .timeout_connect(Some(Duration::from_secs(20)))
-        .timeout_global(Some(Duration::from_secs(1800)))
+        // How long nothing may arrive. A limit for all of it would never let a slow connection finish.
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .timeout_per_read(Some(Duration::from_secs(60)))
         .http_status_as_error(false)
         .user_agent("CreaCore")
         .build()

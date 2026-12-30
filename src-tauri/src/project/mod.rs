@@ -507,12 +507,23 @@ pub fn rename(from: &Path, to: &Path) -> AppResult<()> {
 
 fn move_by_copy(from: &Path, to: &Path) -> AppResult<()> {
     let is_dir = std::fs::symlink_metadata(from).at(from)?.is_dir();
-    if let Err(error) = copy_recursive(from, to, Uncopyable::Refuse) {
-        remove_copy(to);
-        return Err(error);
+    if !copy_new(from, to, Uncopyable::Refuse)? {
+        return Err(exists_already(to));
     }
     if is_dir { std::fs::remove_dir_all(from).at(from)? } else { std::fs::remove_file(from).at(from)? }
     Ok(())
+}
+
+/// Copies to a place that is free; false when it is not. What was copied goes away again after a failure.
+fn copy_new(from: &Path, to: &Path, uncopyable: Uncopyable) -> AppResult<bool> {
+    // Made first, so that nothing of another program is written over or taken away.
+    let made = if from.is_dir() { std::fs::create_dir(to) } else { std::fs::File::create_new(to).map(drop) };
+    match made {
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        made => made.at(to)?,
+    }
+    copy_recursive(from, to, uncopyable).inspect_err(|_| remove_copy(to))?;
+    Ok(true)
 }
 
 pub fn copy(from: &Path, to: &Path) -> AppResult<PathBuf> {
@@ -522,16 +533,25 @@ pub fn copy(from: &Path, to: &Path) -> AppResult<PathBuf> {
             None => from.is_dir(),
         };
         let target = free_name(to, folder, &|p| archive::inside(p).map_or_else(|| Ok(taken(p)), |place| in_archive(&place)))?;
-        copy_in_archive(from, &target, Uncopyable::LeaveOut)?;
+        copy_in_archive(from, &target, Uncopyable::LeaveOut).inspect_err(|_| {
+            // Half a folder looks like a whole one.
+            if archive::inside(&target).is_none() {
+                remove_copy(&target);
+            }
+        })?;
         return Ok(target);
     }
     let folder = from.is_dir();
     if folder && to != from && to.parent().is_some_and(|parent| is_within(parent, from)) {
         return Err(AppError::InvalidArgument("cannot copy a folder into itself".into()));
     }
-    let target = unique_name(to, folder);
-    copy_recursive(from, &target, Uncopyable::LeaveOut)?;
-    Ok(target)
+    loop {
+        let target = unique_name(to, folder);
+        // The next name when another program takes this one first.
+        if copy_new(from, &target, Uncopyable::LeaveOut)? {
+            return Ok(target);
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -730,6 +750,19 @@ mod tests {
         assert_eq!(copied.file_name().unwrap(), "a copy.txt");
         let copied2 = copy(&a, &a).unwrap();
         assert_eq!(copied2.file_name().unwrap(), "a copy 2.txt");
+    }
+
+    #[test]
+    fn a_copy_takes_nothing_from_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |name: &str| dir.path().join(name);
+        std::fs::write(path("a"), "a").unwrap();
+        std::fs::write(path("theirs"), "theirs").unwrap();
+        assert!(!copy_new(&path("a"), &path("theirs"), Uncopyable::LeaveOut).unwrap());
+        assert!(move_by_copy(&path("a"), &path("theirs")).is_err());
+        assert_eq!(std::fs::read_to_string(path("theirs")).unwrap(), "theirs");
+        assert!(copy(&path("gone"), &path("new")).is_err());
+        assert!(!path("new").exists() && path("a").exists());
     }
 
     #[test]

@@ -5,6 +5,7 @@
 
 use std::io::{Cursor, Read};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -12,6 +13,7 @@ use serde_json::Value;
 use ureq::ResponseExt;
 
 use crate::error::{AppError, AppResult};
+use crate::util::Locked;
 
 pub const REGISTRY: &str = "https://open-vsx.org";
 /// Largest .vsix downloaded or unpacked.
@@ -31,7 +33,11 @@ pub struct Installed {
 
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(60)))
+        .https_only(true)
+        .timeout_connect(Some(Duration::from_secs(20)))
+        // How long nothing may arrive. A limit for all of it would never let a slow connection finish.
+        .timeout_recv_response(Some(Duration::from_secs(60)))
+        .timeout_per_read(Some(Duration::from_secs(60)))
         .http_status_as_error(false)
         .user_agent("CreaCore")
         .build()
@@ -172,6 +178,9 @@ pub fn install(root: &Path, vsix: &[u8]) -> AppResult<Installed> {
         serde_json::from_str(&text).map_err(|e| AppError::InvalidArgument(format!("invalid package.json: {e}")))?
     };
     let id = id_of(&manifest)?;
+    // One at a time: two of the same extension would write into one folder.
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _guard = ONE_AT_A_TIME.locked();
     std::fs::create_dir_all(root)?;
     let staging = root.join(format!(".{id}.installing"));
     let _ = std::fs::remove_dir_all(&staging);
@@ -204,22 +213,10 @@ pub fn install(root: &Path, vsix: &[u8]) -> AppResult<Installed> {
         return Err(error);
     }
     let dir = root.join(&id);
-    // The old version stays until the new one is in its place.
-    let old = root.join(format!(".{id}.old"));
-    let _ = std::fs::remove_dir_all(&old);
-    let replaces = dir.exists();
-    let swapped = if replaces { std::fs::rename(&dir, &old) } else { Ok(()) }.and_then(|_| {
-        std::fs::rename(&staging, &dir).inspect_err(|_| {
-            if replaces {
-                let _ = std::fs::rename(&old, &dir);
-            }
-        })
-    });
-    if let Err(error) = swapped {
+    if let Err(error) = crate::storage::atomic::replace_folder(&staging, &dir) {
         let _ = std::fs::remove_dir_all(&staging);
         return Err(AppError::Command(format!("the extension could not be replaced (is it in use?): {error}")));
     }
-    let _ = std::fs::remove_dir_all(&old);
     Ok(Installed { id, path: dir.display().to_string(), manifest })
 }
 

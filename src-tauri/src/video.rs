@@ -673,7 +673,7 @@ impl Drop for LongGraph {
 }
 
 /// Writes the caption pictures (each once) and their list to the temporary folder.
-fn write_captions(captions: &Captions, total: f64, id: &str, written: &mut Vec<PathBuf>) -> AppResult<PathBuf> {
+fn write_captions(captions: &Captions, total: f64, folder: &Path) -> AppResult<PathBuf> {
     use base64::Engine;
     let mut files: HashMap<&str, String> = HashMap::new();
     for source in std::iter::once(&captions.blank).chain(captions.frames.iter().map(|f| &f.source)) {
@@ -682,13 +682,11 @@ fn write_captions(captions: &Captions, total: f64, id: &str, written: &mut Vec<P
         }
         let data = source.strip_prefix("data:image/png;base64,").ok_or_else(|| AppError::InvalidArgument("a caption is not a picture".into()))?;
         let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| AppError::InvalidArgument(format!("caption picture: {e}")))?;
-        let file = std::env::temp_dir().join(format!("creacore-{id}-caption-{}.png", files.len()));
-        written.push(file.clone());
+        let file = folder.join(format!("caption-{}.png", files.len()));
         std::fs::write(&file, bytes)?;
         files.insert(source, file.display().to_string());
     }
-    let list = std::env::temp_dir().join(format!("creacore-{id}-captions.txt"));
-    written.push(list.clone());
+    let list = folder.join("captions.txt");
     std::fs::write(&list, caption_list(captions, total, |source| files.get(source).cloned().unwrap_or_default()))?;
     Ok(list)
 }
@@ -802,40 +800,23 @@ impl Exports {
         let ext = output.extension().and_then(|e| e.to_str()).unwrap_or("mp4");
         let stem = output.file_stem().and_then(|s| s.to_str()).unwrap_or("export");
         let temp: PathBuf = output.with_file_name(format!("{stem}.creacore-export.{ext}"));
-        // Drawn text arrives as PNG data URLs; FFmpeg reads them from temporary files.
+        // Drawn text arrives as PNG data URLs; FFmpeg reads them from files in a folder that goes away with this.
         let mut project = project.clone();
-        let mut written: Vec<PathBuf> = Vec::new();
-        let cleanup = |files: &[PathBuf]| {
-            for file in files {
-                let _ = std::fs::remove_file(file);
-            }
-        };
+        let drawn = tempfile::tempdir()?;
         for (n, clip) in project.clips.iter_mut().enumerate() {
             if let Some(data) = clip.source.strip_prefix("data:image/png;base64,") {
                 use base64::Engine;
                 let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| AppError::InvalidArgument(format!("text picture: {e}")))?;
-                let file = std::env::temp_dir().join(format!("creacore-{id}-{n}.png"));
-                if let Err(error) = std::fs::write(&file, bytes) {
-                    cleanup(&written);
-                    return Err(error.into());
-                }
+                let file = drawn.path().join(format!("{n}.png"));
+                std::fs::write(&file, bytes)?;
                 clip.source = file.display().to_string();
-                written.push(file);
             }
         }
         let total = project.duration.max(0.04);
         if let Some(captions) = project.captions.as_mut() {
-            match write_captions(captions, total, id, &mut written) {
-                Ok(list) => captions.list = Some(list),
-                Err(error) => {
-                    cleanup(&written);
-                    return Err(error);
-                }
-            }
+            captions.list = Some(write_captions(captions, total, drawn.path())?);
         }
-        let result = build_args(&project, &temp).and_then(|args| started.render(ffmpeg, args, total, output, &temp, progress));
-        cleanup(&written);
-        result
+        started.render(ffmpeg, build_args(&project, &temp)?, total, output, &temp, progress)
     }
 
     /// A small copy of a video that plays smoothly, and in the webview
@@ -852,12 +833,7 @@ impl Exports {
         let started = self.start(id)?;
         std::fs::create_dir_all(folder)?;
         // Copies of a month ago make room.
-        for old in std::fs::read_dir(folder)?.flatten() {
-            let age = old.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok());
-            if age.is_some_and(|a| a.as_secs() > 30 * 24 * 3600) {
-                let _ = std::fs::remove_file(old.path());
-            }
-        }
+        crate::util::clear_old(folder, std::time::Duration::from_secs(30 * 24 * 3600));
         let info = probe(ffmpeg, path)?;
         let temp = output.with_extension("part.mp4");
         let mut args: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y", LOCAL_ONLY[0], LOCAL_ONLY[1], "-i"].map(String::from).to_vec();
@@ -921,7 +897,7 @@ impl Started<'_> {
             return Err(if cancelled { AppError::Cancelled } else { AppError::Command(line.to_string()) });
         }
         // Replaces an older file in one step, so that one stays when this fails.
-        if let Err(error) = std::fs::rename(temp, output) {
+        if let Err(error) = crate::storage::atomic::replace(temp, output) {
             let _ = std::fs::remove_file(temp);
             return Err(error.into());
         }
