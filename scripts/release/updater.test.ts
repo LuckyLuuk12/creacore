@@ -17,8 +17,8 @@ describe('updater manifest', () => {
 			'0.1.5',
 			'https://github.com/o/r/releases/download/v0.1.5',
 			{
-				'CreaCore_aarch64.app.tar.gz.sig': 'A\n',
-				'CreaCore_x64.app.tar.gz.sig': 'B',
+				'CreaCore_0.1.5_aarch64.app.tar.gz.sig': 'A\n',
+				'CreaCore_0.1.5_x64.app.tar.gz.sig': 'B',
 				'CreaCore_0.1.5_x64_en-US.msi.sig': 'M',
 				'CreaCore_0.1.5_x64-setup.exe.sig': 'N',
 				'CreaCore_0.1.5_amd64.deb.sig': 'D',
@@ -26,7 +26,7 @@ describe('updater manifest', () => {
 			},
 			new Date('2026-01-01T00:00:00Z')
 		);
-		expect(m.platforms['darwin-aarch64']).toEqual({ signature: 'A', url: 'https://github.com/o/r/releases/download/v0.1.5/CreaCore_aarch64.app.tar.gz' });
+		expect(m.platforms['darwin-aarch64']).toEqual({ signature: 'A', url: 'https://github.com/o/r/releases/download/v0.1.5/CreaCore_0.1.5_aarch64.app.tar.gz' });
 		expect(m.platforms['darwin-x86_64']!.signature).toBe('B');
 		expect(m.platforms['windows-x86_64']!.signature).toBe('N');
 		expect(m.platforms['windows-x86_64-msi']!.signature).toBe('M');
